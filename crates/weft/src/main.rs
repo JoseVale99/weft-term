@@ -2,19 +2,24 @@
 //!
 //! Commands:
 //!
-//! - `weft`             interactive terminal (full screen on Unix, block shell
-//!   when stdin is not a terminal)
+//! - `weft` GPU window when a display is reachable, otherwise the full-screen
+//!   TUI; the block shell when stdin is not a terminal
+//! - `weft tui` full-screen TUI on a pseudo-terminal
+//! - `weft gpu` GPU window (fails when there is no display or adapter)
 //! - `weft run <cmd>`   run one command and report its block
 //! - `weft shell`       block shell without a pseudo-terminal
 //! - `weft integration` print the shell integration script for bash/zsh/fish
 //! - `weft help`        command list
 
 mod agent;
+mod app;
+mod clipboard;
 mod gpu;
 mod keys;
 mod platform;
 mod render;
 mod repl;
+mod selection;
 mod theme;
 
 use std::env;
@@ -30,7 +35,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        None => interactive(),
+        None => front_end(),
         Some("run") => run_command(&args[1..]),
         Some("shell") => repl::run(),
         Some("integration") => integration(&args[1..]),
@@ -40,6 +45,7 @@ fn main() -> ExitCode {
         Some("agent") => agent::run(&args[1..]),
         Some("theme" | "themes") => themes(),
         Some("gpu") => platform::gpu(),
+        Some("tui") => interactive(),
         Some("help" | "--help" | "-h") => {
             print_help();
             Ok(())
@@ -62,6 +68,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Picks the front-end: the GPU window when a display is reachable, the TUI
+/// otherwise (or when the GPU one cannot start).
+fn front_end() -> io::Result<()> {
+    if platform::has_display() {
+        match platform::gpu() {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                eprintln!("weft: gpu front-end unavailable ({error}); using the tui");
+            }
+        }
+    }
+    interactive()
 }
 
 fn interactive() -> io::Result<()> {

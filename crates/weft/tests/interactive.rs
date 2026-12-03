@@ -8,12 +8,17 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use copypasta as _;
+use glyphon as _;
+use pollster as _;
 use rustls as _;
 use webpki_roots as _;
 use weft_agent as _;
 use weft_config as _;
 use weft_store as _;
 use weft_term::pty::Session;
+use wgpu as _;
+use winit as _;
 
 fn collect(receiver: &mpsc::Receiver<Vec<u8>>, all: &mut String, limit: Duration) {
     let deadline = Instant::now() + limit;
@@ -27,7 +32,8 @@ fn collect(receiver: &mpsc::Receiver<Vec<u8>>, all: &mut String, limit: Duration
 
 #[test]
 fn interactive_terminal_runs_a_command_and_exits() {
-    let mut session = Session::spawn(env!("CARGO_BIN_EXE_weft"), &[], 80, 24).expect("start weft");
+    let mut session =
+        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
@@ -77,7 +83,8 @@ fn interactive_terminal_runs_a_command_and_exits() {
 
 #[test]
 fn the_palette_opens_a_second_tab() {
-    let mut session = Session::spawn(env!("CARGO_BIN_EXE_weft"), &[], 80, 24).expect("start weft");
+    let mut session =
+        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
@@ -139,7 +146,8 @@ fn the_palette_opens_a_second_tab() {
 
 #[test]
 fn a_pane_splits_and_runs_a_command() {
-    let mut session = Session::spawn(env!("CARGO_BIN_EXE_weft"), &[], 80, 24).expect("start weft");
+    let mut session =
+        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
@@ -205,7 +213,8 @@ fn a_pane_splits_and_runs_a_command() {
 
 #[test]
 fn a_pane_splits_to_the_right_and_runs_a_command() {
-    let mut session = Session::spawn(env!("CARGO_BIN_EXE_weft"), &[], 80, 24).expect("start weft");
+    let mut session =
+        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
@@ -270,7 +279,8 @@ fn a_pane_splits_to_the_right_and_runs_a_command() {
 
 #[test]
 fn panes_mix_vertical_and_horizontal_splits() {
-    let mut session = Session::spawn(env!("CARGO_BIN_EXE_weft"), &[], 80, 24).expect("start weft");
+    let mut session =
+        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();

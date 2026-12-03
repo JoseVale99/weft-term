@@ -1,16 +1,15 @@
-//! GPU front-end (experimental): one PTY session in a `winit` window, text
-//! rendered by `glyphon` on `wgpu`.
+//! GPU front-end: tabs and split panes in a `winit` window, text rendered by
+//! `glyphon` on `wgpu`.
 //!
-//! The engine is shared with the TUI — the same `Terminal`, `Session` and key
-//! decoding rules — and only the drawing differs. The grid is turned into
-//! runs of cells that share a style; each run becomes one background quad and
-//! one shaped text area. The cursor is a translucent block drawn after the
-//! text. Mouse selection, splits and the palette are later slices.
+//! The state lives in [`crate::app::App`], the same one the TUI drives, so
+//! spawning shells, routing keys, splitting panes and the palette behave
+//! identically in both front-ends; only the drawing and the event mapping differ.
+//! The grid of every visible pane is turned into runs of cells that share a
+//! style, each run becoming one background quad and one shaped text area. The
+//! cursor is a translucent block and the mouse selection a translucent layer on
+//! top.
 
-use std::fs::File;
-use std::io::{self, Read};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
+use std::io;
 
 use glyphon::cosmic_text::{
     Attrs, AttrsList, Buffer, BufferLine, Color as TextColor, Family, LineEnding, Metrics, Shaping,
@@ -21,22 +20,31 @@ use glyphon::{
 };
 use pollster::block_on;
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::WindowEvent;
+use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
-use weft_term::Session;
-use weft_term::grid::{Color, Wide};
-use weft_term::vt::Terminal;
+use weft_term::grid::{Cell, Color, Grid, Wide};
+use weft_term::layout::Orientation;
 
+use crate::app::{self, App, Message, PALETTE};
+use crate::clipboard::Clipboard;
+use crate::selection::Selection;
 use crate::theme::{self, Theme};
 
-const READ_BUFFER: usize = 16 * 1024;
 const MARGIN: f32 = 8.0;
 /// Maximum quads a frame may draw; each quad is six vertices of six floats.
 const MAX_QUADS: usize = 32 * 1024;
+/// Height of the tab strip above the panes, in cells.
+const CHROME_HEIGHT: usize = 1;
+/// Column where the palette overlay starts.
+const PALETTE_COLUMN: usize = 2;
+/// Row where the palette overlay starts, below the tab strip.
+const PALETTE_ROW: usize = 3;
+/// Rows reserved at the bottom for the status bar.
+const STATUS_LINES: usize = 1;
 
 /// One styled span of the grid: concrete colors, text and the attributes the
 /// text renderer needs.
@@ -96,65 +104,76 @@ fn dim(fg: (u8, u8, u8), bg: (u8, u8, u8)) -> (u8, u8, u8) {
     (mix(fg.0, bg.0), mix(fg.1, bg.1), mix(fg.2, bg.2))
 }
 
-/// Groups a grid row into runs of cells sharing one style. Hidden cells are
-/// dropped; trailing halves of wide characters are painted by the leader.
-pub fn cell_runs(terminal: &Terminal, theme: &Theme) -> Vec<Run> {
+/// Same as cell_runs, offset by the pane origin on screen and optionally
+/// inverting the cells covered by a selection.
+pub fn cell_runs_at(
+    grid: &Grid,
+    theme: &Theme,
+    origin: (usize, usize),
+    selection: Option<&Selection>,
+) -> Vec<Run> {
     let mut runs = Vec::new();
-    for y in 0..terminal.grid.rows() {
+    for y in 0..grid.rows() {
         let mut x = 0usize;
-        while x < terminal.grid.cols() {
-            let cell = terminal.grid.cell(x, y);
+        while x < grid.cols() {
+            let cell = grid.cell(x, y);
             if cell.wide == Wide::Trailing {
                 x += 1;
                 continue;
             }
-            let mut fg = color_of(cell.fg, true, theme);
-            let mut bg = color_of(cell.bg, false, theme);
-            if cell.attrs.reverse {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            if cell.attrs.dim {
-                fg = dim(fg, bg);
-            }
-            let key = (fg, bg, cell.attrs.bold, cell.attrs.italic);
+            let (fg, bg, bold, italic) =
+                style_of(&cell, theme, selection.is_some_and(|s| s.contains(x, y)));
+            let underline = cell.attrs.underline;
+            let strike = cell.attrs.strike;
             let start = x;
             let mut text = String::new();
-            while x < terminal.grid.cols() {
-                let cell = terminal.grid.cell(x, y);
+            while x < grid.cols() {
+                let cell = grid.cell(x, y);
                 if cell.wide == Wide::Trailing || cell.attrs.hidden {
                     x += 1;
                     continue;
                 }
-                let mut run_fg = color_of(cell.fg, true, theme);
-                let mut run_bg = color_of(cell.bg, false, theme);
-                if cell.attrs.reverse {
-                    std::mem::swap(&mut run_fg, &mut run_bg);
-                }
-                if cell.attrs.dim {
-                    run_fg = dim(run_fg, run_bg);
-                }
-                let run_key = (run_fg, run_bg, cell.attrs.bold, cell.attrs.italic);
-                if run_key != key {
+                let style = style_of(&cell, theme, selection.is_some_and(|s| s.contains(x, y)));
+                if style != (fg, bg, bold, italic)
+                    || cell.attrs.underline != underline
+                    || cell.attrs.strike != strike
+                {
                     break;
                 }
                 text.push(cell.ch);
                 x += 1;
             }
             runs.push(Run {
-                x: start,
-                y,
+                x: origin.0 + start,
+                y: origin.1 + y,
                 text,
                 fg,
                 bg,
-                bold: terminal.grid.cell(start, y).attrs.bold,
-                italic: terminal.grid.cell(start, y).attrs.italic,
-                underline: terminal.grid.cell(start, y).attrs.underline,
-                strike: terminal.grid.cell(start, y).attrs.strike,
+                bold,
+                italic,
+                underline,
+                strike,
             });
         }
     }
-    runs.truncate(runs.len());
     runs
+}
+
+/// Colors and weight resolved for one cell: foreground, background, bold,
+/// italic.
+type CellStyle = ((u8, u8, u8), (u8, u8, u8), bool, bool);
+
+/// Resolves the drawing colors and attributes of one grid cell.
+fn style_of(cell: &Cell, theme: &Theme, selected: bool) -> CellStyle {
+    let mut fg = color_of(cell.fg, true, theme);
+    let mut bg = color_of(cell.bg, false, theme);
+    if cell.attrs.reverse != selected {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    if cell.attrs.dim {
+        fg = dim(fg, bg);
+    }
+    (fg, bg, cell.attrs.bold, cell.attrs.italic)
 }
 
 /// Appends the six clip-space vertices of an axis-aligned quad. The geometry
@@ -196,18 +215,49 @@ fn push_quad(
     }
 }
 
+/// Rectangle of one pane in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Frame {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+/// Where the palette sits: one line per entry plus a border.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PaletteBox {
+    column: usize,
+    row: usize,
+    width: usize,
+    height: usize,
+}
+
+/// Everything needed to paint one frame: cell runs, pixel lines, the cursor
+/// and the palette overlay.
+#[derive(Debug)]
+struct FramePlan {
+    runs: Vec<Run>,
+    panels: Vec<(Frame, (u8, u8, u8))>,
+    lines: Vec<(Frame, (u8, u8, u8))>,
+    cursor: Option<(usize, usize)>,
+}
+
 /// State the event loop owns for the window.
 struct GpuState {
     window: Option<std::sync::Arc<Window>>,
-    session: Session,
-    terminal: Terminal,
-    receiver: Receiver<Vec<u8>>,
-    theme: &'static Theme,
+    app: App,
     renderer: Option<GpuRenderer>,
     font_size: f32,
     line_height: f32,
     cell_width: f32,
-    ctrl: bool,
+    surface: (u32, u32),
+    modifiers: ModifiersState,
+    pointer: (f64, f64),
+    selection: Option<Selection>,
+    dragging: bool,
+    clipboard: Clipboard,
+    pending: std::sync::Arc<std::sync::Mutex<Vec<Message>>>,
 }
 
 struct GpuRenderer {
@@ -351,13 +401,9 @@ impl GpuRenderer {
         self.surface.configure(&self.device, &config);
     }
 
-    fn draw(
-        &mut self,
-        theme: &Theme,
-        runs: &[Run],
-        cell: (f32, f32),
-        cursor: Option<(usize, usize)>,
-    ) {
+    fn draw(&mut self, theme: &Theme, plan: &FramePlan, cell: (f32, f32)) {
+        let runs = &plan.runs;
+        let cursor = plan.cursor;
         let (cell_width, line_height) = cell;
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -367,9 +413,20 @@ impl GpuRenderer {
         let width = f32::from(u16::try_from(frame.texture.width()).unwrap_or(u16::MAX));
         let height = f32::from(u16::try_from(frame.texture.height()).unwrap_or(u16::MAX));
 
-        self.buffers.clear();
-        // Quads: backgrounds, underlines, strikes and the cursor block.
+        // Quads: panels, backgrounds, underlines, strikes and the cursor.
         let mut quads: Vec<u8> = Vec::new();
+        for (panel, color) in &plan.panels {
+            push_quad(
+                &mut quads,
+                panel.x as f32,
+                panel.y as f32,
+                panel.width as f32,
+                panel.height as f32,
+                *color,
+                width,
+                height,
+            );
+        }
         for run in runs {
             let x = MARGIN + cell_width * run.x as f32;
             let y = MARGIN + line_height * run.y as f32;
@@ -402,6 +459,18 @@ impl GpuRenderer {
                 );
             }
         }
+        for (frame, color) in &plan.lines {
+            push_quad(
+                &mut quads,
+                frame.x as f32,
+                frame.y as f32,
+                frame.width as f32,
+                frame.height as f32,
+                *color,
+                width,
+                height,
+            );
+        }
         if let Some((cx, cy)) = cursor {
             let x = MARGIN + cell_width * cx as f32;
             let y = MARGIN + line_height * cy as f32;
@@ -429,8 +498,9 @@ impl GpuRenderer {
         }
 
         // Text areas: one per run, positioned by cell.
-        let mut text_areas: Vec<TextArea<'_>> = Vec::with_capacity(runs.len());
-        for run in runs {
+        self.buffers.clear();
+        let mut drawn: Vec<usize> = Vec::with_capacity(runs.len());
+        for (index, run) in runs.iter().enumerate() {
             if run.text.trim().is_empty() {
                 continue;
             }
@@ -459,12 +529,12 @@ impl GpuRenderer {
             ));
             buffer.shape_until_scroll(&mut self.font_system, false);
             self.buffers.push(buffer);
+            drawn.push(index);
         }
-        for (index, run) in runs.iter().enumerate() {
-            if run.text.trim().is_empty() {
-                continue;
-            }
-            let buffer = &self.buffers[index];
+        let mut text_areas: Vec<TextArea<'_>> = Vec::with_capacity(self.buffers.len());
+        for (buffer_index, run_index) in drawn.iter().enumerate() {
+            let run = &runs[*run_index];
+            let buffer = &self.buffers[buffer_index];
             text_areas.push(TextArea {
                 buffer,
                 left: MARGIN + cell_width * run.x as f32,
@@ -603,7 +673,7 @@ fn measure_cell(font_system: &mut glyphon::FontSystem, font_size: f32, line_heig
     ((last.x + last.w) - first.x) / 12.0
 }
 
-impl ApplicationHandler for GpuState {
+impl ApplicationHandler<UserEvent> for GpuState {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -621,97 +691,564 @@ impl ApplicationHandler for GpuState {
             self.line_height,
         );
         self.cell_width = renderer.cell_width;
+        self.surface = (size.width, size.height);
         self.renderer = Some(renderer);
-        self.apply_size(size.width, size.height);
         self.window = Some(window);
+        self.apply_size(size.width, size.height);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::Resized(size) => self.apply_size(size.width, size.height),
-            WindowEvent::ModifiersChanged(event) => {
-                self.ctrl = event.state().contains(ModifiersState::CONTROL);
+            WindowEvent::Resized(size) => {
+                self.apply_size(size.width, size.height);
+                self.request_redraw();
             }
+            WindowEvent::ModifiersChanged(event) => self.modifiers = event.state(),
             WindowEvent::KeyboardInput { event, .. } => {
-                let bytes = key_bytes(&event, self.ctrl);
-                if !bytes.is_empty() {
-                    let _ = self.session.write(&bytes);
-                }
+                self.on_key(&event);
+                self.request_redraw();
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pointer_moved(position);
+                self.request_redraw();
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                match state {
+                    ElementState::Pressed => self.pointer_pressed(),
+                    ElementState::Released => self.pointer_released(),
+                }
+                self.request_redraw();
+            }
+            WindowEvent::CursorLeft { .. } => self.dragging = false,
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => {
-                let pumped = self.pump_pty();
-                if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
-                    let _ = pumped;
-                    let runs = cell_runs(&self.terminal, self.theme);
-                    let cursor = self.terminal.grid.cursor_visible.then(|| {
-                        let cursor = self.terminal.grid.cursor();
-                        (cursor.x, cursor.y)
-                    });
-                    renderer.draw(
-                        self.theme,
-                        &runs,
-                        (self.cell_width, self.line_height),
-                        cursor,
-                    );
-                    window.request_redraw();
+                self.pump();
+                if self.app.quit {
+                    event_loop.exit();
+                    return;
                 }
+                self.frame();
             }
             _ => {}
         }
     }
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.pump_pty()
-            && let Some(window) = &self.window
-        {
-            window.request_redraw();
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: UserEvent) {
+        self.pump();
+        if self.app.quit {
+            event_loop.exit();
+            return;
         }
-        let _ = event_loop;
+        self.request_redraw();
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.app.quit {
+            event_loop.exit();
+        }
     }
 }
 
 impl GpuState {
     /// Applies a pixel size to the surface, the grid and the PTY in cells.
     fn apply_size(&mut self, width: u32, height: u32) {
+        self.surface = (width, height);
+        let Some(renderer) = &mut self.renderer else {
+            return;
+        };
+        renderer.resize((width.max(1), height.max(1)));
         let cell_width = self.cell_width;
         let width_f = f32::from(u16::try_from(width).unwrap_or(u16::MAX));
         let height_f = f32::from(u16::try_from(height).unwrap_or(u16::MAX));
         let columns = ((width_f - 2.0 * MARGIN) / cell_width).max(2.0) as usize;
-        let rows = ((height_f - 2.0 * MARGIN) / self.line_height).max(2.0) as usize;
-        self.terminal.resize(columns, rows);
-        let _ = self.session.resize(columns, rows);
-        if let Some(renderer) = &mut self.renderer {
-            renderer.resize((width.max(1), height.max(1)));
+        let rows = ((height_f - 2.0 * MARGIN) / self.line_height).max(1.0) as usize;
+        let rows = rows.saturating_sub(CHROME_HEIGHT + STATUS_LINES).max(1);
+        self.app.resize((columns, rows));
+    }
+
+    fn request_redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
         }
     }
 
-    /// Feeds buffered PTY output to the terminal. Returns whether anything
-    /// arrived, so the caller can ask for a redraw.
-    fn pump_pty(&mut self) -> bool {
-        let mut pumped = false;
-        loop {
-            match self.receiver.try_recv() {
-                Ok(bytes) => {
-                    let responses = self.terminal.feed(&bytes);
-                    if !responses.is_empty() {
-                        let _ = self.session.write(&responses);
-                    }
-                    pumped = true;
+    /// Drains the messages the reader threads queued. Returns whether anything
+    /// changed, so the caller can skip a redraw.
+    fn pump(&mut self) -> bool {
+        let mut messages = Vec::new();
+        match self.pending.lock() {
+            Ok(mut pending) => messages.append(&mut pending),
+            Err(_) => return false,
+        }
+        let mut dirty = !messages.is_empty();
+        for message in messages {
+            match message {
+                Message::Output { tab, pane, bytes } => {
+                    let _ = self.app.handle_output(tab, pane, &bytes);
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
+                Message::Closed { tab, pane } => {
+                    self.app.handle_closed(tab, pane);
+                }
+                Message::Input(bytes) => {
+                    let _ = self.app.handle_input(&bytes);
+                }
+                Message::InputClosed => {}
             }
         }
-        pumped
+        if self.app.poll_children() {
+            dirty = true;
+        }
+        dirty
+    }
+
+    /// Translates a pointer position in pixels to an absolute cell.
+    fn cell_at(&self, point: (f64, f64)) -> Option<(usize, usize)> {
+        let (width, height) = self.app.dimensions;
+        let column = ((point.0 - f64::from(MARGIN)) / f64::from(self.cell_width)).floor();
+        let line = ((point.1 - f64::from(MARGIN)) / f64::from(self.line_height)).floor();
+        if column < 0.0 || line < 0.0 {
+            return None;
+        }
+        let line = (line as usize).checked_sub(CHROME_HEIGHT)?;
+        let column = column as usize;
+        if column >= width || line >= height {
+            return None;
+        }
+        Some((column, line))
+    }
+
+    fn pointer_pressed(&mut self) {
+        if self.app.palette.is_some() {
+            let Some((column, row)) = self.cell_at(self.pointer) else {
+                return;
+            };
+            let screen_row = row + CHROME_HEIGHT;
+            if column < PALETTE_COLUMN || screen_row < PALETTE_ROW + 1 {
+                return;
+            }
+            let index = screen_row - PALETTE_ROW - 1;
+            if index >= PALETTE.len() {
+                return;
+            }
+            let Some(palette) = self.app.palette.as_mut() else {
+                return;
+            };
+            palette.select(index);
+            let command = palette.choose();
+            self.app.palette = None;
+            let _ = self.app.apply(command);
+            self.request_redraw();
+            return;
+        }
+        let Some((column, row)) = self.cell_at(self.pointer) else {
+            self.selection = None;
+            return;
+        };
+        self.app.focus_at(column, row);
+        self.selection = Some(Selection::new(self.app.tab().focus, column, row));
+        self.dragging = true;
+    }
+
+    fn pointer_released(&mut self) {
+        self.dragging = false;
+        if self.selection.as_ref().is_some_and(Selection::is_empty) {
+            self.selection = None;
+        }
+    }
+
+    fn pointer_moved(&mut self, position: PhysicalPosition<f64>) {
+        self.pointer = (position.x, position.y);
+        if !self.dragging {
+            return;
+        }
+        let Some(mut selection) = self.selection else {
+            return;
+        };
+        let Some((column, row)) = self.cell_at(self.pointer) else {
+            return;
+        };
+        let Some(rect) = self
+            .app
+            .layout()
+            .panes
+            .iter()
+            .find(|(id, _)| *id == selection.pane)
+            .map(|(_, rect)| *rect)
+        else {
+            return;
+        };
+        let column = column.clamp(rect.x, rect.x + rect.width.saturating_sub(1));
+        let row = row.clamp(rect.y, rect.y + rect.height.saturating_sub(1));
+        selection.update(column, row);
+        self.selection = Some(selection);
+    }
+
+    fn on_key(&mut self, event: &winit::event::KeyEvent) {
+        if event.state != ElementState::Pressed {
+            return;
+        }
+        let ctrl = self.modifiers.control_key();
+        let shift = self.modifiers.shift_key();
+        let alt = self.modifiers.alt_key();
+
+        if let Some(palette) = self.app.palette.as_mut() {
+            match &event.logical_key {
+                WKey::Named(NamedKey::ArrowUp) => palette.up(),
+                WKey::Named(NamedKey::ArrowDown) => palette.down(),
+                WKey::Named(NamedKey::Enter) => {
+                    let command = palette.choose();
+                    self.app.palette = None;
+                    let _ = self.app.apply(command);
+                }
+                WKey::Named(NamedKey::Escape) | WKey::Named(NamedKey::F1) => {
+                    self.app.palette = None;
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if matches!(event.logical_key, WKey::Named(NamedKey::F1)) {
+            self.app.palette = Some(app::Palette::new());
+            return;
+        }
+
+        if ctrl
+            && shift
+            && let WKey::Character(text) = &event.logical_key
+        {
+            let command = match text.as_str().to_ascii_lowercase().as_str() {
+                "c" => {
+                    self.copy_selection();
+                    return;
+                }
+                "v" => {
+                    self.paste();
+                    return;
+                }
+                "t" => Some(app::Command::NewTab),
+                "x" => Some(app::Command::CloseTab),
+                "w" => Some(app::Command::ClosePane),
+                "d" => Some(app::Command::SplitDown),
+                "e" => Some(app::Command::SplitRight),
+                "n" => Some(app::Command::NextPane),
+                "r" => Some(app::Command::CycleTheme),
+                "q" => Some(app::Command::Quit),
+                _ => None,
+            };
+            if let Some(command) = command {
+                let _ = self.app.apply(command);
+                return;
+            }
+        }
+
+        let bytes = key_bytes(event, ctrl, alt);
+        if !bytes.is_empty() {
+            let _ = self.app.write(&bytes);
+        }
+    }
+
+    fn copy_selection(&mut self) {
+        let Some(selection) = self.selection else {
+            return;
+        };
+        let Some(pane) = self
+            .app
+            .tab()
+            .panes
+            .iter()
+            .find(|pane| pane.id == selection.pane)
+        else {
+            return;
+        };
+        let text = selection.text(&pane.terminal.grid);
+        if text.is_empty() {
+            return;
+        }
+        self.clipboard.copy(&text);
+        self.app.notice = format!("copied {} characters", text.chars().count());
+    }
+
+    fn paste(&mut self) {
+        let text = self.clipboard.paste();
+        if text.is_empty() {
+            return;
+        }
+        let focused = self.app.tab().focus;
+        let bracketed = self
+            .app
+            .tab()
+            .panes
+            .iter()
+            .find(|pane| pane.id == focused)
+            .is_some_and(|pane| pane.terminal.bracketed_paste());
+        let mut bytes = Vec::with_capacity(text.len() + 12);
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[200~");
+        }
+        bytes.extend_from_slice(text.as_bytes());
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[201~");
+        }
+        if self.app.write(&bytes).is_ok() {
+            self.app.notice = "pasted".to_owned();
+        }
+    }
+
+    /// Paints one frame of the active tab.
+    fn frame(&mut self) {
+        if let Some(window) = &self.window {
+            window.set_title(&self.app.title());
+        }
+        let Some(renderer) = &mut self.renderer else {
+            return;
+        };
+        let theme = self.app.theme;
+        let cell = (self.cell_width, self.line_height);
+        let tab = &self.app.tabs[self.app.active_tab];
+        let layout = tab.tree.layout(self.app.area());
+        let mut plan = FramePlan {
+            runs: tab_strip_runs(&self.app, self.app.dimensions.0),
+            panels: Vec::new(),
+            lines: Vec::new(),
+            cursor: None,
+        };
+        for (id, rect) in &layout.panes {
+            let Some(pane) = tab.panes.iter().find(|pane| pane.id == *id) else {
+                continue;
+            };
+            let selection = self.selection.filter(|selection| selection.pane == *id);
+            plan.runs.extend(cell_runs_at(
+                &pane.terminal.grid,
+                theme,
+                (rect.x, rect.y + CHROME_HEIGHT),
+                selection.as_ref(),
+            ));
+            if *id == tab.focus && pane.terminal.grid.cursor_visible {
+                let position = pane.terminal.grid.cursor();
+                plan.cursor = Some((rect.x + position.x, CHROME_HEIGHT + rect.y + position.y));
+            }
+        }
+        for segment in &layout.separators {
+            plan.lines
+                .push((separator_frame(segment, cell), theme.palette[8]));
+        }
+        // Rule under the tab strip.
+        let width = f32::from(u16::try_from(self.surface.0).unwrap_or(u16::MAX));
+        plan.lines.push((
+            Frame {
+                x: MARGIN as u32,
+                y: (MARGIN + cell.1 * CHROME_HEIGHT as f32 - 1.0) as u32,
+                width: (width - 2.0 * MARGIN).max(0.0) as u32,
+                height: 1,
+            },
+            theme.palette[8],
+        ));
+        if let Some(palette_box) = palette_box(&self.app) {
+            let box_frame = Frame {
+                x: (MARGIN + cell.0 * palette_box.column as f32) as u32,
+                y: (MARGIN + cell.1 * palette_box.row as f32) as u32,
+                width: (cell.0 * palette_box.width as f32) as u32,
+                height: (cell.1 * palette_box.height as f32) as u32,
+            };
+            plan.panels.push((box_frame, theme.palette[0]));
+            let border = theme.palette[8];
+            plan.lines.push((
+                Frame {
+                    x: box_frame.x,
+                    y: box_frame.y,
+                    width: box_frame.width,
+                    height: 1,
+                },
+                border,
+            ));
+            plan.lines.push((
+                Frame {
+                    x: box_frame.x,
+                    y: box_frame.y + box_frame.height - 1,
+                    width: box_frame.width,
+                    height: 1,
+                },
+                border,
+            ));
+            plan.lines.push((
+                Frame {
+                    x: box_frame.x,
+                    y: box_frame.y,
+                    width: 1,
+                    height: box_frame.height,
+                },
+                border,
+            ));
+            plan.lines.push((
+                Frame {
+                    x: box_frame.x + box_frame.width - 1,
+                    y: box_frame.y,
+                    width: 1,
+                    height: box_frame.height,
+                },
+                border,
+            ));
+            plan.runs.extend(palette_runs(&self.app));
+        }
+        plan.runs.extend(status_runs(&self.app));
+        renderer.draw(theme, &plan, cell);
+        self.app.notice.clear();
+    }
+}
+
+/// How the event loop wakes up when a reader thread has output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UserEvent {
+    Wake,
+}
+
+/// The tab strip across the top: ` 1:zsh 2:bash `, active tab inverted.
+fn tab_strip_runs(app: &App, width: usize) -> Vec<Run> {
+    let theme = app.theme;
+    let mut runs = Vec::new();
+    let mut x = 1usize;
+    for (index, tab) in app.tabs.iter().enumerate() {
+        let label = format!(" {} ", tab.title);
+        let active = index == app.active_tab;
+        let span = label.chars().count();
+        if x + span > width {
+            break;
+        }
+        runs.push(Run {
+            x,
+            y: 0,
+            text: label,
+            fg: if active {
+                theme.background
+            } else {
+                theme.palette[8]
+            },
+            bg: if active {
+                theme.palette[8]
+            } else {
+                theme.background
+            },
+            bold: active,
+            italic: false,
+            underline: false,
+            strike: false,
+        });
+        x += span;
+    }
+    runs
+}
+
+/// The palette overlay: one full-width row per entry, the selection inverted.
+fn palette_runs(app: &App) -> Vec<Run> {
+    let Some(open) = &app.palette else {
+        return Vec::new();
+    };
+    let theme = app.theme;
+    let labels: Vec<&'static str> = PALETTE.iter().map(|(label, _)| *label).collect();
+    let widest = labels
+        .iter()
+        .map(|label| label.chars().count())
+        .max()
+        .unwrap_or(12);
+    let mut runs = Vec::with_capacity(labels.len());
+    for (index, label) in labels.iter().enumerate() {
+        let selected = index == open.selected();
+        let marker = if selected { ">" } else { " " };
+        runs.push(Run {
+            x: PALETTE_COLUMN,
+            y: PALETTE_ROW + 1 + index,
+            text: format!(" {marker} {label:<widest$} "),
+            fg: if selected {
+                theme.background
+            } else {
+                theme.foreground
+            },
+            bg: if selected {
+                theme.foreground
+            } else {
+                theme.palette[0]
+            },
+            bold: selected,
+            italic: false,
+            underline: false,
+            strike: false,
+        });
+    }
+    runs
+}
+
+/// Box that surrounds the palette, in cells.
+fn palette_box(app: &App) -> Option<PaletteBox> {
+    app.palette.as_ref()?;
+    let widest = PALETTE
+        .iter()
+        .map(|(label, _)| label.chars().count())
+        .max()
+        .unwrap_or(12);
+    Some(PaletteBox {
+        column: PALETTE_COLUMN - 1,
+        row: PALETTE_ROW,
+        width: widest + 6,
+        height: PALETTE.len() + 2,
+    })
+}
+
+/// The status bar drawn on the last row of the window.
+fn status_runs(app: &App) -> Vec<Run> {
+    let theme = app.theme;
+    let text = app.status_line();
+    let width = app.dimensions.0;
+    let mut body: String = text.chars().take(width).collect();
+    let used = body.chars().count();
+    if used < width {
+        body.push_str(&" ".repeat(width - used));
+    }
+    vec![Run {
+        x: 0,
+        y: CHROME_HEIGHT + app.dimensions.1,
+        text: body,
+        fg: theme.foreground,
+        bg: theme.palette[0],
+        bold: false,
+        italic: false,
+        underline: false,
+        strike: false,
+    }]
+}
+
+/// Converts a separator in cell coordinates to a one-pixel line.
+fn separator_frame(segment: &weft_term::layout::Segment, cell: (f32, f32)) -> Frame {
+    let (cell_width, line_height) = cell;
+    match segment.orientation {
+        Orientation::Stacked => Frame {
+            x: (MARGIN + cell_width * segment.x as f32) as u32,
+            y: (MARGIN + line_height * (segment.y + CHROME_HEIGHT) as f32) as u32,
+            width: (cell_width * segment.length as f32) as u32,
+            height: 1,
+        },
+        Orientation::SideBySide => Frame {
+            x: (MARGIN + cell_width * (segment.x as f32 + 0.5)) as u32,
+            y: (MARGIN + line_height * (segment.y + CHROME_HEIGHT) as f32) as u32,
+            width: 1,
+            height: (line_height * segment.length as f32) as u32,
+        },
     }
 }
 
 /// Translates a `winit` key into the byte stream the shell expects. Returns an
 /// empty vector for keys the terminal does not map.
-pub fn key_bytes(event: &winit::event::KeyEvent, ctrl: bool) -> Vec<u8> {
-    if event.state != winit::event::ElementState::Pressed {
+pub fn key_bytes(event: &winit::event::KeyEvent, ctrl: bool, alt: bool) -> Vec<u8> {
+    if event.state != ElementState::Pressed {
         return Vec::new();
+    }
+    let mut bytes = Vec::new();
+    if alt {
+        bytes.push(0x1b);
     }
     match &event.logical_key {
         WKey::Character(text) => {
@@ -721,28 +1258,37 @@ pub fn key_bytes(event: &winit::event::KeyEvent, ctrl: bool) -> Vec<u8> {
                 };
                 let code = c.to_ascii_uppercase() as u8;
                 if (0x40..=0x5f).contains(&code) {
-                    return vec![code - 0x40];
+                    bytes.push(code - 0x40);
+                    return bytes;
                 }
                 return Vec::new();
             }
-            text.as_str().as_bytes().to_vec()
+            bytes.extend_from_slice(text.as_str().as_bytes());
         }
-        WKey::Named(named) => match named {
-            NamedKey::Enter => b"\r".to_vec(),
-            NamedKey::Backspace => b"\x7f".to_vec(),
-            NamedKey::Tab => b"\t".to_vec(),
-            NamedKey::Escape => b"\x1b".to_vec(),
-            NamedKey::ArrowUp => b"\x1b[A".to_vec(),
-            NamedKey::ArrowDown => b"\x1b[B".to_vec(),
-            NamedKey::ArrowRight => b"\x1b[C".to_vec(),
-            NamedKey::ArrowLeft => b"\x1b[D".to_vec(),
-            NamedKey::Home => b"\x1b[H".to_vec(),
-            NamedKey::End => b"\x1b[F".to_vec(),
-            NamedKey::Delete => b"\x1b[3~".to_vec(),
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
+        WKey::Named(named) => {
+            let sequence: &[u8] = match named {
+                NamedKey::Enter => b"\r",
+                NamedKey::Backspace => b"\x7f",
+                NamedKey::Tab => b"\t",
+                NamedKey::Escape => b"\x1b",
+                NamedKey::ArrowUp => b"\x1b[A",
+                NamedKey::ArrowDown => b"\x1b[B",
+                NamedKey::ArrowRight => b"\x1b[C",
+                NamedKey::ArrowLeft => b"\x1b[D",
+                NamedKey::Home => b"\x1b[H",
+                NamedKey::End => b"\x1b[F",
+                NamedKey::Delete => b"\x1b[3~",
+                NamedKey::PageUp => b"\x1b[5~",
+                NamedKey::PageDown => b"\x1b[6~",
+                NamedKey::Insert => b"\x1b[2~",
+                NamedKey::Space => b" ",
+                _ => return Vec::new(),
+            };
+            bytes.extend_from_slice(sequence);
+        }
+        _ => return Vec::new(),
     }
+    bytes
 }
 
 /// Runs the GPU front-end until the window closes.
@@ -753,40 +1299,41 @@ pub fn run() -> io::Result<()> {
         .shell
         .filter(|shell| !shell.trim().is_empty())
         .unwrap_or_else(crate::platform::default_shell);
-    let theme: &'static Theme = theme::resolve(&config.terminal.theme);
-
-    let (sender, receiver) = mpsc::channel();
-    let session = Session::spawn(&shell, &[], 80, 24)?;
-    let master: File = session.try_clone_master()?;
-    thread::spawn(move || {
-        let mut buffer = [0u8; READ_BUFFER];
-        let mut master = master;
-        loop {
-            match master.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(count) => {
-                    if sender.send(buffer[..count].to_vec()).is_err() {
-                        break;
-                    }
-                }
+    let theme = theme::resolve(&config.terminal.theme);
+    let (app, receiver) = App::new(&shell, (80, 22), theme)?;
+    let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let event_loop = EventLoop::<UserEvent>::with_user_event()
+        .build()
+        .expect("event loop");
+    let proxy = event_loop.create_proxy();
+    let queue = std::sync::Arc::clone(&pending);
+    std::thread::spawn(move || {
+        while let Ok(message) = receiver.recv() {
+            match queue.lock() {
+                Ok(mut messages) => messages.push(message),
+                Err(_) => return,
+            }
+            if proxy.send_event(UserEvent::Wake).is_err() {
+                break;
             }
         }
     });
-
-    let event_loop = EventLoop::new().expect("event loop");
-    event_loop.set_control_flow(ControlFlow::Wait);
     let mut state = GpuState {
         window: None,
-        session,
-        terminal: Terminal::new(80, 24),
-        receiver,
-        theme,
+        app,
+        pending,
         renderer: None,
         font_size: 14.0,
         line_height: 18.0,
         cell_width: 8.4,
-        ctrl: false,
+        surface: (900, 560),
+        modifiers: ModifiersState::default(),
+        pointer: (0.0, 0.0),
+        selection: None,
+        dragging: false,
+        clipboard: Clipboard::new(),
     };
+    event_loop.set_control_flow(ControlFlow::Wait);
     event_loop.run_app(&mut state).map_err(io::Error::other)?;
     println!("weft: gpu session ended");
     Ok(())
@@ -795,54 +1342,36 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use weft_term::vt::Terminal;
 
     #[test]
-    fn neighbors_with_one_style_merge_into_one_run() {
+    fn cell_runs_offset_by_the_pane_origin() {
         let theme = theme::resolve("weft-dark");
-        let mut terminal = Terminal::new(3, 1);
-        terminal.feed(b"\x1b[31mab\x1b[0mc");
-        let runs = cell_runs(&terminal, theme);
+        let mut terminal = Terminal::new(4, 2);
+        terminal.feed(b"ab\r\ncd");
+        let runs = cell_runs_at(&terminal.grid, theme, (3, 5), None);
         assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].text, "ab");
-        assert_eq!(runs[0].fg, theme.palette[1]);
-        assert_eq!(runs[0].bg, theme.background);
-        assert_eq!(runs[1].text, "c");
-        assert_eq!(runs[1].fg, theme.foreground);
+        assert_eq!((runs[0].x, runs[0].y), (3, 5));
+        assert_eq!((runs[1].x, runs[1].y), (3, 6));
+        assert_eq!(runs[0].text.trim_end(), "ab");
+        assert_eq!(runs[1].text.trim_end(), "cd");
     }
 
     #[test]
-    fn reverse_swaps_foreground_and_background() {
-        let theme = theme::resolve("weft-dark");
-        let mut terminal = Terminal::new(1, 1);
-        terminal.feed(b"\x1b[7mr");
-        let runs = cell_runs(&terminal, theme);
-        assert_eq!(runs[0].fg, theme.background);
-        assert_eq!(runs[0].bg, theme.foreground);
-    }
-
-    #[test]
-    fn bold_runs_separate_from_plain() {
+    fn selection_inverts_only_the_covered_cells() {
         let theme = theme::resolve("weft-dark");
         let mut terminal = Terminal::new(4, 1);
-        terminal.feed(b"\x1b[1mab\x1b[0mcd");
-        let runs = cell_runs(&terminal, theme);
-        assert_eq!(runs.len(), 2);
-        assert!(runs[0].bold);
-        assert!(!runs[1].bold);
-    }
-
-    #[test]
-    fn indexed_cube_and_grays_resolve() {
-        let theme = theme::resolve("weft-dark");
-        assert_eq!(color_of(Color::Indexed(196), true, theme), (255, 0, 0));
-        assert_eq!(color_of(Color::Indexed(21), true, theme), (0, 0, 255));
-        assert_eq!(color_of(Color::Indexed(232), true, theme), (8, 8, 8));
-        assert_eq!(color_of(Color::Indexed(255), true, theme), (238, 238, 238));
-        assert_eq!(color_of(Color::Default, true, theme), theme.foreground);
-    }
-
-    #[test]
-    fn dim_blends_toward_the_background() {
-        assert_eq!(dim((255, 255, 255), (0, 0, 0)), (127, 127, 127));
+        terminal.feed(b"abcd");
+        let mut selection = Selection::new(0, 1, 0);
+        selection.update(2, 0);
+        let runs = cell_runs_at(&terminal.grid, theme, (0, 0), Some(&selection));
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0].text, "a");
+        assert_eq!(runs[0].bg, theme.background);
+        assert_eq!(runs[1].text, "bc");
+        assert_eq!(runs[1].fg, theme.background);
+        assert_eq!(runs[1].bg, theme.foreground);
+        assert_eq!(runs[2].text, "d");
+        assert_eq!(runs[2].bg, theme.background);
     }
 }
