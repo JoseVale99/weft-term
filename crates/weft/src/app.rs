@@ -1,0 +1,816 @@
+//! Shared interactive state: tabs, panes, splits and the command palette.
+//!
+//! The TUI and the GPU window differ only in how they draw and how they read
+//! events. Everything that decides *what* happens — spawning shells, routing
+//! keys, laying out panes, applying commands — lives here, so the two
+//! front-ends cannot drift apart.
+
+use std::io::{self, Read};
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+
+use weft_term::layout::{Layout, Orientation, Rect, SplitTree};
+use weft_term::{BlockState, Session, Terminal};
+
+use crate::keys::{Decoder, Key};
+use crate::theme::{self, Theme};
+
+/// Buffer size of the per-pane reader threads.
+pub const READ_BUFFER: usize = 16 * 1024;
+
+/// Events sent from the reader threads to the event loop.
+#[derive(Debug)]
+pub enum Message {
+    /// Bytes typed by the user.
+    Input(Vec<u8>),
+    /// Standard input closed: the application is over.
+    InputClosed,
+    /// Bytes produced by one pane's shell.
+    Output {
+        tab: usize,
+        pane: usize,
+        bytes: Vec<u8>,
+    },
+    /// One pane's shell closed.
+    Closed { tab: usize, pane: usize },
+}
+
+/// One PTY and its screen state.
+#[derive(Debug)]
+pub struct Pane {
+    pub id: usize,
+    pub session: Session,
+    pub terminal: Terminal,
+}
+
+/// A tab with one or more panes.
+#[derive(Debug)]
+pub struct Tab {
+    pub id: usize,
+    pub title: String,
+    pub panes: Vec<Pane>,
+    pub focus: usize,
+    pub tree: SplitTree,
+}
+
+impl Tab {
+    fn pane(&self, id: usize) -> Option<&Pane> {
+        self.panes.iter().find(|pane| pane.id == id)
+    }
+
+    fn pane_mut(&mut self, id: usize) -> Option<&mut Pane> {
+        self.panes.iter_mut().find(|pane| pane.id == id)
+    }
+
+    /// Position of the focused pane among the leaves, zero-based.
+    pub fn focus_position(&self) -> usize {
+        self.tree
+            .leaves()
+            .iter()
+            .position(|id| *id == self.focus)
+            .unwrap_or(0)
+    }
+}
+
+/// One entry in the command palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    NewTab,
+    NextTab,
+    CloseTab,
+    SplitDown,
+    SplitRight,
+    NextPane,
+    ClosePane,
+    GrowPane,
+    ShrinkPane,
+    CycleTheme,
+    ClearScreen,
+    ResetTerminal,
+    Quit,
+}
+
+/// Palette entries, in display order.
+pub const PALETTE: [(&str, Command); 13] = [
+    ("New tab", Command::NewTab),
+    ("Next tab", Command::NextTab),
+    ("Close tab", Command::CloseTab),
+    ("Split down", Command::SplitDown),
+    ("Split right", Command::SplitRight),
+    ("Next pane", Command::NextPane),
+    ("Close pane", Command::ClosePane),
+    ("Grow pane", Command::GrowPane),
+    ("Shrink pane", Command::ShrinkPane),
+    ("Cycle theme (dark/light)", Command::CycleTheme),
+    ("Clear screen", Command::ClearScreen),
+    ("Reset terminal", Command::ResetTerminal),
+    ("Quit weft", Command::Quit),
+];
+
+/// Palette keys in order, for the TUI, which reads raw bytes.
+#[derive(Debug)]
+pub struct Palette {
+    selected: usize,
+    decoder: Decoder,
+}
+
+/// What one palette keystroke asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaletteEvent {
+    Moved,
+    Close,
+    Choose(Command),
+}
+
+impl Palette {
+    pub fn new() -> Self {
+        Self {
+            selected: 0,
+            decoder: Decoder::new(),
+        }
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+    }
+
+    /// Moves the cursor to one entry, used by a mouse click.
+    pub fn select(&mut self, index: usize) {
+        self.selected = index.min(PALETTE.len() - 1);
+    }
+
+    pub fn down(&mut self) {
+        self.selected = (self.selected + 1).min(PALETTE.len() - 1);
+    }
+
+    /// The command under the cursor.
+    pub fn choose(&self) -> Command {
+        PALETTE[self.selected].1
+    }
+
+    /// Decodes palette keys in order; a chunk may contain several of them.
+    pub fn feed(&mut self, bytes: &[u8]) -> Option<PaletteEvent> {
+        self.decoder.push(bytes);
+        let mut event = None;
+        while let Some(key) = self.decoder.next() {
+            match key {
+                Key::Up | Key::CtrlP => {
+                    self.up();
+                    event = Some(PaletteEvent::Moved);
+                }
+                Key::Down | Key::CtrlN => {
+                    self.down();
+                    event = Some(PaletteEvent::Moved);
+                }
+                Key::Enter => return Some(PaletteEvent::Choose(self.choose())),
+                Key::Esc | Key::CtrlC => return Some(PaletteEvent::Close),
+                _ => {}
+            }
+        }
+        event
+    }
+}
+
+/// Whether a chunk is the F1 key, the palette shortcut in both front-ends.
+pub fn is_palette_key(bytes: &[u8]) -> bool {
+    // F1 is unambiguous in raw mode and shells do not need it to edit a line.
+    bytes == b"\x1bOP" || bytes == b"\x1b[11~"
+}
+
+/// The whole interactive state of one window.
+#[derive(Debug)]
+pub struct App {
+    pub tabs: Vec<Tab>,
+    pub active_tab: usize,
+    pub dimensions: (usize, usize),
+    pub theme: &'static Theme,
+    pub palette: Option<Palette>,
+    pub notice: String,
+    pub quit: bool,
+    shell: String,
+    next_tab: usize,
+    next_pane: usize,
+    sender: Sender<Message>,
+}
+
+impl App {
+    /// Starts the application with one shell in one tab.
+    pub fn new(
+        shell: &str,
+        dimensions: (usize, usize),
+        theme: &'static Theme,
+    ) -> io::Result<(Self, Receiver<Message>)> {
+        let (sender, receiver) = mpsc::channel();
+        let pane = spawn_pane(0, 0, shell, dimensions.0, dimensions.1, &sender)?;
+        let focus = pane.id;
+        let tabs = vec![Tab {
+            id: 0,
+            title: shell_title(shell),
+            panes: vec![pane],
+            focus,
+            tree: SplitTree::new(focus),
+        }];
+        let app = Self {
+            tabs,
+            active_tab: 0,
+            dimensions,
+            theme,
+            palette: None,
+            notice: String::new(),
+            quit: false,
+            shell: shell.to_owned(),
+            next_tab: 1,
+            next_pane: 1,
+            sender,
+        };
+        Ok((app, receiver))
+    }
+
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.active_tab]
+    }
+
+    pub fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active_tab]
+    }
+
+    pub fn focused(&self) -> Option<&Pane> {
+        let tab = self.tab();
+        tab.pane(tab.focus)
+    }
+
+    pub fn focused_mut(&mut self) -> Option<&mut Pane> {
+        let tab = self.tab_mut();
+        let focus = tab.focus;
+        tab.pane_mut(focus)
+    }
+
+    /// Pane rectangles and separators of the active tab.
+    pub fn layout(&self) -> Layout {
+        self.tab().tree.layout(self.area())
+    }
+
+    pub fn area(&self) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            width: self.dimensions.0,
+            height: self.dimensions.1,
+        }
+    }
+
+    /// Tab labels as `1:shell` for the status line and window title.
+    pub fn tab_labels(&self) -> Vec<String> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| format!("{}:{}", index + 1, tab.title))
+            .collect()
+    }
+
+    /// Copies the terminal title reported by the focused shell into the tab.
+    pub fn sync_titles(&mut self) {
+        for tab in &mut self.tabs {
+            let Some(pane) = tab.pane(tab.focus) else {
+                continue;
+            };
+            let title = pane.terminal.grid.title.clone();
+            if !title.is_empty() && title != tab.title {
+                tab.title = title;
+            }
+        }
+    }
+
+    /// Sender the keyboard thread uses to wake the event loop.
+    pub fn input_sender(&self) -> Sender<Message> {
+        self.sender.clone()
+    }
+
+    /// Handles one chunk of user input: palette keys or the focused shell.
+    pub fn handle_input(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if let Some(open) = self.palette.as_mut() {
+            match open.feed(bytes) {
+                Some(PaletteEvent::Choose(command)) => {
+                    self.palette = None;
+                    self.apply(command)?;
+                }
+                Some(PaletteEvent::Close) => self.palette = None,
+                Some(PaletteEvent::Moved) | None => {}
+            }
+            return Ok(());
+        }
+        if is_palette_key(bytes) {
+            self.palette = Some(Palette::new());
+            return Ok(());
+        }
+        if let Some(pane) = self.focused_mut() {
+            pane.session.write(bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Writes bytes to the focused shell.
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if let Some(pane) = self.focused_mut() {
+            pane.session.write(bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Feeds shell output into the pane that owns it.
+    pub fn handle_output(&mut self, tab: usize, pane: usize, bytes: &[u8]) -> io::Result<()> {
+        if let Some(target) = self.tabs.iter_mut().find(|target| target.id == tab)
+            && let Some(target) = target.pane_mut(pane)
+        {
+            let responses = target.terminal.feed(bytes);
+            if !responses.is_empty() {
+                target.session.write(&responses)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes a pane whose shell closed. Returns true when the app should end.
+    pub fn handle_closed(&mut self, tab: usize, pane: usize) -> bool {
+        let quit = remove_pane(
+            &mut self.tabs,
+            tab,
+            pane,
+            &mut self.active_tab,
+            self.dimensions,
+        );
+        self.quit |= quit;
+        self.quit
+    }
+
+    /// Reaps panes whose shell exited without closing the master first.
+    /// Returns whether anything changed.
+    pub fn poll_children(&mut self) -> bool {
+        let mut exited = Vec::new();
+        for tab in &mut self.tabs {
+            for pane in &mut tab.panes {
+                if let Ok(Some(_)) = pane.session.try_wait() {
+                    exited.push((tab.id, pane.id));
+                }
+            }
+        }
+        let mut dirty = !exited.is_empty();
+        for (tab, pane) in exited {
+            self.handle_closed(tab, pane);
+        }
+        dirty &= !self.quit;
+        dirty
+    }
+
+    /// Applies a new window size in cells to every tab and its PTYs.
+    pub fn resize(&mut self, dimensions: (usize, usize)) {
+        if dimensions == self.dimensions {
+            return;
+        }
+        self.dimensions = dimensions;
+        for tab in &mut self.tabs {
+            resize_tab(tab, dimensions);
+        }
+    }
+
+    /// Moves the focus to the pane under a cell, if there is one.
+    pub fn focus_at(&mut self, x: usize, y: usize) -> bool {
+        let layout = self.layout();
+        let Some((id, _)) = layout.panes.iter().find(|(_, rect)| {
+            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+        }) else {
+            return false;
+        };
+        let tab = self.tab_mut();
+        if tab.focus == *id {
+            return false;
+        }
+        tab.focus = *id;
+        true
+    }
+
+    /// Renders block state, tab list and pane position into one status line.
+    pub fn status_line(&self) -> String {
+        if !self.notice.is_empty() {
+            return self.notice.clone();
+        }
+        let focused = self.focused();
+        let cwd = focused
+            .and_then(|pane| pane.terminal.blocks.current())
+            .map(|block| block.cwd.as_str())
+            .filter(|cwd| !cwd.is_empty())
+            .unwrap_or("~");
+        let state = match focused.and_then(|pane| pane.terminal.blocks.current()) {
+            Some(block) => match (block.state, block.exit_code) {
+                (BlockState::Running, _) => "running".to_owned(),
+                (BlockState::Done, Some(code)) => format!("exit {code}"),
+                _ => "ready".to_owned(),
+            },
+            None => "ready".to_owned(),
+        };
+        let tab = self.tab();
+        let labels: Vec<String> = self
+            .tab_labels()
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                if index == self.active_tab {
+                    format!("[{name}*]")
+                } else {
+                    format!("[{name}]")
+                }
+            })
+            .collect();
+        let blocks = focused.map_or(0, |pane| pane.terminal.blocks.len());
+        format!(
+            " {} | pane {}/{} | {cwd} | {state} | blocks {blocks} | F1",
+            labels.join(" "),
+            tab.focus_position() + 1,
+            tab.tree.leaves().len(),
+        )
+    }
+
+    /// Applies one palette command.
+    #[expect(clippy::too_many_lines)]
+    pub fn apply(&mut self, command: Command) -> io::Result<()> {
+        match command {
+            Command::NewTab => {
+                match spawn_pane(
+                    self.next_pane,
+                    self.next_tab,
+                    &self.shell,
+                    self.dimensions.0,
+                    self.dimensions.1,
+                    &self.sender,
+                ) {
+                    Ok(pane) => {
+                        let pane_id = pane.id;
+                        self.tabs.push(Tab {
+                            id: self.next_tab,
+                            title: shell_title(&self.shell),
+                            panes: vec![pane],
+                            focus: pane_id,
+                            tree: SplitTree::new(pane_id),
+                        });
+                        self.active_tab = self.tabs.len() - 1;
+                        self.next_tab += 1;
+                        self.next_pane += 1;
+                    }
+                    Err(error) => self.notice = format!("could not open tab: {error}"),
+                }
+            }
+            Command::NextTab => {
+                if !self.tabs.is_empty() {
+                    self.active_tab = (self.active_tab + 1) % self.tabs.len();
+                }
+            }
+            Command::CloseTab => {
+                let id = self.tabs[self.active_tab].id;
+                if remove_tab(&mut self.tabs, id, &mut self.active_tab) {
+                    self.quit = true;
+                }
+            }
+            Command::SplitDown | Command::SplitRight => {
+                let orientation = if matches!(command, Command::SplitDown) {
+                    Orientation::Stacked
+                } else {
+                    Orientation::SideBySide
+                };
+                self.split(orientation)?;
+            }
+            Command::NextPane => {
+                let tab = self.tab_mut();
+                let leaves = tab.tree.leaves();
+                if leaves.len() > 1
+                    && let Some(position) = leaves.iter().position(|id| *id == tab.focus)
+                {
+                    tab.focus = leaves[(position + 1) % leaves.len()];
+                }
+            }
+            Command::ClosePane => {
+                let tab_id = self.tab().id;
+                let pane = self.tab().focus;
+                if self.tab().panes.len() == 1 {
+                    if remove_tab(&mut self.tabs, tab_id, &mut self.active_tab) {
+                        self.quit = true;
+                    }
+                    return Ok(());
+                }
+                let dimensions = self.dimensions;
+                let tab = self.tab_mut();
+                let Some(next) = tab.tree.remove(pane) else {
+                    return Ok(());
+                };
+                tab.panes.retain(|found| found.id != pane);
+                tab.focus = next;
+                resize_tab(tab, dimensions);
+            }
+            Command::GrowPane | Command::ShrinkPane => {
+                let delta = if matches!(command, Command::GrowPane) {
+                    5
+                } else {
+                    -5
+                };
+                let dimensions = self.dimensions;
+                let tab = self.tab_mut();
+                if tab.tree.resize(tab.focus, delta) {
+                    resize_tab(tab, dimensions);
+                } else {
+                    self.notice = "no split to resize".to_owned();
+                }
+            }
+            Command::CycleTheme => {
+                self.theme = if self.theme.name == theme::LIGHT.name {
+                    &theme::DARK
+                } else {
+                    &theme::LIGHT
+                };
+            }
+            Command::ClearScreen => {
+                if let Some(pane) = self.focused_mut() {
+                    let _ = pane.terminal.feed(b"\x1b[2J\x1b[H");
+                }
+            }
+            Command::ResetTerminal => {
+                if let Some(pane) = self.focused_mut() {
+                    let _ = pane.terminal.feed(b"\x1bc");
+                }
+            }
+            Command::Quit => self.quit = true,
+        }
+        Ok(())
+    }
+
+    /// Splits the focused pane, creating its shell only once the layout fits.
+    pub fn split(&mut self, orientation: Orientation) -> io::Result<()> {
+        let area = self.area();
+        let tab = self.tab();
+        if !split_fits(&tab.tree, tab.focus, self.next_pane, orientation, area) {
+            self.notice = format!(
+                "not enough room for another pane to the {}",
+                orientation.label()
+            );
+            return Ok(());
+        }
+        let tab_id = tab.id;
+        let (cols, rows) = tab.pane(tab.focus).map_or(self.dimensions, |pane| {
+            (pane.terminal.grid.cols(), pane.terminal.grid.rows())
+        });
+        let pane = match spawn_pane(
+            self.next_pane,
+            tab_id,
+            &self.shell,
+            cols,
+            rows,
+            &self.sender,
+        ) {
+            Ok(pane) => pane,
+            Err(error) => {
+                self.notice = format!("could not split pane: {error}");
+                return Ok(());
+            }
+        };
+        let id = pane.id;
+        let tab = self.tab_mut();
+        if !tab.tree.split(tab.focus, id, orientation) {
+            self.notice = "could not place the new pane".to_owned();
+            return Ok(());
+        }
+        tab.focus = id;
+        tab.panes.push(pane);
+        self.next_pane += 1;
+        let dimensions = self.dimensions;
+        resize_tab(self.tab_mut(), dimensions);
+        Ok(())
+    }
+
+    /// Window title of the active tab.
+    pub fn title(&self) -> String {
+        let tab = self.tab();
+        if tab.title.is_empty() {
+            "weft".to_owned()
+        } else {
+            format!("{} - weft", tab.title)
+        }
+    }
+}
+
+/// Whether a new pane of the given orientation fits in the focused area.
+pub fn split_fits(
+    tree: &SplitTree,
+    focus: usize,
+    id: usize,
+    orientation: Orientation,
+    area: Rect,
+) -> bool {
+    let mut preview = tree.clone();
+    if !preview.split(focus, id, orientation) {
+        return false;
+    }
+    preview.layout(area).panes.iter().any(|(pane, rect)| {
+        *pane == id
+            && match orientation {
+                Orientation::Stacked => rect.height >= 3,
+                Orientation::SideBySide => rect.width >= 20,
+            }
+    })
+}
+
+fn spawn_pane(
+    pane: usize,
+    tab: usize,
+    shell: &str,
+    cols: usize,
+    rows: usize,
+    sender: &Sender<Message>,
+) -> io::Result<Pane> {
+    let session = Session::spawn(shell, &[], cols, rows)?;
+    let mut master = session.try_clone_master()?;
+    let output_sender = sender.clone();
+    thread::spawn(move || {
+        let mut buffer = [0u8; READ_BUFFER];
+        loop {
+            match master.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => {
+                    let message = Message::Output {
+                        tab,
+                        pane,
+                        bytes: buffer[..count].to_vec(),
+                    };
+                    if output_sender.send(message).is_err() {
+                        return;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        let _ = output_sender.send(Message::Closed { tab, pane });
+    });
+    Ok(Pane {
+        id: pane,
+        session,
+        terminal: Terminal::new(cols, rows),
+    })
+}
+
+fn resize_tab(tab: &mut Tab, dimensions: (usize, usize)) {
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: dimensions.0,
+        height: dimensions.1,
+    };
+    let layout = tab.tree.layout(area);
+    if layout.panes.len() != tab.panes.len() {
+        return;
+    }
+    for (id, rect) in layout.panes {
+        if let Some(pane) = tab.pane_mut(id) {
+            pane.terminal.resize(rect.width, rect.height);
+            let _ = pane.session.resize(rect.width, rect.height);
+        }
+    }
+}
+
+/// Removes a whole tab. Returns true when none are left.
+fn remove_tab(tabs: &mut Vec<Tab>, id: usize, active: &mut usize) -> bool {
+    let Some(position) = tabs.iter().position(|tab| tab.id == id) else {
+        return tabs.is_empty();
+    };
+    tabs.remove(position);
+    if tabs.is_empty() {
+        return true;
+    }
+    if *active > position {
+        *active -= 1;
+    }
+    *active = (*active).min(tabs.len() - 1);
+    false
+}
+
+/// Removes one pane, and its tab when it was the last one. Returns true when
+/// no tabs remain.
+fn remove_pane(
+    tabs: &mut Vec<Tab>,
+    tab_id: usize,
+    pane_id: usize,
+    active: &mut usize,
+    dimensions: (usize, usize),
+) -> bool {
+    let Some(position) = tabs.iter().position(|tab| tab.id == tab_id) else {
+        return tabs.is_empty();
+    };
+    let tab = &mut tabs[position];
+    let Some(pane) = tab.panes.iter().position(|pane| pane.id == pane_id) else {
+        return false;
+    };
+    if tab.panes.len() == 1 {
+        tab.panes.remove(pane);
+        tabs.remove(position);
+        if tabs.is_empty() {
+            return true;
+        }
+        if *active > position {
+            *active -= 1;
+        }
+        *active = (*active).min(tabs.len() - 1);
+        return false;
+    }
+    let was_focused = tab.focus == pane_id;
+    let next = tab.tree.remove(pane_id);
+    tab.panes.remove(pane);
+    if was_focused {
+        tab.focus = next
+            .or_else(|| tab.tree.leaves().first().copied())
+            .unwrap_or(0);
+    } else if !tab.tree.contains(tab.focus) {
+        tab.focus = tab.tree.leaves().first().copied().unwrap_or(0);
+    }
+    resize_tab(tab, dimensions);
+    false
+}
+
+fn shell_title(shell: &str) -> String {
+    Path::new(shell)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(|| shell.to_owned(), str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_starts_on_the_first_entry_and_clamps() {
+        let mut palette = Palette::new();
+        assert_eq!(palette.selected(), 0);
+        assert_eq!(palette.choose(), Command::NewTab);
+        palette.up();
+        assert_eq!(palette.selected(), 0);
+        for _ in 0..PALETTE.len() * 2 {
+            palette.down();
+        }
+        assert_eq!(palette.selected(), PALETTE.len() - 1);
+        assert_eq!(palette.choose(), Command::Quit);
+    }
+
+    #[test]
+    fn palette_decodes_moves_and_choose_from_one_chunk() {
+        let mut palette = Palette::new();
+        assert_eq!(palette.feed(b"\x1b[B"), Some(PaletteEvent::Moved));
+        assert_eq!(palette.selected(), 1);
+        assert_eq!(
+            palette.feed(b"\r"),
+            Some(PaletteEvent::Choose(Command::NextTab))
+        );
+        assert_eq!(palette.feed(b"\x03"), Some(PaletteEvent::Close));
+    }
+
+    #[test]
+    fn f1_opens_the_palette_in_both_encodings() {
+        assert!(is_palette_key(b"\x1bOP"));
+        assert!(is_palette_key(b"\x1b[11~"));
+        assert!(!is_palette_key(b"\x1b[A"));
+    }
+
+    #[test]
+    fn a_split_is_rejected_when_the_pane_would_be_too_small() {
+        let tree = SplitTree::new(0);
+        let narrow = Rect {
+            x: 0,
+            y: 0,
+            width: 30,
+            height: 10,
+        };
+        assert!(!split_fits(&tree, 0, 1, Orientation::SideBySide, narrow));
+        assert!(split_fits(&tree, 0, 1, Orientation::Stacked, narrow));
+        let short = Rect {
+            x: 0,
+            y: 0,
+            width: 80,
+            height: 4,
+        };
+        assert!(!split_fits(&tree, 0, 1, Orientation::Stacked, short));
+        assert!(split_fits(&tree, 0, 1, Orientation::SideBySide, short));
+    }
+
+    #[test]
+    fn split_fits_rejects_an_unknown_focus() {
+        let tree = SplitTree::new(0);
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 80,
+            height: 24,
+        };
+        assert!(!split_fits(&tree, 7, 1, Orientation::Stacked, area));
+    }
+}
