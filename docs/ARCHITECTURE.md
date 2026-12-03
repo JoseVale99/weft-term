@@ -145,10 +145,16 @@ Reglas:
 ## Editor de entrada
 
 Buffer de grafemas, cursor por índice, undo por transacciones y soporte de IME
-desde el primer día. El editor no es un widget de terminal: es un editor de texto
-con sintaxis de shell, lo que permite multilínea real, resaltado y autocompletado
-sin trucos sobre `readline`. Si el buffer crece, se evalúa `ropey` con datos de
-M3.
+desde el primer día. Cada cambio continuo (teclear o borrar) se funde en un solo
+paso; un movimiento, un kill, un pegado o un cambio de línea empiezan otro. La
+pila vive en memoria y se recorta a 256 pasos. El editor no es un widget de
+terminal: es un editor de texto con sintaxis de shell, lo que permite multilínea
+real, resaltado y autocompletado sin trucos sobre `readline`.`Tab` completa
+primero contra historial, builtins y ejecutables del `PATH`; cuando la palabra
+tiene `/`, `.` o `~`, `weft-term::complete` lista el directorio y reemplaza la
+palabra entera con la ruta, no solo la cola. `proptest` compara 300 secuencias
+de edición contra un modelo de referencia y demuestra que undo/redo vuelve al
+estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
 
 ## Seguridad del agente
 
@@ -174,6 +180,9 @@ M3.
   (para servidores con raíz propia). Un test e2e comprueba el intercambio TLS
   contra `openssl s_server` con certificado autofirmado.
 - `weft workflow` lista y ejecuta comandos guardados con `{{parámetro}}`.
+- El editor de la entrada soporta undo/redo (`Ctrl-Z`, `Alt-Z`), IME con
+  preedit flotante, completado de historial, builtins, ejecutables y rutas, y
+  los casos de edición están cubiertos con `proptest` (300 casos).
 - El front-end Unix tiene temas propios (`weft-dark`, `weft-light`), paleta de
   comandos en F1, pestañas y un árbol binario de splits. Cada panel tiene su
   propio PTY y su propio `Terminal`; el enfocado recibe la entrada y muestra el

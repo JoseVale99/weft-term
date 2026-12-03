@@ -345,24 +345,49 @@ impl Editor {
     /// Inserts the unique completion for the current word, or its longest
     /// common prefix when there are several candidates.
     pub fn complete(&mut self, candidates: &[String]) -> Completion {
-        let word = self.word();
-        let matching: Vec<&String> = candidates
-            .iter()
-            .filter(|candidate| candidate.starts_with(word))
-            .collect();
-        if matching.is_empty() {
+        let word = self.word().to_owned();
+        match pick(&word, candidates) {
+            Pick::None => Completion::None,
+            Pick::Unique(only) => {
+                self.insert(&only[word.len()..]);
+                Completion::Inserted
+            }
+            Pick::Prefix(prefix) => {
+                self.insert(&prefix[word.len()..]);
+                Completion::Inserted
+            }
+            Pick::Ambiguous(matching) => Completion::Ambiguous(matching),
+        }
+    }
+
+    /// Replaces the word with the matching path, or its longest common prefix.
+    ///
+    /// Paths replace the whole word instead of extending it: `src/m` plus
+    /// `src/main.rs` must become `src/main.rs`, never `src/msrc/main.rs`.
+    pub fn complete_path(&mut self, candidates: &[String]) -> Completion {
+        let word = self.word().to_owned();
+        if word.is_empty() {
             return Completion::None;
         }
-        if let [only] = matching.as_slice() {
-            self.insert(&only[word.len()..]);
-            return Completion::Inserted;
+        match pick(&word, candidates) {
+            Pick::None => Completion::None,
+            Pick::Unique(only) => self.replace_word(&word, only),
+            Pick::Prefix(prefix) => self.replace_word(&word, &prefix),
+            Pick::Ambiguous(matching) => Completion::Ambiguous(matching),
         }
-        let prefix = common_prefix(&matching);
-        if prefix.len() > word.len() {
-            self.insert(&prefix[word.len()..]);
-            return Completion::Inserted;
+    }
+
+    /// Replaces the current word with `value`, which must extend it.
+    fn replace_word(&mut self, word: &str, value: &str) -> Completion {
+        if value.len() <= word.len() {
+            return Completion::None;
         }
-        Completion::Ambiguous(matching.into_iter().cloned().collect())
+        let start = self.cursor - word.len();
+        self.record(true, true);
+        self.text.replace_range(start..self.cursor, value);
+        self.cursor = start + value.len();
+        self.desired_column = None;
+        Completion::Inserted
     }
 
     fn previous_grapheme(&self) -> Option<(usize, usize)> {
@@ -448,19 +473,45 @@ fn byte_at(text: &str, row: usize, column: usize) -> usize {
         .map_or(start + line.len(), |(index, _)| start + index)
 }
 
+/// What a candidate list offers for one word.
+enum Pick<'a> {
+    None,
+    Unique(&'a String),
+    Prefix(String),
+    Ambiguous(Vec<String>),
+}
+
+fn pick<'a>(word: &str, candidates: &'a [String]) -> Pick<'a> {
+    let matching: Vec<&String> = candidates
+        .iter()
+        .filter(|candidate| candidate.starts_with(word))
+        .collect();
+    if matching.is_empty() {
+        return Pick::None;
+    }
+    if let [only] = matching.as_slice() {
+        return Pick::Unique(only);
+    }
+    let prefix = common_prefix(&matching);
+    if prefix.len() > word.len() {
+        Pick::Prefix(prefix)
+    } else {
+        Pick::Ambiguous(matching.into_iter().cloned().collect())
+    }
+}
+
 fn common_prefix(candidates: &[&String]) -> String {
     let Some(first) = candidates.first() else {
         return String::new();
     };
     let mut prefix = String::new();
-    for (index, c) in first.char_indices() {
-        let next = index + c.len_utf8();
-        if candidates
+    for c in first.chars() {
+        prefix.push(c);
+        if !candidates
             .iter()
-            .all(|candidate| candidate[..next] == first[..next])
+            .all(|candidate| candidate.starts_with(&prefix))
         {
-            prefix.push(c);
-        } else {
+            prefix.pop();
             break;
         }
     }
@@ -470,6 +521,7 @@ fn common_prefix(candidates: &[&String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn inserts_at_the_cursor() {
@@ -576,6 +628,44 @@ mod tests {
     }
 
     #[test]
+    fn path_completion_replaces_the_whole_word() {
+        let mut editor = Editor::new();
+        editor.insert("src/ma");
+        let candidates = vec!["src/main.rs".to_owned(), "src/Makefile".to_owned()];
+        assert_eq!(editor.complete_path(&candidates), Completion::Inserted);
+        assert_eq!(editor.text(), "src/main.rs");
+        assert_eq!(editor.cursor(), "src/main.rs".len());
+    }
+
+    #[test]
+    fn path_completion_stops_at_the_shared_directory_prefix() {
+        let mut editor = Editor::new();
+        editor.insert("src/ma");
+        let candidates = vec!["src/main.rs".to_owned(), "src/main_test.rs".to_owned()];
+        assert_eq!(editor.complete_path(&candidates), Completion::Inserted);
+        assert_eq!(editor.text(), "src/main");
+    }
+
+    #[test]
+    fn path_completion_lists_the_ambiguous_candidates() {
+        let mut editor = Editor::new();
+        editor.insert("src/");
+        let candidates = vec!["src/main.rs".to_owned(), "src/lib.rs".to_owned()];
+        assert_eq!(
+            editor.complete_path(&candidates),
+            Completion::Ambiguous(vec!["src/main.rs".to_owned(), "src/lib.rs".to_owned()])
+        );
+        assert_eq!(editor.text(), "src/");
+    }
+
+    #[test]
+    fn an_empty_word_never_completes_to_a_path() {
+        let mut editor = Editor::new();
+        let candidates = vec!["src/main.rs".to_owned()];
+        assert_eq!(editor.complete_path(&candidates), Completion::None);
+    }
+
+    #[test]
     fn ambiguous_completion_inserts_the_common_prefix() {
         let mut editor = Editor::new();
         editor.insert("ca");
@@ -662,5 +752,163 @@ mod tests {
         let mut editor = Editor::new();
         editor.insert("áé");
         assert_eq!(editor.line_column(), (0, 2));
+    }
+
+    /// The behaviour the editor must reproduce, kept as a plain string and a
+    /// byte cursor. Only ASCII and newlines are generated, so one byte is one
+    /// character and the model stays obviously correct.
+    #[derive(Debug, Default)]
+    struct Model {
+        text: String,
+        cursor: usize,
+    }
+
+    impl Model {
+        fn insert(&mut self, c: char) {
+            self.text.insert(self.cursor, c);
+            self.cursor += c.len_utf8();
+        }
+
+        fn newline(&mut self) {
+            self.insert('\n');
+        }
+
+        fn backspace(&mut self) {
+            if let Some(c) = self.text[..self.cursor].chars().next_back() {
+                self.cursor -= c.len_utf8();
+                self.text.remove(self.cursor);
+            }
+        }
+
+        fn delete_forward(&mut self) {
+            if self.cursor < self.text.len() {
+                self.text.remove(self.cursor);
+            }
+        }
+
+        fn left(&mut self) {
+            if let Some(c) = self.text[..self.cursor].chars().next_back() {
+                self.cursor -= c.len_utf8();
+            }
+        }
+
+        fn right(&mut self) {
+            if let Some(c) = self.text[self.cursor..].chars().next() {
+                self.cursor += c.len_utf8();
+            }
+        }
+
+        fn home(&mut self) {
+            self.cursor = self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
+        }
+
+        fn end(&mut self) {
+            self.cursor = self.text[self.cursor..]
+                .find('\n')
+                .map_or(self.text.len(), |i| self.cursor + i);
+        }
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Op {
+        Insert(char),
+        Newline,
+        Backspace,
+        Delete,
+        Left,
+        Right,
+        Home,
+        End,
+    }
+
+    fn op() -> proptest::strategy::BoxedStrategy<Op> {
+        use proptest::prelude::*;
+        prop_oneof![
+            (0x20u8..0x7f).prop_map(|byte| Op::Insert(char::from(byte))),
+            Just(Op::Newline),
+            Just(Op::Backspace),
+            Just(Op::Delete),
+            Just(Op::Left),
+            Just(Op::Right),
+            Just(Op::Home),
+            Just(Op::End),
+        ]
+        .boxed()
+    }
+
+    fn apply(op: Op, editor: &mut Editor, model: &mut Model) {
+        match op {
+            Op::Insert(c) => {
+                editor.insert(&c.to_string());
+                model.insert(c);
+            }
+            Op::Newline => {
+                editor.insert_newline();
+                model.newline();
+            }
+            Op::Backspace => {
+                editor.backspace();
+                model.backspace();
+            }
+            Op::Delete => {
+                editor.delete_forward();
+                model.delete_forward();
+            }
+            Op::Left => {
+                editor.move_left();
+                model.left();
+            }
+            Op::Right => {
+                editor.move_right();
+                model.right();
+            }
+            Op::Home => {
+                editor.move_home();
+                model.home();
+            }
+            Op::End => {
+                editor.move_end();
+                model.end();
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: 300,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        #[test]
+        fn editing_matches_the_reference_model(ops in proptest::collection::vec(op(), 0..48)) {
+            let mut editor = Editor::new();
+            let mut model = Model::default();
+            for op in ops {
+                apply(op, &mut editor, &mut model);
+                prop_assert_eq!(editor.text(), model.text.as_str());
+                prop_assert_eq!(editor.cursor(), model.cursor);
+            }
+        }
+
+        #[test]
+        fn undo_and_redo_round_trip_the_final_state(ops in proptest::collection::vec(op(), 1..32)) {
+            let mut editor = Editor::new();
+            let mut model = Model::default();
+            for op in ops {
+                apply(op, &mut editor, &mut model);
+            }
+            let final_text = editor.text().to_owned();
+            let final_cursor = editor.cursor();
+            let mut steps = 0;
+            while editor.undo() {
+                steps += 1;
+                prop_assert!(steps < 1_000);
+            }
+            prop_assert_eq!(editor.text(), "");
+            prop_assert_eq!(editor.cursor(), 0);
+            while editor.redo() {}
+            prop_assert_eq!(editor.text(), final_text.as_str());
+            prop_assert_eq!(editor.cursor(), final_cursor);
+        }
     }
 }
