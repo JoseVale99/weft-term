@@ -33,7 +33,7 @@ hilo lector: read() -> Parser (weft-term) -> eventos
                                    |
                        +-----------+-----------+
                        v                       v
-                 vte::Parser -> Term      Blocks
+ Parser propio -> Term Blocks
                      (grid)              (modelo)
                        |                       |
                        +----------+------------+
@@ -83,20 +83,24 @@ El motor no sabe cómo se dibuja. Hoy existen dos front-ends en el crate `weft`:
 
 - **ANSI (implementado, Unix).** Terminal crudo, render por frame y barra de
   estado. Reserva una fila para la barra, por lo que el PTY recibe `filas - 1`.
-- **GPU (experimental, `weft gpu`).** Ventana `winit` (0.30), superficie `wgpu`
-  (30) y glifos con `glyphon` (0.12). Comparte con el TUI el motor (`Terminal`,
-  `Session`, decoder de teclas) y solo sustituye el dibujo. El grid se colapsa
-  en tramos de celdas con el mismo estilo (`cell_runs`, función pura con
-  tests): cada tramo pinta un quad de fondo, subrayado o tachado con un
-  pipeline de quads propio, y un área de texto con su color y sus atributos
-  (negrita, cursiva, atenuado, invertido). Los 256 colores indexados y el
-  invertido se resuelven contra la paleta del tema; el ancho de celda se mide
-  conformando glifos monoespaciados, no con constantes. El cursor es un bloque
-  translúcido encima del texto. Pendiente: selección con ratón, divisiones,
-  paleta y bloques en este front-end. La superficie se crea sobre
-  `Arc<Window>` (`SurfaceTarget<'static>`), por lo que no hay cirugía de
-  lifetimes ni `unsafe`.
-
+- **GPU (`weft gpu`, por defecto si hay display).** Ventana `winit` (0.30),
+ superficie `wgpu` (30) y glifos con `glyphon` (0.12). Comparte con el TUI el
+ motor (`Terminal`, `Session`, decoder de teclas) y todo el estado interactivo
+ (`app::App`: pestañas, paneles, árbol de splits, paleta, foco y avisos), y solo
+ sustituye el dibujo y la traducción de eventos. El grid se colapsa en tramos
+ de celdas con el mismo estilo (`cell_runs_at`, función pura con tests): cada
+ tramo pinta un quad de fondo, subrayado o tachado con un pipeline de quads
+ propio, y un área de texto con su color y sus atributos (negrita, cursiva,
+ atenuado, invertido). Los 256 colores indexados y el invertido se resuelven
+ contra la paleta del tema; el ancho de celda se mide conformando glifos
+ monoespaciados, no con constantes. El cursor es un bloque translúcido encima
+ del texto. La franja de pestañas (una fila) y la paleta F1 se dibujan con los
+ mismos tramos; los separadores de split, con quads de un píxel. El ratón
+ selecciona celdas (invertidas al pintar) y Ctrl+Shift+C/V copian y pegan,
+ envolviendo el pegado en `CSI 200~ ... 201~` cuando el programa activó el modo
+ 2004. Sin display o sin adaptador, el binario cae al TUI. La superficie se
+ crea sobre `Arc<Window>` (`SurfaceTarget<'static>`), por lo que no hay cirugía
+ de lifetimes ni `unsafe`.
 Ambos consumen `Grid` y `Blocks` y nada más. La diferencia está únicamente en
 el dibujo.
 
@@ -183,7 +187,12 @@ M3.
   `kernel32` sin dependencias externas): modo raw y VT por consola, sesión
   spawn/read/write/resize/kill en `weft-term::conpty` y el mismo TUI de Unix.
   El test de ConPTY corre en el CI de Windows; en Unix el código es inerte.
-- La ventana GPU sigue pendiente y requiere red para `winit`/`wgpu`/`glyphon`.
+- La ventana GPU esta implementada (`weft gpu` y modo por defecto con display)
+  y dibuja el grid completo por frame; falta el render por daño y la medicion de
+  fps (`criterion` en modo headless).
+- `crates/xtask` implementa `cargo xtask gate` (fmt, clippy `-D warnings`,
+  tests y paridad) y `cargo xtask parity`. El corpus PTY grabado aun no existe:
+  `parity` corre el corpus del motor y lo informa.
 
 ## Calidad
 
