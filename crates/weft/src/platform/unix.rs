@@ -46,6 +46,16 @@ pub fn is_interactive() -> bool {
     sys::is_tty(0)
 }
 
+/// Whether a graphical display is reachable for the GPU front-end.
+pub fn has_display() -> bool {
+    if cfg!(target_os = "macos") {
+        return true;
+    }
+    ["DISPLAY", "WAYLAND_DISPLAY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
 /// Runs the front-end that fits the environment.
 pub fn interactive() -> io::Result<()> {
     if is_interactive() {

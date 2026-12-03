@@ -20,10 +20,12 @@ mod windows;
 
 #[cfg(unix)]
 pub use unix::{
-    columns, command, default_shell, enter_raw, home, interactive, is_interactive, window_size,
+    columns, command, default_shell, enter_raw, has_display, home, interactive, is_interactive,
+    window_size,
 };
 
 #[cfg(windows)]
 pub use windows::{
-    columns, command, default_shell, enter_raw, home, interactive, is_interactive, window_size,
+    columns, command, default_shell, enter_raw, has_display, home, interactive, is_interactive,
+    window_size,
 };

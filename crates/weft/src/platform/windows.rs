@@ -47,6 +47,11 @@ pub fn default_shell() -> String {
     env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_owned())
 }
 
+/// Whether a graphical display is reachable for the GPU front-end.
+pub fn has_display() -> bool {
+    true
+}
+
 /// Runs the front-end that fits the environment.
 pub fn interactive() -> io::Result<()> {
     super::tui::run()
