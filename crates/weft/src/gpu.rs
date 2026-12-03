@@ -13,7 +13,6 @@ use std::io;
 
 use glyphon::cosmic_text::{
     Attrs, AttrsList, Buffer, BufferLine, Color as TextColor, Family, LineEnding, Metrics, Shaping,
-    Style, Weight,
 };
 use glyphon::{
     Cache, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
@@ -28,6 +27,9 @@ use winit::window::{Window, WindowId};
 
 use weft_term::grid::{Cell, Color, Grid, Wide};
 use weft_term::layout::Orientation;
+
+mod fps;
+mod shaping;
 
 use crate::app::{self, App, Message, PALETTE};
 use crate::clipboard::Clipboard;
@@ -257,6 +259,8 @@ struct GpuState {
     selection: Option<Selection>,
     dragging: bool,
     clipboard: Clipboard,
+    meter: fps::Meter,
+    show_fps: bool,
     pending: std::sync::Arc<std::sync::Mutex<Vec<Message>>>,
 }
 
@@ -270,7 +274,7 @@ struct GpuRenderer {
     text: TextRenderer,
     font_system: glyphon::FontSystem,
     viewport: Viewport,
-    buffers: Vec<Buffer>,
+    shaping: shaping::ShapingCache,
     quad_pipeline: wgpu::RenderPipeline,
     quad_buffer: wgpu::Buffer,
     cell_width: f32,
@@ -384,7 +388,7 @@ impl GpuRenderer {
             text,
             font_system,
             viewport,
-            buffers: Vec::new(),
+            shaping: shaping::ShapingCache::new(),
             quad_pipeline,
             quad_buffer,
             cell_width,
@@ -497,44 +501,22 @@ impl GpuRenderer {
             }
         }
 
-        // Text areas: one per run, positioned by cell.
-        self.buffers.clear();
-        let mut drawn: Vec<usize> = Vec::with_capacity(runs.len());
+        // Text areas: only runs whose text or style changed are re-shaped.
+        let mut shaped: Vec<(shaping::Key, usize)> = Vec::with_capacity(runs.len());
         for (index, run) in runs.iter().enumerate() {
             if run.text.trim().is_empty() {
                 continue;
             }
-            let mut buffer = Buffer::new(
-                &mut self.font_system,
-                Metrics::new(self.cell_width, line_height),
-            );
-            buffer.set_size(Some(width), Some(line_height * 2.0));
-            let attrs = Attrs::new()
-                .family(Family::Monospace)
-                .weight(if run.bold {
-                    Weight::BOLD
-                } else {
-                    Weight::NORMAL
-                })
-                .style(if run.italic {
-                    Style::Italic
-                } else {
-                    Style::Normal
-                });
-            buffer.lines.push(BufferLine::new(
-                run.text.clone(),
-                LineEnding::Lf,
-                AttrsList::new(&attrs),
-                Shaping::Advanced,
-            ));
-            buffer.shape_until_scroll(&mut self.font_system, false);
-            self.buffers.push(buffer);
-            drawn.push(index);
+            shaped.push((shaping::Key::new(&run.text, run.bold, run.italic), index));
         }
-        let mut text_areas: Vec<TextArea<'_>> = Vec::with_capacity(self.buffers.len());
-        for (buffer_index, run_index) in drawn.iter().enumerate() {
+        let keys: Vec<shaping::Key> = shaped.iter().map(|(key, _)| key.clone()).collect();
+        let metrics = Metrics::new(self.cell_width, line_height);
+        self.shaping
+            .ensure(&mut self.font_system, metrics, width, &keys);
+        let mut text_areas: Vec<TextArea<'_>> = Vec::with_capacity(shaped.len());
+        for (key, run_index) in &shaped {
             let run = &runs[*run_index];
-            let buffer = &self.buffers[buffer_index];
+            let buffer = self.shaping.get(key);
             text_areas.push(TextArea {
                 buffer,
                 left: MARGIN + cell_width * run.x as f32,
@@ -1001,8 +983,15 @@ impl GpuState {
 
     /// Paints one frame of the active tab.
     fn frame(&mut self) {
+        self.meter.tick();
+        let sample = self.meter.sample();
         if let Some(window) = &self.window {
-            window.set_title(&self.app.title());
+            let title = self.app.title();
+            let title = match (self.show_fps, sample.or_else(|| self.meter.last())) {
+                (true, Some(fps)) => format!("{title} - {fps:.1} fps"),
+                _ => title,
+            };
+            window.set_title(&title);
         }
         let Some(renderer) = &mut self.renderer else {
             return;
@@ -1292,7 +1281,7 @@ pub fn key_bytes(event: &winit::event::KeyEvent, ctrl: bool, alt: bool) -> Vec<u
 }
 
 /// Runs the GPU front-end until the window closes.
-pub fn run() -> io::Result<()> {
+pub fn run(show_fps: bool) -> io::Result<()> {
     let config = weft_config::Config::load(crate::config_path()).unwrap_or_default();
     let shell = config
         .terminal
@@ -1332,6 +1321,8 @@ pub fn run() -> io::Result<()> {
         selection: None,
         dragging: false,
         clipboard: Clipboard::new(),
+        meter: fps::Meter::new(),
+        show_fps,
     };
     event_loop.set_control_flow(ControlFlow::Wait);
     event_loop.run_app(&mut state).map_err(io::Error::other)?;

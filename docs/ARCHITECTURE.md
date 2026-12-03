@@ -187,12 +187,16 @@ M3.
   `kernel32` sin dependencias externas): modo raw y VT por consola, sesión
   spawn/read/write/resize/kill en `weft-term::conpty` y el mismo TUI de Unix.
   El test de ConPTY corre en el CI de Windows; en Unix el código es inerte.
-- La ventana GPU esta implementada (`weft gpu` y modo por defecto con display)
-  y dibuja el grid completo por frame; falta el render por daño y la medicion de
-  fps (`criterion` en modo headless).
+- La ventana GPU esta implementada (`weft gpu` y modo por defecto con display).
+  El render es por daño: el grid se convierte en runs con estilo y cada run se
+  busca en una cache de shaping por (texto, negrita, cursiva), asi que solo se
+  re-shapea lo que cambio; los runs en blanco no se dibujan. `weft gpu --fps`
+  muestra la tasa medida en el titulo y `cargo run --release --bin weft-budget`
+  mide en headless el parseo y el recorrido del grid 200x60 con scrollback lleno.
 - `crates/xtask` implementa `cargo xtask gate` (fmt, clippy `-D warnings`,
-  tests y paridad) y `cargo xtask parity`. El corpus PTY grabado aun no existe:
-  `parity` corre el corpus del motor y lo informa.
+  tests y paridad), `cargo xtask parity` y `cargo xtask record`. El corpus PTY
+  grabado vive en `crates/weft-term/tests/corpus`; `parity` lo reproduce
+  headless y compara grid, cursor, titulo, bracketed paste y bloques.
 
 ## Calidad
 
