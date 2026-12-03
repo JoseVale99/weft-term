@@ -167,6 +167,16 @@ fn paint(app: &mut App) -> String {
             &mut frame,
         );
     }
+    app.poll_agent();
+    if !app.agent_lines().is_empty() {
+        render::form(
+            &app.agent_lines(),
+            None,
+            app.theme,
+            app.dimensions.0,
+            &mut frame,
+        );
+    }
     if let Some(open) = &app.palette {
         let items: Vec<&str> = crate::app::PALETTE
             .iter()

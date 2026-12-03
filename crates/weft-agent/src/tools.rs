@@ -46,6 +46,21 @@ pub fn specs() -> Vec<ToolSpec> {
             ),
         },
         ToolSpec {
+            name: "git_status",
+            description: "Show the short status and branch of the repository in the working directory.",
+            parameters: object(Vec::new(), &[]),
+        },
+        ToolSpec {
+            name: "recent_commands",
+            description: "List the commands the user ran recently.",
+            parameters: object(Vec::new(), &[]),
+        },
+        ToolSpec {
+            name: "scrollback",
+            description: "Read the visible scrollback of the focused terminal.",
+            parameters: object(Vec::new(), &[]),
+        },
+        ToolSpec {
             name: "propose_command",
             description: "Propose a shell command. It is never executed without approval.",
             parameters: object(

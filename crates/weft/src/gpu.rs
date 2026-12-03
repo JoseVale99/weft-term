@@ -967,6 +967,83 @@ impl GpuState {
             self.request_redraw();
             return;
         }
+        if self.app.agent.is_some() {
+            if self
+                .app
+                .agent
+                .as_ref()
+                .is_some_and(|panel| panel.proposal().is_some())
+            {
+                match &event.logical_key {
+                    WKey::Character(text) if text.eq_ignore_ascii_case("y") => {
+                        if let Some(panel) = self.app.agent.as_mut() {
+                            panel.approve(true);
+                        }
+                    }
+                    WKey::Character(text) if text.eq_ignore_ascii_case("n") => {
+                        if let Some(panel) = self.app.agent.as_mut() {
+                            panel.approve(false);
+                        }
+                    }
+                    WKey::Named(NamedKey::Escape) => {
+                        if let Some(panel) = self.app.agent.as_mut() {
+                            panel.approve(false);
+                        }
+                        self.app.agent = None;
+                    }
+                    _ => {}
+                }
+                self.request_redraw();
+                return;
+            }
+            let busy = self.app.agent.as_ref().is_some_and(|panel| panel.is_busy());
+            if ctrl
+                && matches!(&event.logical_key, WKey::Character(text) if text.eq_ignore_ascii_case("r"))
+            {
+                let recent = self.app.recent_commands();
+                let scrollback = self.app.scrollback_text();
+                if let Some(panel) = self.app.agent.as_mut() {
+                    let _ = panel.retry(recent, scrollback);
+                }
+                self.request_redraw();
+                return;
+            }
+            match &event.logical_key {
+                WKey::Named(NamedKey::Escape) if busy => {
+                    if let Some(panel) = self.app.agent.as_mut() {
+                        panel.cancel();
+                    }
+                }
+                WKey::Named(NamedKey::Escape) => self.app.agent = None,
+                WKey::Named(NamedKey::Enter) => {
+                    let recent = self.app.recent_commands();
+                    let scrollback = self.app.scrollback_text();
+                    if let Some(panel) = self.app.agent.as_mut() {
+                        let _ = panel.submit(recent, scrollback);
+                    }
+                }
+                WKey::Named(NamedKey::F2) => self.app.agent = None,
+                WKey::Named(NamedKey::Backspace) if !busy => {
+                    if let Some(panel) = self.app.agent.as_mut() {
+                        panel.backspace();
+                    }
+                }
+                WKey::Named(NamedKey::Space) if !busy && !ctrl && !alt => {
+                    if let Some(panel) = self.app.agent.as_mut() {
+                        panel.push(" ");
+                    }
+                }
+                WKey::Character(text) if !busy && !ctrl && !alt => {
+                    if let Some(panel) = self.app.agent.as_mut() {
+                        panel.push(text);
+                    }
+                }
+                _ => {}
+            }
+            self.request_redraw();
+            return;
+        }
+
         if self.app.flow_input.is_some() {
             match &event.logical_key {
                 WKey::Named(NamedKey::Escape) => self.app.flow_cancel(),
@@ -987,6 +1064,17 @@ impl GpuState {
 
         if matches!(event.logical_key, WKey::Named(NamedKey::F1)) {
             self.app.palette = Some(app::Palette::new());
+            return;
+        }
+        if matches!(event.logical_key, WKey::Named(NamedKey::F2)) {
+            self.app.toggle_agent();
+            return;
+        }
+        if ctrl
+            && shift
+            && matches!(&event.logical_key, WKey::Character(text) if text.eq_ignore_ascii_case("a"))
+        {
+            self.app.toggle_agent();
             return;
         }
 
@@ -1443,6 +1531,9 @@ fn overlay_parts(app: &App) -> Option<(Vec<String>, Option<usize>)> {
         let lines = app.flow_lines();
         let field = app.flow_input.as_ref().map_or(0, |input| input.field());
         return Some((lines, Some(field + 1)));
+    }
+    if app.agent.is_some() {
+        return Some((app.agent_lines(), None));
     }
     None
 }
