@@ -44,7 +44,7 @@ fn main() -> ExitCode {
         Some("workflow" | "workflows") => workflow(&args[1..]),
         Some("agent") => agent::run(&args[1..]),
         Some("theme" | "themes") => themes(),
-        Some("gpu") => platform::gpu(),
+        Some("gpu") => platform::gpu_with_fps(args.iter().any(|arg| arg == "--fps")),
         Some("tui") => interactive(),
         Some("help" | "--help" | "-h") => {
             print_help();

@@ -6,9 +6,14 @@
 
 use std::io;
 
-/// Runs the experimental GPU front-end.
+/// Runs the GPU front-end.
 pub fn gpu() -> io::Result<()> {
-    crate::gpu::run()
+    crate::gpu::run(false)
+}
+
+/// Runs the GPU front-end, appending the measured frame rate to the title.
+pub fn gpu_with_fps(show_fps: bool) -> io::Result<()> {
+    crate::gpu::run(show_fps)
 }
 
 #[cfg(any(unix, windows))]
