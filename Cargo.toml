@@ -6,6 +6,7 @@ members = [
     "crates/weft-config",
     "crates/weft-store",
     "crates/weft-term",
+    "crates/xtask",
 ]
 default-members = [
     "crates/weft",
