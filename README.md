@@ -93,7 +93,7 @@ shell's semantic markers, never by guessing prompt boundaries.
 | Blocks | Exit code, duration, collapse, navigation, copy command or output |
 | Input | Multiline editor, history search, completion, bracketed paste, IME |
 | Shell | bash, zsh, fish integration with install and rollback |
-| Window | Tabs, splits, command palette, themes, configurable keybindings |
+| Window | Tabs, splits, pane zoom, command palette, themes, keybindings |
 | Workflows | Parameterized saved commands with validation |
 | Agent | OpenAI-compatible providers, streaming, tools, approval gate |
 | Storage | Local history and sessions in an embedded database |
