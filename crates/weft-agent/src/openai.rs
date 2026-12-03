@@ -19,7 +19,97 @@ pub struct Provider {
     pub model: String,
 }
 
+/// Chat providers Weft knows how to reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProviderKind {
+    /// `OpenAI`'s hosted API.
+    #[default]
+    OpenAi,
+    /// Anthropic's API, which speaks a different protocol.
+    Anthropic,
+    /// A local Ollama daemon.
+    Ollama,
+    /// `OpenRouter`'s OpenAI-compatible gateway.
+    OpenRouter,
+    /// Groq's OpenAI-compatible API.
+    Groq,
+    /// Any other OpenAI-compatible endpoint.
+    Custom,
+}
+
+impl ProviderKind {
+    /// Maps a `[agent] provider` name to a kind.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "anthropic" | "claude" => Self::Anthropic,
+            "ollama" | "local" => Self::Ollama,
+            "openrouter" => Self::OpenRouter,
+            "groq" => Self::Groq,
+            "custom" | "compatible" => Self::Custom,
+            _ => Self::OpenAi,
+        }
+    }
+
+    /// Default base URL for the provider, when it publishes one.
+    #[must_use]
+    pub fn default_base_url(self) -> Option<&'static str> {
+        match self {
+            Self::OpenAi => Some("https://api.openai.com/v1"),
+            Self::Anthropic => Some("https://api.anthropic.com"),
+            Self::Ollama => Some("http://localhost:11434/v1"),
+            Self::OpenRouter => Some("https://openrouter.ai/api/v1"),
+            Self::Groq => Some("https://api.groq.com/openai/v1"),
+            Self::Custom => None,
+        }
+    }
+
+    /// Whether the provider accepts the `OpenAI` chat-completions protocol.
+    #[must_use]
+    pub fn speaks_openai(self) -> bool {
+        self != Self::Anthropic
+    }
+}
+
 impl Provider {
+    /// Builds a provider from a configuration name and optional overrides.
+    ///
+    /// An explicit `base_url` always wins, so a self-hosted gateway can serve
+    /// any provider name.
+    #[must_use]
+    pub fn for_name(name: &str, model: impl Into<String>, base_url: Option<String>) -> Self {
+        let kind = ProviderKind::from_name(name);
+        let base_url = base_url
+            .filter(|url| !url.trim().is_empty())
+            .or_else(|| kind.default_base_url().map(str::to_owned))
+            .unwrap_or_else(|| "https://api.openai.com/v1".to_owned());
+        Self {
+            base_url,
+            model: model.into(),
+        }
+    }
+
+    /// Kind inferred from the configured base URL.
+    #[must_use]
+    pub fn kind(&self) -> ProviderKind {
+        let host = self
+            .base_url
+            .split_once("://")
+            .map_or(self.base_url.as_str(), |(_, rest)| rest)
+            .split(['/', ':'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match host.as_str() {
+            "api.anthropic.com" => ProviderKind::Anthropic,
+            "localhost" | "127.0.0.1" | "::1" => ProviderKind::Ollama,
+            "openrouter.ai" => ProviderKind::OpenRouter,
+            "api.groq.com" => ProviderKind::Groq,
+            "api.openai.com" => ProviderKind::OpenAi,
+            _ => ProviderKind::Custom,
+        }
+    }
+
     /// Endpoint for chat completions.
     pub fn endpoint(&self) -> String {
         format!("{}/chat/completions", self.base_url.trim_end_matches('/'))
@@ -285,6 +375,30 @@ mod tests {
             conversation,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn provider_names_pick_compatible_endpoints() {
+        let ollama = Provider::for_name("ollama", "m", None);
+        assert_eq!(ollama.base_url, "http://localhost:11434/v1");
+        assert_eq!(ollama.kind(), ProviderKind::Ollama);
+        assert_eq!(
+            ollama.endpoint(),
+            "http://localhost:11434/v1/chat/completions"
+        );
+
+        let groq = Provider::for_name("groq", "m", None);
+        assert_eq!(groq.kind(), ProviderKind::Groq);
+        assert!(groq.kind().speaks_openai());
+
+        let anthropic = Provider::for_name("anthropic", "m", None);
+        assert_eq!(anthropic.kind(), ProviderKind::Anthropic);
+        assert!(!anthropic.kind().speaks_openai());
+
+        let custom =
+            Provider::for_name("openrouter", "m", Some("http://gateway.test/v1".to_owned()));
+        assert_eq!(custom.base_url, "http://gateway.test/v1");
+        assert_eq!(custom.kind(), ProviderKind::Custom);
     }
 
     #[test]

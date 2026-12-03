@@ -41,11 +41,18 @@ fn provider(agent: &Agent) -> Result<Provider, String> {
         .clone()
         .filter(|model| !model.trim().is_empty())
         .ok_or_else(|| "set `model` in the [agent] section".to_owned())?;
-    let base_url = agent
-        .base_url
-        .clone()
-        .unwrap_or_else(|| "https://api.openai.com/v1".to_owned());
-    Ok(Provider { base_url, model })
+    let provider = Provider::for_name(
+        agent.provider.as_deref().unwrap_or("openai"),
+        model,
+        agent.base_url.clone(),
+    );
+    if !provider.kind().speaks_openai() {
+        return Err(
+            "anthropic speaks its own protocol; point `base_url` at an OpenAI-compatible gateway"
+                .to_owned(),
+        );
+    }
+    Ok(provider)
 }
 
 fn check(agent: &Agent) -> io::Result<()> {
@@ -135,6 +142,173 @@ fn chat(agent: &Agent, prompt: &str, ca_file: Option<&str>) -> io::Result<()> {
     Ok(())
 }
 
+/// One step of a streamed agent turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatEvent {
+    /// A piece of assistant text.
+    Text(String),
+    /// A read-only tool finished; the name and its output.
+    Tool(String, String),
+    /// The agent wants to run a command and waits for approval.
+    Proposal {
+        /// Exact command line.
+        command: String,
+        /// Why the command helps.
+        reason: String,
+    },
+    /// The turn finished.
+    Done,
+    /// The turn failed; the message is ready to show.
+    Failed(String),
+}
+
+/// Runs one agent turn and reports every step through `sink`.
+///
+/// `recent` and `scrollback` are the snapshots the read tools may return; the
+/// caller owns the terminal state, so the worker never touches it. The turn
+/// stops after `MAX_TOOL_ROUNDS` rounds, when the model proposes a command
+/// (approval is the caller's job) or when `cancel` becomes true.
+pub fn chat_stream(
+    agent: &Agent,
+    prompt: &str,
+    ca_file: Option<&str>,
+    recent: &[String],
+    scrollback: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+    sink: &mut dyn FnMut(ChatEvent),
+) -> io::Result<()> {
+    use std::sync::atomic::Ordering;
+
+    let provider = match provider(agent) {
+        Ok(provider) => provider,
+        Err(message) => {
+            sink(ChatEvent::Failed(message));
+            return Ok(());
+        }
+    };
+    let Some(key) = api_key() else {
+        sink(ChatEvent::Failed(
+            "missing OPENAI_API_KEY or WEFT_API_KEY".to_owned(),
+        ));
+        return Ok(());
+    };
+    let mut conversation = Conversation::new(SYSTEM_PROMPT, 40);
+    conversation.push(Role::User, prompt);
+
+    for _ in 0..MAX_TOOL_ROUNDS {
+        if cancel.load(Ordering::Relaxed) {
+            sink(ChatEvent::Failed("cancelled".to_owned()));
+            return Ok(());
+        }
+        let request = match Request::new(provider.clone(), conversation.clone()) {
+            Ok(request) => request,
+            Err(error) => {
+                sink(ChatEvent::Failed(error.to_string()));
+                return Ok(());
+            }
+        };
+        let events = match send(&request, Some(&key), ca_file) {
+            Ok(events) => events,
+            Err(error) => {
+                sink(ChatEvent::Failed(error.to_string()));
+                return Ok(());
+            }
+        };
+        let mut text = String::new();
+        let mut calls = Vec::new();
+        for event in events {
+            match event {
+                Event::Text(chunk) => {
+                    text.push_str(&chunk);
+                    sink(ChatEvent::Text(chunk));
+                }
+                Event::ToolCall(call) => calls.push(call),
+                Event::Done => break,
+            }
+        }
+        if !text.is_empty() {
+            conversation.push(Role::Assistant, text);
+        }
+        if calls.is_empty() {
+            sink(ChatEvent::Done);
+            return Ok(());
+        }
+        let mut results = String::new();
+        for call in &calls {
+            if cancel.load(Ordering::Relaxed) {
+                sink(ChatEvent::Failed("cancelled".to_owned()));
+                return Ok(());
+            }
+            let output = match panel_call(call, recent, scrollback, sink) {
+                Ok(Some(output)) => output,
+                // A proposal ends the turn: running it needs the user.
+                Ok(None) => return Ok(()),
+                Err(error) => format!("error: {error}"),
+            };
+            sink(ChatEvent::Tool(call.name.clone(), output.clone()));
+            results.push_str(&format!("### {}\n{output}\n", call.name));
+        }
+        conversation.push(
+            Role::User,
+            format!(
+                "Tool output:\n{results}\nContinue with the task. Do not repeat a \
+                 command that already ran."
+            ),
+        );
+    }
+    sink(ChatEvent::Done);
+    Ok(())
+}
+
+/// Runs a panel-safe tool. A proposal is reported and returns `None`.
+fn panel_call(
+    call: &ToolCall,
+    recent: &[String],
+    scrollback: &str,
+    sink: &mut dyn FnMut(ChatEvent),
+) -> io::Result<Option<String>> {
+    let arguments = match parse(&call.arguments) {
+        Ok(arguments) => arguments,
+        Err(error) => return Ok(Some(format!("error: invalid tool arguments: {error}"))),
+    };
+    let output = match call.name.as_str() {
+        "read_file" => read_file(&arguments),
+        "list_dir" => list_dir(&arguments),
+        "git_status" => git_status(),
+        "recent_commands" => {
+            let mut text = String::new();
+            for line in recent.iter().rev() {
+                text.push_str(line);
+                text.push('\n');
+            }
+            Ok(text)
+        }
+        "scrollback" => Ok(truncate(scrollback, 32 * 1024)),
+        "propose_command" => {
+            let command = argument(&arguments, "command")?;
+            let reason = argument(&arguments, "reason").unwrap_or_default();
+            sink(ChatEvent::Proposal { command, reason });
+            return Ok(None);
+        }
+        other => Ok(format!("error: unknown tool `{other}`")),
+    };
+    Ok(Some(match output {
+        Ok(text) => text,
+        Err(error) => format!("error: {error}"),
+    }))
+}
+
+/// Prompt the panel conversation starts with.
+pub const SYSTEM_PROMPT: &str = "You are Weft's assistant, embedded in a terminal. \
+     Answer in the user's language and be brief. Use read_file, list_dir, \
+     git_status, recent_commands and scrollback to inspect the project before \
+     answering questions about it. Shell commands are proposals that need the \
+     user's approval; propose one with propose_command and never claim to have \
+     run a command you did not run. Never invent tool output.";
+
+/// Rounds of tool calls before a turn is cut, so a looping model stops.
+const MAX_TOOL_ROUNDS: usize = 4;
+
 fn handle_call(agent: &Agent, call: &ToolCall) -> io::Result<String> {
     let arguments = match parse(&call.arguments) {
         Ok(arguments) => arguments,
@@ -146,6 +320,10 @@ fn handle_call(agent: &Agent, call: &ToolCall) -> io::Result<String> {
             Err(error) => format!("error: {error}"),
         },
         "list_dir" => match list_dir(&arguments) {
+            Ok(text) => text,
+            Err(error) => format!("error: {error}"),
+        },
+        "git_status" => match git_status() {
             Ok(text) => text,
             Err(error) => format!("error: {error}"),
         },
@@ -193,6 +371,18 @@ fn list_dir(arguments: &weft_agent::Value) -> io::Result<String> {
         out.push_str(&format!("... {} more entries\n", entries.len() - 200));
     }
     Ok(out)
+}
+
+/// Short status of the repository in the working directory.
+fn git_status() -> io::Result<String> {
+    let output = std::process::Command::new("git")
+        .args(["status", "--short", "--branch"])
+        .output()?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() {
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+    }
+    Ok(truncate(text.trim_end(), 16 * 1024))
 }
 
 fn argument(arguments: &weft_agent::Value, name: &str) -> io::Result<String> {

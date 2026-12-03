@@ -16,6 +16,7 @@ mod app;
 mod clipboard;
 mod gpu;
 mod keys;
+mod panel;
 mod platform;
 mod render;
 mod repl;
@@ -46,6 +47,11 @@ pub fn load_sessions(limit: usize) -> Vec<app::SessionItem> {
             exit_code: entry.exit_code,
         })
         .collect()
+}
+
+/// Assistant configuration, or a readable error when the file is invalid.
+pub fn load_agent() -> Result<weft_config::Agent, weft_config::Error> {
+    Config::load(config_path()).map(|config| config.agent)
 }
 
 /// Workflows configured for the picker.

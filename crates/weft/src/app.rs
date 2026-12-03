@@ -14,6 +14,7 @@ use weft_term::layout::{Layout, Orientation, Rect, SplitTree};
 use weft_term::{BlockState, Session, Terminal};
 
 use crate::keys::{Decoder, Key};
+use crate::panel::Panel;
 use crate::theme::{self, Theme};
 
 /// A saved command offered by the workflow picker.
@@ -271,11 +272,12 @@ pub enum Command {
     ToggleZoom,
     ToggleSessions,
     Workflows,
+    Agent,
     Quit,
 }
 
 /// Palette entries, in display order.
-pub const PALETTE: [(&str, Command); 16] = [
+pub const PALETTE: [(&str, Command); 17] = [
     ("New tab (Ctrl-Shift-T)", Command::NewTab),
     ("Next tab", Command::NextTab),
     ("Close tab (Ctrl-Shift-X)", Command::CloseTab),
@@ -291,6 +293,7 @@ pub const PALETTE: [(&str, Command); 16] = [
     ("Toggle zoom (Ctrl-Shift-Z)", Command::ToggleZoom),
     ("Toggle sessions (Ctrl-Shift-S)", Command::ToggleSessions),
     ("Workflows", Command::Workflows),
+    ("Assistant (Ctrl-Shift-A)", Command::Agent),
     ("Quit weft (Ctrl-Shift-Q)", Command::Quit),
 ];
 
@@ -363,6 +366,11 @@ impl Palette {
 }
 
 /// Whether a chunk is the F1 key, the palette shortcut in both front-ends.
+/// Whether a chunk is F2, the assistant panel shortcut.
+pub fn is_agent_key(bytes: &[u8]) -> bool {
+    bytes == b"\x1bOQ" || bytes == b"\x1b[12~"
+}
+
 pub fn is_palette_key(bytes: &[u8]) -> bool {
     // F1 is unambiguous in raw mode and shells do not need it to edit a line.
     bytes == b"\x1bOP" || bytes == b"\x1b[11~"
@@ -385,6 +393,8 @@ pub struct App {
     pub flows: Vec<Flow>,
     /// Workflow list overlay.
     pub picker: Option<Picker>,
+    /// Assistant side panel.
+    pub agent: Option<Panel>,
     /// Placeholder form for the chosen workflow.
     pub flow_input: Option<FlowInput>,
     shell: String,
@@ -424,6 +434,7 @@ impl App {
             flows: Vec::new(),
             picker: None,
             flow_input: None,
+            agent: None,
             shell: shell.to_owned(),
             next_tab: 1,
             next_pane: 1,
@@ -538,6 +549,74 @@ impl App {
                     }
                 }
             }
+            return Ok(());
+        }
+        if self.agent.is_some() {
+            let busy = self.agent.as_ref().is_some_and(Panel::is_busy);
+            let proposal = self.agent.as_ref().and_then(Panel::proposal).is_some();
+            if proposal {
+                let run = match bytes {
+                    b"y" | b"Y" => Some(true),
+                    b"n" | b"N" | b"\x1b" | b"\x03" => Some(false),
+                    _ => None,
+                };
+                if let Some(run) = run {
+                    if let Some(panel) = self.agent.as_mut() {
+                        panel.approve(run);
+                    }
+                    if matches!(bytes, b"\x1b" | b"\x03") {
+                        self.agent = None;
+                    }
+                }
+                return Ok(());
+            }
+            match bytes {
+                b"\x1b" if busy => {
+                    if let Some(panel) = self.agent.as_mut() {
+                        panel.cancel();
+                    }
+                    return Ok(());
+                }
+                b"\x1b" | b"\x03" => {
+                    self.toggle_agent();
+                    return Ok(());
+                }
+                b"\r" | b"\x12" => {
+                    let recent = self.recent_commands();
+                    let scrollback = self.scrollback_text();
+                    let Some(panel) = self.agent.as_mut() else {
+                        return Ok(());
+                    };
+                    if bytes == b"\r" {
+                        panel.submit(recent, scrollback)?;
+                    } else {
+                        panel.retry(recent, scrollback)?;
+                    }
+                    return Ok(());
+                }
+                b"\x7f" => {
+                    if let Some(panel) = self.agent.as_mut()
+                        && !busy
+                    {
+                        panel.backspace();
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+            if !busy
+                && let Ok(text) = std::str::from_utf8(bytes)
+                && !text.is_empty()
+                && text.chars().all(|ch| !ch.is_control())
+            {
+                if let Some(panel) = self.agent.as_mut() {
+                    panel.push(text);
+                }
+                return Ok(());
+            }
+        }
+        if is_agent_key(bytes) {
+            self.toggle_agent();
             return Ok(());
         }
         if is_palette_key(bytes) {
@@ -667,6 +746,67 @@ impl App {
     }
 
     /// Records the workflows the picker can run.
+    /// Recent commands the assistant may read.
+    pub fn recent_commands(&self) -> Vec<String> {
+        weft_store::Store::open_default()
+            .and_then(|store| store.load_history(20))
+            .unwrap_or_default()
+    }
+
+    /// Visible scrollback of the focused pane, as plain text.
+    pub fn scrollback_text(&self) -> String {
+        let Some(pane) = self.focused() else {
+            return String::new();
+        };
+        let mut lines: Vec<String> = pane
+            .terminal
+            .grid
+            .scrollback()
+            .rev()
+            .take(200)
+            .map(|row| {
+                let mut text: String = row.iter().map(|cell| cell.ch).collect();
+                let trimmed = text.trim_end().len();
+                text.truncate(trimmed);
+                text
+            })
+            .collect();
+        lines.reverse();
+        for y in 0..pane.terminal.grid.rows() {
+            let row = pane.terminal.grid.row(y);
+            let mut text: String = row.iter().map(|cell| cell.ch).collect();
+            let trimmed = text.trim_end().len();
+            text.truncate(trimmed);
+            lines.push(text);
+        }
+        lines.join(
+            "
+",
+        )
+    }
+
+    /// Opens or closes the assistant panel.
+    pub fn toggle_agent(&mut self) {
+        if let Some(panel) = self.agent.as_mut() {
+            panel.cancel();
+            self.agent = None;
+        } else {
+            self.agent = Some(Panel::new());
+        }
+    }
+
+    /// Drains assistant events.
+    pub fn poll_agent(&mut self) {
+        if let Some(panel) = self.agent.as_mut() {
+            panel.poll();
+        }
+    }
+
+    /// Lines painted by the assistant panel.
+    pub fn agent_lines(&self) -> Vec<String> {
+        self.agent.as_ref().map(Panel::lines).unwrap_or_default()
+    }
+
     pub fn set_flows(&mut self, flows: Vec<Flow>) {
         self.flows = flows;
     }
@@ -1018,6 +1158,7 @@ impl App {
                 let area = self.area();
                 resize_tab(self.tab_mut(), area);
             }
+            Command::Agent => self.toggle_agent(),
             Command::Workflows => {
                 if self.flows.is_empty() {
                     self.notice = "no workflows configured".to_owned();
@@ -1400,6 +1541,13 @@ mod tests {
         app.apply(Command::ToggleSessions).expect("toggle");
         assert!(app.sidebar.is_none());
         assert_eq!(app.area().width, full);
+    }
+
+    #[test]
+    fn f2_is_the_assistant_shortcut() {
+        assert!(is_agent_key(b"\x1bOQ"));
+        assert!(is_agent_key(b"\x1b[12~"));
+        assert!(!is_agent_key(b"\x1bOP"));
     }
 
     #[test]
