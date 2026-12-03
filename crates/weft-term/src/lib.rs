@@ -23,6 +23,7 @@ use serde as _;
 use serde_json as _;
 
 pub mod blocks;
+pub mod complete;
 pub mod corpus;
 pub mod fuzzy;
 pub mod grid;

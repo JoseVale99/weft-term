@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use weft_store::{SessionEntry, Store};
 use weft_term::History;
+use weft_term::complete;
 use weft_term::grid::char_width;
 use weft_term::history::Search;
 use weft_term::input::Editor;
@@ -182,8 +183,14 @@ fn interactive(history_limit: usize, store: Option<&Store>) -> io::Result<()> {
                     Key::Backspace => editor.backspace(),
                     Key::Delete => editor.delete_forward(),
                     Key::Tab => {
-                        let candidates = completions(&history);
-                        let _ = editor.complete(&candidates);
+                        let word = editor.word().to_owned();
+                        if complete::is_path(&word) {
+                            let candidates = complete::path_candidates(&word);
+                            let _ = editor.complete_path(&candidates);
+                        } else {
+                            let candidates = completions(&history);
+                            let _ = editor.complete(&candidates);
+                        }
                     }
                     Key::Char(c) => editor.insert(&c.to_string()),
                     Key::Esc | Key::CtrlD => {}
