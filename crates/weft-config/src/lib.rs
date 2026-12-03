@@ -87,6 +87,134 @@ pub struct Config {
     pub agent: Agent,
     /// Saved, parameterized commands.
     pub workflows: Vec<Workflow>,
+    /// User themes, defined with [terminal] plus a palette per group.
+    pub themes: Vec<Theme>,
+}
+
+/// A theme file: `[terminal]` holds the background, the foreground and the
+/// cursor; `[normal]`, `[bright]` and `[special]` hold the 16 ANSI colors plus
+/// selection and border, the way a standard terminal scheme file lays them out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Theme {
+    /// Name used in `terminal.theme` and the palette.
+    pub name: String,
+    /// Window colors.
+    pub terminal: ThemeTerminal,
+    /// ANSI colors 0 to 7.
+    pub normal: ThemeGroup,
+    /// ANSI colors 8 to 15.
+    pub bright: ThemeGroup,
+    /// Selection and split borders.
+    pub special: ThemeSpecial,
+}
+
+/// Background, foreground and cursor of a theme.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeTerminal {
+    /// Window background.
+    pub background: String,
+    /// Default text color.
+    pub foreground: String,
+    /// Block cursor color.
+    pub cursor: String,
+}
+
+/// Eight ANSI colors as `#rrggbb`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeGroup {
+    /// ANSI black or, for bright colors, bright black.
+    pub black: String,
+    /// ANSI red.
+    pub red: String,
+    /// ANSI green.
+    pub green: String,
+    /// ANSI yellow.
+    pub yellow: String,
+    /// ANSI blue.
+    pub blue: String,
+    /// ANSI magenta.
+    pub magenta: String,
+    /// ANSI cyan.
+    pub cyan: String,
+    /// ANSI white.
+    pub white: String,
+}
+
+/// Field names of [`ThemeGroup`], in ANSI order.
+pub const ANSI_NAMES: [&str; 8] = [
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+];
+
+impl ThemeGroup {
+    /// Colors in ANSI order.
+    #[must_use]
+    pub fn colors(&self) -> [&str; 8] {
+        [
+            &self.black,
+            &self.red,
+            &self.green,
+            &self.yellow,
+            &self.blue,
+            &self.magenta,
+            &self.cyan,
+            &self.white,
+        ]
+    }
+}
+
+/// Selection and border colors.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeSpecial {
+    /// Highlight behind selected text.
+    pub selection: String,
+    /// Split separators and panel edges.
+    pub border: String,
+}
+
+impl Theme {
+    /// Parses `#rrggbb` into three channels.
+    #[must_use]
+    pub fn rgb(text: &str) -> Option<(u8, u8, u8)> {
+        let hex = text.trim().strip_prefix('#')?;
+        if hex.len() != 6 || !hex.is_ascii() {
+            return None;
+        }
+        let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+        Some((channel(0)?, channel(2)?, channel(4)?))
+    }
+
+    /// Every color in the theme, with the field name for error messages.
+    #[must_use]
+    pub fn colors(&self) -> Vec<(&'static str, &str)> {
+        let mut out: Vec<(&'static str, &str)> = vec![
+            ("terminal.background", &self.terminal.background),
+            ("terminal.foreground", &self.terminal.foreground),
+            ("terminal.cursor", &self.terminal.cursor),
+            ("special.selection", &self.special.selection),
+            ("special.border", &self.special.border),
+        ];
+        for (index, value) in self
+            .normal
+            .colors()
+            .into_iter()
+            .chain(self.bright.colors())
+            .enumerate()
+        {
+            let group = match index {
+                0..8 => "normal",
+                _ => "bright",
+            };
+            if let Some(label) = ANSI_NAMES.get(index % 8) {
+                let field = format!("{group}.{label}");
+                out.push((Box::leak(field.into_boxed_str()), value));
+            }
+        }
+        out
+    }
 }
 
 /// A saved command with `{{name}}` placeholders.
@@ -325,6 +453,40 @@ impl Config {
                     field: "workflows",
                     reason: format!("duplicate workflow name `{}`", workflow.name),
                 });
+            }
+        }
+        for (index, theme) in self.themes.iter().enumerate() {
+            if theme.name.trim().is_empty() {
+                return Err(Error::Invalid {
+                    field: "themes",
+                    reason: format!("entry {index} has an empty name"),
+                });
+            }
+            if ["weft-dark", "weft-light", "dark", "light"]
+                .iter()
+                .any(|builtin| theme.name.eq_ignore_ascii_case(builtin))
+                || self.themes[..index]
+                    .iter()
+                    .any(|other| other.name == theme.name)
+            {
+                return Err(Error::Invalid {
+                    field: "themes",
+                    reason: format!("duplicate theme name `{}`", theme.name),
+                });
+            }
+            for (field, value) in theme.colors() {
+                if value.trim().is_empty() {
+                    continue;
+                }
+                if Theme::rgb(value).is_none() {
+                    return Err(Error::Invalid {
+                        field: "themes",
+                        reason: format!(
+                            "theme `{}` has invalid color {field} = `{value}`",
+                            theme.name
+                        ),
+                    });
+                }
             }
         }
         Ok(())

@@ -163,6 +163,24 @@ impl Store {
     }
 
     /// Loads the session log, oldest first. Malformed lines are skipped.
+    /// Last `limit` sessions, newest first, described for the interface.
+    ///
+    /// The sidebar only needs a short stamp and the command, so the store
+    /// formats them once here instead of every front-end repeating the code.
+    pub fn recent_sessions(&self, limit: usize) -> io::Result<Vec<SessionSummary>> {
+        let mut all = self.sessions()?;
+        all.reverse();
+        Ok(all
+            .into_iter()
+            .take(limit)
+            .map(|entry| SessionSummary {
+                when: stamp(entry.at),
+                command: entry.command,
+                exit_code: Some(entry.exit),
+            })
+            .collect())
+    }
+
     pub fn sessions(&self) -> io::Result<Vec<SessionEntry>> {
         let Some(file) = open_if_exists(&self.sessions_path())? else {
             return Ok(Vec::new());
@@ -346,4 +364,47 @@ mod tests {
         assert_eq!(store.load_history(10).unwrap().len(), 0);
         let _ = fs::remove_dir_all(root);
     }
+}
+
+/// One session as the interface lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionSummary {
+    /// Local time as `HH:MM`, or the raw seconds when they cannot be read.
+    pub when: String,
+    /// The command line, with newlines escaped.
+    pub command: String,
+    /// Exit code the shell reported.
+    pub exit_code: Option<i32>,
+}
+
+/// Short stamp for a unix timestamp: `MM-DD HH:MM` in UTC.
+///
+/// UTC keeps the store free of a clock crate; the stamp orders sessions,
+/// which is what the sidebar needs.
+fn stamp(at: u64) -> String {
+    let seconds = at % 86_400;
+    let hour = seconds / 3_600;
+    let minute = (seconds % 3_600) / 60;
+    month_day(at).map_or_else(
+        || at.to_string(),
+        |(month, day)| format!("{month:02}-{day:02} {hour:02}:{minute:02}"),
+    )
+}
+
+/// Month and day of a unix timestamp, in the proleptic Gregorian calendar.
+fn month_day(at: u64) -> Option<(u32, u32)> {
+    let days = i64::try_from(at.checked_div(86_400)?).ok()? + 719_468;
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let day = u32::try_from(day_of_year - (153 * shifted + 2) / 5 + 1).ok()?;
+    let month = u32::try_from(if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    })
+    .ok()?;
+    Some((month, day))
 }

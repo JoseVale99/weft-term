@@ -77,6 +77,56 @@ pub const LIGHT: Theme = Theme {
 /// Every theme the binary knows, in the order shown to the user.
 pub const BUILTIN: [&Theme; 2] = [&DARK, &LIGHT];
 
+/// Resolves the active theme, preferring a user-defined one with that name.
+///
+/// The binary is the only place that knows the configuration, so the engine
+/// types stay free of it; the returned reference is leaked once per reload.
+pub fn resolve_config(config: &weft_config::Config) -> &'static Theme {
+    if let Some(source) = config
+        .themes
+        .iter()
+        .find(|theme| theme.name == config.terminal.theme)
+        && let Some(theme) = custom(source)
+    {
+        return theme;
+    }
+    resolve(&config.terminal.theme)
+}
+
+/// Builds a theme from the configuration, or `None` when a color is invalid.
+fn custom(source: &weft_config::Theme) -> Option<&'static Theme> {
+    // Empty fields inherit the default dark scheme, so a theme file may
+    // override only the colors its author cares about.
+    let color = |value: &str| {
+        if value.trim().is_empty() {
+            None
+        } else {
+            weft_config::Theme::rgb(value)
+        }
+    };
+    let mut palette = DARK.palette;
+    for (slot, value) in palette.iter_mut().zip(
+        source
+            .normal
+            .colors()
+            .into_iter()
+            .chain(source.bright.colors()),
+    ) {
+        if let Some(color) = color(value) {
+            *slot = color;
+        }
+    }
+    let foreground = color(&source.terminal.foreground).unwrap_or(DARK.foreground);
+    let background = color(&source.terminal.background).unwrap_or(DARK.background);
+    let theme = Theme {
+        name: Box::leak(source.name.clone().into_boxed_str()),
+        foreground,
+        background,
+        palette,
+    };
+    Some(Box::leak(Box::new(theme)))
+}
+
 /// Resolves a configured theme name, falling back to [`DARK`].
 ///
 /// `dark` and `light` are accepted as aliases so a hand-written configuration
@@ -123,5 +173,55 @@ mod tests {
         };
         assert!(contrast(DARK.foreground, DARK.background) > 100.0);
         assert!(contrast(LIGHT.foreground, LIGHT.background) > 100.0);
+    }
+}
+
+#[cfg(test)]
+mod custom_tests {
+    use super::*;
+
+    fn config(theme: &str) -> weft_config::Config {
+        let mut config = weft_config::Config::default();
+        config.terminal.theme = theme.to_owned();
+        config
+    }
+
+    fn sample() -> weft_config::Theme {
+        weft_config::Theme {
+            name: "solar".to_owned(),
+            terminal: weft_config::ThemeTerminal {
+                background: "#101010".to_owned(),
+                foreground: "#e0e0e0".to_owned(),
+                cursor: "#e0e0e0".to_owned(),
+            },
+            normal: weft_config::ThemeGroup {
+                black: "#111111".to_owned(),
+                red: "#ff0000".to_owned(),
+                green: "#00ff00".to_owned(),
+                yellow: "#ffff00".to_owned(),
+                blue: "#0000ff".to_owned(),
+                magenta: "#ff00ff".to_owned(),
+                cyan: "#00ffff".to_owned(),
+                white: "#ffffff".to_owned(),
+            },
+            bright: weft_config::ThemeGroup::default(),
+            special: weft_config::ThemeSpecial::default(),
+        }
+    }
+
+    #[test]
+    fn a_custom_theme_wins_over_the_builtin_fallback() {
+        let mut config = config("solar");
+        config.themes.push(sample());
+        let theme = resolve_config(&config);
+        assert_eq!(theme.name, "solar");
+        assert_eq!(theme.foreground, (0xe0, 0xe0, 0xe0));
+        assert_eq!(theme.palette[1], (0xff, 0x00, 0x00));
+    }
+
+    #[test]
+    fn an_unknown_theme_falls_back_to_dark() {
+        let theme = resolve_config(&config("missing"));
+        assert_eq!(theme.name, DARK.name);
     }
 }

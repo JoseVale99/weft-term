@@ -200,6 +200,12 @@ estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
   pestaña sin tocar el árbol de splits: al deshacerlo, los paneles recuperan su
   reparto. La paleta enumera el atajo de cada accion. `crates/xtask/src/
   architecture.rs` verifica las reglas de dependencia entre crates.
+- La barra lateral de sesiones (`Toggle sessions` en la paleta) lista el
+  historial persistido y estrecha el área de los PTY, que se redimensionan al
+  abrirla y cerrarla; las flechas mueven la selección y Enter inserta el
+  comando sin ejecutarlo. Los temas propios se declaran como `[[themes]]` en
+  TOML; los colores vacíos heredan el tema oscuro y los inválidos producen un
+  error legible. La ventana GPU recarga el tema cuando cambia el archivo.
 - La ventana GPU esta implementada (`weft gpu` y modo por defecto con display).
   El render es por daño: el grid se convierte en runs con estilo y cada run se
   busca en una cache de shaping por (texto, negrita, cursiva), asi que solo se

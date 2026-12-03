@@ -266,6 +266,10 @@ struct GpuState {
     show_fps: bool,
     ime: ime::Ime,
     pending: std::sync::Arc<std::sync::Mutex<Vec<Message>>>,
+    /// File watched for theme reloads.
+    config_path: std::path::PathBuf,
+    /// Last modification stamp seen; `None` while the file is missing.
+    config_stamp: Option<std::time::SystemTime>,
 }
 
 struct GpuRenderer {
@@ -953,6 +957,27 @@ impl GpuState {
             return;
         }
 
+        if self.app.sidebar.is_some() {
+            match &event.logical_key {
+                WKey::Named(NamedKey::ArrowUp) => self.app.sidebar_up(),
+                WKey::Named(NamedKey::ArrowDown) => self.app.sidebar_down(),
+                WKey::Named(NamedKey::Enter) => {
+                    if let Some(item) = self.app.sidebar_chosen() {
+                        let _ = self.app.write(item.command.as_bytes());
+                    }
+                    self.app.sidebar = None;
+                    self.app.relayout();
+                }
+                WKey::Named(NamedKey::Escape) => {
+                    self.app.sidebar = None;
+                    self.app.relayout();
+                }
+                _ => {}
+            }
+            self.request_redraw();
+            return;
+        }
+
         if ctrl
             && shift
             && let WKey::Character(text) = &event.logical_key
@@ -975,6 +1000,7 @@ impl GpuState {
                 // Caps. In the terminal the shell owns lowercase Ctrl-Z, so zoom
                 // cannot share the byte-level undo shortcut.
                 "z" => Some(app::Command::ToggleZoom),
+                "s" => Some(app::Command::ToggleSessions),
                 "r" => Some(app::Command::CycleTheme),
                 "q" => Some(app::Command::Quit),
                 _ => None,
@@ -1044,8 +1070,27 @@ impl GpuState {
         }
     }
 
+    /// Reloads the theme when the configuration file changed on disk.
+    fn reload_config(&mut self) {
+        let stamp = std::fs::metadata(&self.config_path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        if stamp == self.config_stamp {
+            return;
+        }
+        self.config_stamp = stamp;
+        match weft_config::Config::load(&self.config_path) {
+            Ok(config) => {
+                self.app.theme = theme::resolve_config(&config);
+                self.app.notice = "theme reloaded".to_owned();
+            }
+            Err(error) => self.app.notice = format!("config: {error}"),
+        }
+    }
+
     /// Paints one frame of the active tab.
     fn frame(&mut self) {
+        self.reload_config();
         self.meter.tick();
         let sample = self.meter.sample();
         if let Some(window) = &self.window {
@@ -1092,6 +1137,18 @@ impl GpuState {
         for segment in &layout.separators {
             plan.lines
                 .push((separator_frame(segment, cell), theme.palette[8]));
+        }
+        plan.runs.extend(sidebar_runs(&self.app, cell));
+        if self.app.sidebar_width() > 0 {
+            plan.lines.push((
+                Frame {
+                    x: (MARGIN + cell.0 * self.app.area().width as f32) as u32,
+                    y: (MARGIN + cell.1 * CHROME_HEIGHT as f32) as u32,
+                    width: 1,
+                    height: (cell.1 * self.app.dimensions.1 as f32) as u32,
+                },
+                theme.palette[8],
+            ));
         }
         // Rule under the tab strip.
         let width = f32::from(u16::try_from(self.surface.0).unwrap_or(u16::MAX));
@@ -1238,6 +1295,53 @@ fn palette_runs(app: &App) -> Vec<Run> {
     runs
 }
 
+/// Session sidebar text, one padded run per row.
+fn sidebar_runs(app: &App, cell: (f32, f32)) -> Vec<Run> {
+    let width = app.sidebar_width();
+    if width == 0 {
+        return Vec::new();
+    }
+    let theme = app.theme;
+    let _ = cell;
+    let column = app.area().width + 1;
+    let room = width.saturating_sub(1);
+    let selected = app.sidebar.as_ref().map_or(0, |sidebar| sidebar.selected());
+    let labels = app.sidebar_labels();
+    let mut runs = Vec::with_capacity(labels.len() + 1);
+    let mut push = |y: usize, index: Option<usize>, text: &str| {
+        let mut body: String = text.chars().take(room).collect();
+        let used = body.chars().count();
+        if used < room {
+            body.push_str(&" ".repeat(room - used));
+        }
+        let highlight = index == Some(selected);
+        let (fg, bg) = if highlight {
+            (theme.background, theme.foreground)
+        } else {
+            (theme.foreground, theme.background)
+        };
+        runs.push(Run {
+            x: column,
+            y: CHROME_HEIGHT + y,
+            text: body,
+            fg,
+            bg,
+            bold: index.is_none(),
+            italic: false,
+            underline: false,
+            strike: false,
+        });
+    };
+    push(0, None, " sessions");
+    for (index, label) in labels.iter().enumerate() {
+        if CHROME_HEIGHT + index + 1 >= app.dimensions.1 {
+            break;
+        }
+        push(index + 1, Some(index), &format!(" {label}"));
+    }
+    runs
+}
+
 /// Box that surrounds the palette, in cells.
 fn palette_box(app: &App) -> Option<PaletteBox> {
     app.palette.as_ref()?;
@@ -1349,14 +1453,26 @@ pub fn key_bytes(event: &winit::event::KeyEvent, ctrl: bool, alt: bool) -> Vec<u
 
 /// Runs the GPU front-end until the window closes.
 pub fn run(show_fps: bool) -> io::Result<()> {
-    let config = weft_config::Config::load(crate::config_path()).unwrap_or_default();
+    let config_path = crate::config_path();
+    let config = match weft_config::Config::load(&config_path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("weft: invalid config: {error}");
+            return Err(io::Error::other(error.to_string()));
+        }
+    };
+    let config_stamp = std::fs::metadata(&config_path)
+        .and_then(|metadata| metadata.modified())
+        .ok();
+    let theme = theme::resolve_config(&config);
     let shell = config
         .terminal
         .shell
+        .clone()
         .filter(|shell| !shell.trim().is_empty())
         .unwrap_or_else(crate::platform::default_shell);
-    let theme = theme::resolve(&config.terminal.theme);
-    let (app, receiver) = App::new(&shell, (80, 22), theme)?;
+    let (mut app, receiver) = App::new(&shell, (80, 22), theme)?;
+    app.set_sessions(crate::load_sessions(64));
     let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
@@ -1391,6 +1507,8 @@ pub fn run(show_fps: bool) -> io::Result<()> {
         meter: fps::Meter::new(),
         show_fps,
         ime: ime::Ime::new(),
+        config_path,
+        config_stamp,
     };
     event_loop.set_control_flow(ControlFlow::Wait);
     event_loop.run_app(&mut state).map_err(io::Error::other)?;
