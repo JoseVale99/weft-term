@@ -236,6 +236,69 @@ pub fn palette(items: &[&str], selected: usize, theme: &Theme, cols: usize, out:
     let _ = write!(out, "\x1b[{row};1H{normal}{border}\x1b[0m\x1b[?25l");
 }
 
+/// Paints a generic list overlay at the top-left corner.
+///
+/// The title goes on the first row, the items below it with the selected one
+/// inverted, and the hint on the last row.
+pub fn overlay(
+    title: &str,
+    items: &[String],
+    selected: usize,
+    hint: &str,
+    theme: &Theme,
+    cols: usize,
+    out: &mut String,
+) {
+    let mut lines = Vec::with_capacity(items.len() + 2);
+    lines.push(format!(" {title}"));
+    for item in items {
+        lines.push(format!(" {item}"));
+    }
+    lines.push(format!(" {hint}"));
+    form(&lines, Some(selected + 1), theme, cols, out);
+}
+
+/// Paints the given lines inside a box, marking one row as selected.
+pub fn form(
+    lines: &[String],
+    selected: Option<usize>,
+    theme: &Theme,
+    cols: usize,
+    out: &mut String,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    let content = lines
+        .iter()
+        .map(|line| text_width(line))
+        .max()
+        .unwrap_or(0)
+        .max(12)
+        .min(cols.saturating_sub(4));
+    let width = content + 2;
+    let border = format!("+{}+", "-".repeat(width.saturating_sub(2)));
+    let (fr, fg, fb) = theme.foreground;
+    let (br, bg, bb) = theme.background;
+    let normal = format!("\x1b[0;38;2;{fr};{fg};{fb};48;2;{br};{bg};{bb}m");
+    let active = format!("\x1b[0;38;2;{br};{bg};{bb};48;2;{fr};{fg};{fb}m");
+    for (index, line) in lines.iter().enumerate() {
+        let highlight = selected == Some(index);
+        let style = if highlight { &active } else { &normal };
+        let mut body: String = line.chars().take(width.saturating_sub(2)).collect();
+        let used = body.chars().count();
+        if used < width.saturating_sub(2) {
+            body.push_str(&" ".repeat(width.saturating_sub(2) - used));
+        }
+        let _ = write!(out, "\x1b[{};1H{style}|{body}|", index + 1);
+    }
+    let _ = write!(
+        out,
+        "\x1b[{};1H{normal}{border}\x1b[0m\x1b[?25l",
+        lines.len() + 1
+    );
+}
+
 /// Paints the session sidebar in the rightmost columns, a selected row
 /// inverted, and leaves the cursor hidden.
 pub fn sidebar(

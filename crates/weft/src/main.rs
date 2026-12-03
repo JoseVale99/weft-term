@@ -29,6 +29,7 @@ use std::process::ExitCode;
 
 use weft_config::Config;
 use weft_store::Store;
+use weft_term::search::{Doc, Index};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -47,6 +48,13 @@ pub fn load_sessions(limit: usize) -> Vec<app::SessionItem> {
         .collect()
 }
 
+/// Workflows configured for the picker.
+pub fn load_flows() -> Vec<app::Flow> {
+    weft_config::Config::load(config_path())
+        .map(|config| config.workflows.iter().map(app::Flow::new).collect())
+        .unwrap_or_default()
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -59,6 +67,8 @@ fn main() -> ExitCode {
         Some("workflow" | "workflows") => workflow(&args[1..]),
         Some("agent") => agent::run(&args[1..]),
         Some("theme" | "themes") => themes(),
+        Some("search") => search(&args[1..]),
+        Some("export") => export(&args[1..]),
         Some("gpu") => platform::gpu_with_fps(args.iter().any(|arg| arg == "--fps")),
         Some("tui") => interactive(),
         Some("help" | "--help" | "-h") => {
@@ -223,6 +233,76 @@ fn themes() -> io::Result<()> {
     Ok(())
 }
 
+/// Writes the session log as Markdown, to stdout or a file.
+fn export(args: &[String]) -> io::Result<()> {
+    let store = Store::open_default()?;
+    let sessions = store.recent_sessions(1_000)?;
+    let mut out = String::from("# weft sessions\n\n");
+    for entry in &sessions {
+        out.push_str(&format!(
+            "## {}\n\n```sh\n{}\n```\n\n",
+            entry.when, entry.command
+        ));
+        if let Some(code) = entry.exit_code {
+            out.push_str(&format!("exit: {code}\n\n"));
+        }
+    }
+    match args.first() {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            if let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, out)?;
+            println!(
+                "weft: wrote {} sessions to {}",
+                sessions.len(),
+                path.display()
+            );
+        }
+        None => print!("{out}"),
+    }
+    Ok(())
+}
+
+/// Searches the commands from the history and the session log.
+fn search(args: &[String]) -> io::Result<()> {
+    let query = args.join(" ");
+    if query.trim().is_empty() {
+        eprintln!("usage: weft search <words>");
+        return Ok(());
+    }
+    let store = Store::open_default()?;
+    let history = store.load_history(5_000)?;
+    let sessions = store.sessions()?;
+    let mut docs: Vec<Doc> = Vec::with_capacity(history.len() + sessions.len());
+    for (id, text) in history.into_iter().enumerate() {
+        docs.push(Doc {
+            id: id as u64,
+            text,
+        });
+    }
+    let base = docs.len() as u64;
+    for (index, entry) in sessions.iter().enumerate() {
+        docs.push(Doc {
+            id: base + index as u64,
+            text: format!("{} {}", entry.command, entry.cwd),
+        });
+    }
+    let index = Index::build(docs);
+    let hits = index.search(&query, 20);
+    if hits.is_empty() {
+        println!("weft: nothing matches `{query}`");
+    }
+    for hit in hits.iter().rev() {
+        println!("{}", hit.text);
+    }
+    Ok(())
+}
+
 fn history(args: &[String]) -> io::Result<()> {
     let store = Store::open_default()?;
     match args.first().map(String::as_str) {
@@ -276,6 +356,8 @@ Usage:
   weft sessions [clear] list or clear the session log
   weft workflow list   list saved workflows
   weft workflow run <name> [key=value ...]  run a saved workflow
+ weft search <words> search commands you have run
+ weft export [path] write the session log as Markdown
   weft agent check     validate the assistant configuration
   weft agent chat <p>  send one prompt over plain HTTP (streaming)
   weft theme           list built-in themes and the active one
