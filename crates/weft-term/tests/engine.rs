@@ -227,3 +227,6 @@ fn bracketed_paste_mode_is_tracked() {
     terminal.feed(b"\x1b[?2004l");
     assert!(!terminal.bracketed_paste());
 }
+
+use serde as _;
+use serde_json as _;

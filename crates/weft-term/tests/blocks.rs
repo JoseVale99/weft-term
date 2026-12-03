@@ -181,3 +181,6 @@ fn many_blocks_keep_order() {
     assert_eq!(ids, vec![0, 1, 2]);
     assert_eq!(blocks.last_exit_code(), Some(0));
 }
+
+use serde as _;
+use serde_json as _;

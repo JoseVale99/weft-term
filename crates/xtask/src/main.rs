@@ -4,6 +4,9 @@
 //! `cargo` instead of reimplementing it, so the same commands work locally and
 //! in CI.
 
+mod corpus;
+
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
@@ -18,6 +21,7 @@ fn main() -> ExitCode {
         ),
         Some("test") => step("test", &["test", "--workspace"]),
         Some("parity") => parity(),
+        Some("record") => record(),
         Some("help" | "--help" | "-h") | None => {
             print_help();
             ExitCode::SUCCESS
@@ -86,14 +90,38 @@ fn step(name: &str, arguments: &[&str]) -> ExitCode {
     }
 }
 
+/// Re-records the PTY corpus. Only needed when a scenario is added or the
+/// expected snapshot must change on purpose; recordings are reviewed like code.
+fn record() -> ExitCode {
+    let directory = corpus::corpus_dir(&workspace_root());
+    println!("==> record: {}", directory.display());
+    match corpus::record_all(&directory) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("record: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Workspace root: the first ancestor that carries a `Cargo.toml`.
+fn workspace_root() -> PathBuf {
+    let mut directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    while !directory.join("Cargo.toml").is_file() {
+        if !directory.pop() {
+            return PathBuf::from(".");
+        }
+    }
+    directory
+}
+
 /// Behaviour suite for the terminal engine.
 ///
-/// The recorded PTY corpus described in `docs/PARITY.md` still has to be
-/// generated; until then the executable specification is the test suite of
-/// `weft-term`, which feeds real PTY bytes through the parser, the grid and the
-/// block model.
+/// The recorded corpus in `crates/weft-term/tests/corpus` feeds real PTY bytes
+/// through the parser, the grid and the block model. The unit suites cover what
+/// a recording cannot express as bytes.
 fn parity() -> ExitCode {
-    println!("==> parity: weft-term behaviour tests (recorded corpus pending)");
+    println!("==> parity: weft-term behaviour tests and recorded corpus");
     step(
         "parity",
         &[
@@ -104,6 +132,8 @@ fn parity() -> ExitCode {
             "engine",
             "--test",
             "blocks",
+            "--test",
+            "corpus",
         ],
     )
 }

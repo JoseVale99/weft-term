@@ -130,7 +130,16 @@ The build fetches crates from crates.io once; after that it works offline:
 ```sh
 cargo build
 cargo test # engine, block model, front-end state and a real PTY
+cargo xtask gate # format, clippy -D warnings, tests and parity
+cargo xtask record # re-record crates/weft-term/tests/corpus from this host
 ```
+
+The recorded PTY corpus under `crates/weft-term/tests/corpus` is the executable
+specification of the terminal: each file stores the exact bytes a program wrote
+and the grid and blocks the engine must produce from them. `cargo xtask parity`
+replays it headless, so a parser, grid or block regression is a text diff, not a
+visual review. Recordings are portable; regenerate them only on purpose and
+review the diff like code.
 
 The GPU window uses `winit`, `wgpu` and `glyphon`. Their versions are resolved
 by a script instead of being guessed in the manifest:
