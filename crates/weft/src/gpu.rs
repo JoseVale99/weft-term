@@ -29,6 +29,7 @@ use weft_term::grid::{Cell, Color, Grid, Wide};
 use weft_term::layout::Orientation;
 
 mod fps;
+mod ime;
 mod shaping;
 
 use crate::app::{self, App, Message, PALETTE};
@@ -243,6 +244,8 @@ struct FramePlan {
     panels: Vec<(Frame, (u8, u8, u8))>,
     lines: Vec<(Frame, (u8, u8, u8))>,
     cursor: Option<(usize, usize)>,
+    /// Composition text and the cell it floats over.
+    preedit: Option<(String, (usize, usize))>,
 }
 
 /// State the event loop owns for the window.
@@ -261,6 +264,7 @@ struct GpuState {
     clipboard: Clipboard,
     meter: fps::Meter,
     show_fps: bool,
+    ime: ime::Ime,
     pending: std::sync::Arc<std::sync::Mutex<Vec<Message>>>,
 }
 
@@ -408,6 +412,7 @@ impl GpuRenderer {
     fn draw(&mut self, theme: &Theme, plan: &FramePlan, cell: (f32, f32)) {
         let runs = &plan.runs;
         let cursor = plan.cursor;
+        let preedit = plan.preedit.as_ref();
         let (cell_width, line_height) = cell;
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -509,7 +514,10 @@ impl GpuRenderer {
             }
             shaped.push((shaping::Key::new(&run.text, run.bold, run.italic), index));
         }
-        let keys: Vec<shaping::Key> = shaped.iter().map(|(key, _)| key.clone()).collect();
+        let mut keys: Vec<shaping::Key> = shaped.iter().map(|(key, _)| key.clone()).collect();
+        if let Some((text, _)) = preedit {
+            keys.push(shaping::Key::new(text, false, false));
+        }
         let metrics = Metrics::new(self.cell_width, line_height);
         self.shaping
             .ensure(&mut self.font_system, metrics, width, &keys);
@@ -529,6 +537,30 @@ impl GpuRenderer {
                     bottom: i32::from(u16::try_from(height as u32).unwrap_or(u16::MAX)),
                 },
                 default_color: TextColor::rgba(run.fg.0, run.fg.1, run.fg.2, 255),
+                custom_glyphs: &[],
+            });
+        }
+        if let Some((text, (cx, cy))) = preedit {
+            // The composition floats over the grid with no backing quad, so it
+            // reads as what the user is typing where they are typing.
+            let key = shaping::Key::new(text, false, false);
+            text_areas.push(TextArea {
+                buffer: self.shaping.get(&key),
+                left: MARGIN + cell_width * *cx as f32,
+                top: MARGIN + line_height * *cy as f32,
+                scale: 1.0,
+                bounds: TextBounds {
+                    left: 0,
+                    top: 0,
+                    right: i32::from(u16::try_from(width as u32).unwrap_or(u16::MAX)),
+                    bottom: i32::from(u16::try_from(height as u32).unwrap_or(u16::MAX)),
+                },
+                default_color: TextColor::rgba(
+                    theme.foreground.0,
+                    theme.foreground.1,
+                    theme.foreground.2,
+                    255,
+                ),
                 custom_glyphs: &[],
             });
         }
@@ -665,6 +697,8 @@ impl ApplicationHandler<UserEvent> for GpuState {
             .with_inner_size(LogicalSize::new(900u32, 560u32));
         let window =
             std::sync::Arc::from(event_loop.create_window(attributes).expect("create window"));
+        // Let the platform IME show its candidate list over the grid.
+        window.set_ime_allowed(true);
         let size = window.inner_size();
         let renderer = GpuRenderer::new(
             &window,
@@ -686,6 +720,26 @@ impl ApplicationHandler<UserEvent> for GpuState {
                 self.request_redraw();
             }
             WindowEvent::ModifiersChanged(event) => self.modifiers = event.state(),
+            WindowEvent::Focused(focused) => {
+                if let Some(window) = &self.window {
+                    window.set_ime_allowed(focused);
+                }
+                self.ime.set_active(focused);
+            }
+            WindowEvent::Ime(event) => {
+                match event {
+                    winit::event::Ime::Commit(text) => {
+                        if let ime::Action::Commit(text) = self.ime.commit(&text) {
+                            let _ = self.app.write(text.as_bytes());
+                        }
+                    }
+                    winit::event::Ime::Preedit(text, _) => {
+                        self.ime.preedit(&text);
+                    }
+                    _ => {}
+                }
+                self.request_redraw();
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 self.on_key(&event);
                 self.request_redraw();
@@ -928,6 +982,12 @@ impl GpuState {
             }
         }
 
+        // While a composition is open the keys belong to the IME; sending them
+        // as well would duplicate the text the commit already delivers.
+        if self.ime.owns_keys() {
+            return;
+        }
+
         let bytes = key_bytes(event, ctrl, alt);
         if !bytes.is_empty() {
             let _ = self.app.write(&bytes);
@@ -1005,6 +1065,7 @@ impl GpuState {
             panels: Vec::new(),
             lines: Vec::new(),
             cursor: None,
+            preedit: None,
         };
         for (id, rect) in &layout.panes {
             let Some(pane) = tab.panes.iter().find(|pane| pane.id == *id) else {
@@ -1021,6 +1082,9 @@ impl GpuState {
                 let position = pane.terminal.grid.cursor();
                 plan.cursor = Some((rect.x + position.x, CHROME_HEIGHT + rect.y + position.y));
             }
+        }
+        if let (Some(text), Some(at)) = (self.ime.overlay(), plan.cursor) {
+            plan.preedit = Some((text.to_owned(), at));
         }
         for segment in &layout.separators {
             plan.lines
@@ -1323,6 +1387,7 @@ pub fn run(show_fps: bool) -> io::Result<()> {
         clipboard: Clipboard::new(),
         meter: fps::Meter::new(),
         show_fps,
+        ime: ime::Ime::new(),
     };
     event_loop.set_control_flow(ControlFlow::Wait);
     event_loop.run_app(&mut state).map_err(io::Error::other)?;
