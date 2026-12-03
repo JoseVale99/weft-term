@@ -58,6 +58,10 @@ pub enum Key {
     CtrlN,
     /// Search the history.
     CtrlR,
+    /// Undo the last edit of the line.
+    CtrlZ,
+    /// Redo the last undone edit.
+    AltZ,
 }
 
 /// Incremental key decoder.
@@ -148,6 +152,10 @@ impl Decoder {
                 self.buffer.drain(..2);
                 Some(Some(Key::WordRight))
             }
+            b'z' => {
+                self.buffer.drain(..2);
+                Some(Some(Key::AltZ))
+            }
             _ => {
                 self.buffer.drain(..2);
                 Some(Some(Key::Esc))
@@ -194,6 +202,7 @@ fn single_byte_key(byte: u8) -> Option<Key> {
         0x10 => Key::CtrlP,
         0x0e => Key::CtrlN,
         0x12 => Key::CtrlR,
+        0x1a => Key::CtrlZ,
         _ => return None,
     })
 }
@@ -256,7 +265,7 @@ mod tests {
     #[test]
     fn control_keys_are_decoded() {
         assert_eq!(
-            decode(b"\x03\x04\x0b\x0c\x15\x17\x19\x10\x0e\x12\r\t\x7f"),
+            decode(b"\x03\x04\x0b\x0c\x15\x17\x19\x10\x0e\x12\x1a\r\t\x7f"),
             [
                 Key::CtrlC,
                 Key::CtrlD,
@@ -268,6 +277,7 @@ mod tests {
                 Key::CtrlP,
                 Key::CtrlN,
                 Key::CtrlR,
+                Key::CtrlZ,
                 Key::Enter,
                 Key::Tab,
                 Key::Backspace,
@@ -304,6 +314,11 @@ mod tests {
             decode(b"\x1b[H\x1b[4~\x1b[3~\x1b[F"),
             [Key::Home, Key::End, Key::Delete, Key::End]
         );
+    }
+
+    #[test]
+    fn alt_z_redoes() {
+        assert_eq!(decode(b"\x1bz"), [Key::AltZ]);
     }
 
     #[test]

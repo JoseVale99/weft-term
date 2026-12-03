@@ -126,6 +126,12 @@ fn interactive(history_limit: usize, store: Option<&Store>) -> io::Result<()> {
                     Key::CtrlK => editor.kill_to_end(),
                     Key::CtrlW => editor.kill_word_back(),
                     Key::CtrlY => editor.yank(),
+                    Key::CtrlZ => {
+                        editor.undo();
+                    }
+                    Key::AltZ => {
+                        editor.redo();
+                    }
                     Key::CtrlR => {
                         let mut active = Search::start(&editor);
                         active.refresh(&history, &mut editor);
@@ -522,8 +528,8 @@ fn print_help() {
   !!           repeat the previous command
   exit         leave the shell
 
-Editing: arrows, Alt-B/F by word, Ctrl-U/K/W kill, Ctrl-Y yank, Tab
-completion, Up/Down history, Ctrl-R fuzzy search, Alt-Enter newline, Ctrl-L
-clear."
+Editing: arrows, Alt-B/F by word, Ctrl-U/K/W kill, Ctrl-Y yank, Ctrl-Z undo,
+Alt-Z redo, Tab completion, Up/Down history, Ctrl-R fuzzy search, Alt-Enter
+newline, Ctrl-L clear."
     );
 }
