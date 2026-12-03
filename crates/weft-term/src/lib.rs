@@ -31,6 +31,7 @@ pub mod history;
 pub mod input;
 pub mod layout;
 pub mod osc;
+pub mod search;
 pub mod vt;
 
 #[cfg(windows)]
@@ -56,4 +57,5 @@ pub use history::History;
 pub use input::{Completion, Editor};
 pub use layout::{Layout, Orientation, Rect, Segment, Span, SplitTree, heights, spans};
 pub use osc::{Event, Parser};
+pub use search::{Doc, Hit, Index};
 pub use vt::Terminal;

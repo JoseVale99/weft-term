@@ -36,6 +36,7 @@ pub fn run() -> io::Result<()> {
 
     let (mut app, receiver) = App::new(&shell, dimensions, theme)?;
     app.set_sessions(crate::load_sessions(64));
+    app.set_flows(crate::load_flows());
     let sender = app.input_sender();
     let raw = crate::platform::enter_raw()?;
 
@@ -174,6 +175,25 @@ fn paint(app: &mut App) -> String {
         render::palette(
             &items,
             open.selected(),
+            app.theme,
+            app.dimensions.0,
+            &mut frame,
+        );
+    }
+    if app.picker.is_some() {
+        render::overlay(
+            "workflows",
+            &app.picker_labels(),
+            app.picker_selected(),
+            "Up/Down choose | Enter run | Esc close",
+            app.theme,
+            app.dimensions.0,
+            &mut frame,
+        );
+    } else if !app.flow_lines().is_empty() {
+        render::form(
+            &app.flow_lines(),
+            None,
             app.theme,
             app.dimensions.0,
             &mut frame,

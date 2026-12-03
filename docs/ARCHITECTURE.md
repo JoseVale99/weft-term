@@ -200,6 +200,14 @@ estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
   pestaña sin tocar el árbol de splits: al deshacerlo, los paneles recuperan su
   reparto. La paleta enumera el atajo de cada accion. `crates/xtask/src/
   architecture.rs` verifica las reglas de dependencia entre crates.
+- El indice de busqueda (`weft_term::search`) tokeniza bloques y comandos en
+  palabras minusculas y las guarda en un mapa ordenado: una consulta hace un
+  barrido por prefijo y, con varias palabras, cruza las listas. La prueba de
+  p95 con 100 000 bloques se queda muy por debajo de 50 ms. `weft search`
+  consulta historial y sesiones y `weft export` vuelca el log como Markdown.
+- Los workflows se eligen desde la paleta (`Workflows`): las flechas mueven la
+  seleccion, Tab recorre los parametros y Enter expande el comando en el PTY,
+  mostrando el error de validacion dentro del formulario.
 - La barra lateral de sesiones (`Toggle sessions` en la paleta) lista el
   historial persistido y estrecha el área de los PTY, que se redimensionan al
   abrirla y cerrarla; las flechas mueven la selección y Enter inserta el

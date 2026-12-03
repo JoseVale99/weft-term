@@ -952,6 +952,39 @@ impl GpuState {
             return;
         }
 
+        if self.app.picker.is_some() {
+            match &event.logical_key {
+                WKey::Named(NamedKey::ArrowUp) => self.app.picker_up(),
+                WKey::Named(NamedKey::ArrowDown) => self.app.picker_down(),
+                WKey::Named(NamedKey::Enter) => {
+                    if let Err(error) = self.app.confirm_picker() {
+                        eprintln!("weft: workflow: {error}");
+                    }
+                }
+                WKey::Named(NamedKey::Escape) | WKey::Named(NamedKey::F1) => self.app.picker = None,
+                _ => {}
+            }
+            self.request_redraw();
+            return;
+        }
+        if self.app.flow_input.is_some() {
+            match &event.logical_key {
+                WKey::Named(NamedKey::Escape) => self.app.flow_cancel(),
+                WKey::Named(NamedKey::Backspace) => self.app.flow_backspace(),
+                WKey::Named(NamedKey::Tab) => self.app.flow_advance(),
+                WKey::Named(NamedKey::Space) if !ctrl && !alt => self.app.flow_push(" "),
+                WKey::Named(NamedKey::Enter) => {
+                    if let Err(error) = self.app.submit_flow() {
+                        eprintln!("weft: workflow: {error}");
+                    }
+                }
+                WKey::Character(text) if !ctrl && !alt => self.app.flow_push(text),
+                _ => {}
+            }
+            self.request_redraw();
+            return;
+        }
+
         if matches!(event.logical_key, WKey::Named(NamedKey::F1)) {
             self.app.palette = Some(app::Palette::new());
             return;
@@ -1162,51 +1195,57 @@ impl GpuState {
             theme.palette[8],
         ));
         if let Some(palette_box) = palette_box(&self.app) {
-            let box_frame = Frame {
-                x: (MARGIN + cell.0 * palette_box.column as f32) as u32,
-                y: (MARGIN + cell.1 * palette_box.row as f32) as u32,
-                width: (cell.0 * palette_box.width as f32) as u32,
-                height: (cell.1 * palette_box.height as f32) as u32,
-            };
-            plan.panels.push((box_frame, theme.palette[0]));
-            let border = theme.palette[8];
-            plan.lines.push((
-                Frame {
-                    x: box_frame.x,
-                    y: box_frame.y,
-                    width: box_frame.width,
-                    height: 1,
-                },
-                border,
-            ));
-            plan.lines.push((
-                Frame {
-                    x: box_frame.x,
-                    y: box_frame.y + box_frame.height - 1,
-                    width: box_frame.width,
-                    height: 1,
-                },
-                border,
-            ));
-            plan.lines.push((
-                Frame {
-                    x: box_frame.x,
-                    y: box_frame.y,
-                    width: 1,
-                    height: box_frame.height,
-                },
-                border,
-            ));
-            plan.lines.push((
-                Frame {
-                    x: box_frame.x + box_frame.width - 1,
-                    y: box_frame.y,
-                    width: 1,
-                    height: box_frame.height,
-                },
-                border,
-            ));
+            draw_panel(
+                &mut plan,
+                cell,
+                (palette_box.column, palette_box.row),
+                (palette_box.width, palette_box.height),
+                theme,
+            );
             plan.runs.extend(palette_runs(&self.app));
+        }
+        if let Some((lines, selected)) = overlay_parts(&self.app) {
+            let widest = lines
+                .iter()
+                .map(|line| line.chars().count())
+                .max()
+                .unwrap_or(12);
+            let column = 1;
+            let row = CHROME_HEIGHT + 1;
+            draw_panel(
+                &mut plan,
+                cell,
+                (column, row),
+                (widest + 2, lines.len()),
+                theme,
+            );
+            for (index, line) in lines.iter().enumerate() {
+                let mut body: String = line.chars().take(widest).collect();
+                let used = body.chars().count();
+                if used < widest {
+                    body.push_str(&" ".repeat(widest - used));
+                }
+                let highlight = selected == Some(index);
+                plan.runs.push(Run {
+                    x: column + 1,
+                    y: row + index + 1,
+                    text: body,
+                    fg: if highlight {
+                        theme.background
+                    } else {
+                        theme.foreground
+                    },
+                    bg: if highlight {
+                        theme.foreground
+                    } else {
+                        theme.palette[0]
+                    },
+                    bold: highlight,
+                    italic: false,
+                    underline: false,
+                    strike: false,
+                });
+            }
         }
         plan.runs.extend(status_runs(&self.app));
         renderer.draw(theme, &plan, cell);
@@ -1358,6 +1397,56 @@ fn palette_box(app: &App) -> Option<PaletteBox> {
     })
 }
 
+/// Draws a filled panel with a one-cell border.
+fn draw_panel(
+    plan: &mut FramePlan,
+    cell: (f32, f32),
+    at: (usize, usize),
+    size: (usize, usize),
+    theme: &Theme,
+) {
+    let frame = Frame {
+        x: (MARGIN + cell.0 * at.0 as f32) as u32,
+        y: (MARGIN + cell.1 * at.1 as f32) as u32,
+        width: (cell.0 * size.0 as f32) as u32,
+        height: (cell.1 * size.1 as f32) as u32,
+    };
+    plan.panels.push((frame, theme.palette[0]));
+    let border = theme.palette[8];
+    for (x, y, width, height) in [
+        (frame.x, frame.y, frame.width, 1),
+        (frame.x, frame.y + frame.height - 1, frame.width, 1),
+        (frame.x, frame.y, 1, frame.height),
+        (frame.x + frame.width - 1, frame.y, 1, frame.height),
+    ] {
+        plan.lines.push((
+            Frame {
+                x,
+                y,
+                width,
+                height,
+            },
+            border,
+        ));
+    }
+}
+
+/// Lines and selected row of whichever overlay is open.
+fn overlay_parts(app: &App) -> Option<(Vec<String>, Option<usize>)> {
+    if app.picker.is_some() {
+        let mut lines = vec![" workflows".to_owned()];
+        lines.extend(app.picker_labels());
+        lines.push(" Up/Down choose | Enter run | Esc close".to_owned());
+        return Some((lines, Some(app.picker_selected() + 1)));
+    }
+    if app.flow_input.is_some() {
+        let lines = app.flow_lines();
+        let field = app.flow_input.as_ref().map_or(0, |input| input.field());
+        return Some((lines, Some(field + 1)));
+    }
+    None
+}
+
 /// The status bar drawn on the last row of the window.
 fn status_runs(app: &App) -> Vec<Run> {
     let theme = app.theme;
@@ -1473,6 +1562,7 @@ pub fn run(show_fps: bool) -> io::Result<()> {
         .unwrap_or_else(crate::platform::default_shell);
     let (mut app, receiver) = App::new(&shell, (80, 22), theme)?;
     app.set_sessions(crate::load_sessions(64));
+    app.set_flows(crate::load_flows());
     let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()

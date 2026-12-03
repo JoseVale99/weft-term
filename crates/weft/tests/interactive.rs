@@ -350,3 +350,43 @@ fn panes_mix_vertical_and_horizontal_splits() {
         "mixed session did not exit; terminal said:\n{output}"
     );
 }
+
+#[test]
+fn search_and_export_read_the_store() {
+    let root = std::env::temp_dir().join(format!("weft-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let store = weft_store::Store::open(&root).expect("store");
+    store.append_history("cargo build --release").unwrap();
+    store.append_history("git status").unwrap();
+    store
+        .append_session(&weft_store::SessionEntry {
+            at: 1_700_000_000,
+            exit: 0,
+            duration_ms: 12,
+            cwd: "/tmp/project".to_owned(),
+            command: "cargo test".to_owned(),
+        })
+        .unwrap();
+
+    let search = std::process::Command::new(env!("CARGO_BIN_EXE_weft"))
+        .args(["search", "cargo"])
+        .env("WEFT_DATA_DIR", &root)
+        .output()
+        .expect("search runs");
+    let stdout = String::from_utf8_lossy(&search.stdout);
+    assert!(search.status.success(), "{search:?}");
+    assert!(stdout.contains("cargo build --release"), "{stdout}");
+    assert!(stdout.contains("cargo test"), "{stdout}");
+
+    let export = std::process::Command::new(env!("CARGO_BIN_EXE_weft"))
+        .arg("export")
+        .env("WEFT_DATA_DIR", &root)
+        .output()
+        .expect("export runs");
+    let stdout = String::from_utf8_lossy(&export.stdout);
+    assert!(export.status.success(), "{export:?}");
+    assert!(stdout.contains("# weft sessions"));
+    assert!(stdout.contains("```sh"));
+    assert!(stdout.contains("cargo test"));
+    let _ = std::fs::remove_dir_all(root);
+}

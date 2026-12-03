@@ -16,6 +16,137 @@ use weft_term::{BlockState, Session, Terminal};
 use crate::keys::{Decoder, Key};
 use crate::theme::{self, Theme};
 
+/// A saved command offered by the workflow picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flow {
+    pub name: String,
+    pub description: String,
+    pub command: String,
+    pub placeholders: Vec<String>,
+}
+
+impl Flow {
+    /// Builds a flow from a configured workflow.
+    #[must_use]
+    pub fn new(workflow: &weft_config::Workflow) -> Self {
+        Self {
+            name: workflow.name.clone(),
+            description: workflow.description.clone(),
+            command: workflow.command.clone(),
+            placeholders: workflow.placeholders(),
+        }
+    }
+}
+
+/// A generic list overlay: workflows today, search or themes tomorrow.
+#[derive(Debug)]
+pub struct Picker {
+    items: Vec<String>,
+    selected: usize,
+}
+
+impl Picker {
+    pub fn new(items: Vec<String>) -> Self {
+        Self { items, selected: 0 }
+    }
+
+    pub fn items(&self) -> &[String] {
+        &self.items
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+    }
+
+    pub fn down(&mut self) {
+        if self.selected + 1 < self.items.len() {
+            self.selected += 1;
+        }
+    }
+
+    pub fn choose(&self) -> Option<&str> {
+        self.items.get(self.selected).map(String::as_str)
+    }
+}
+
+/// Values being typed for the placeholders of one workflow.
+#[derive(Debug)]
+pub struct FlowInput {
+    flow: Flow,
+    values: Vec<String>,
+    field: usize,
+}
+
+impl FlowInput {
+    fn new(flow: Flow) -> Self {
+        let values = vec![String::new(); flow.placeholders.len()];
+        Self {
+            flow,
+            values,
+            field: 0,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.flow.name
+    }
+
+    pub fn field(&self) -> usize {
+        self.field
+    }
+
+    pub fn placeholders(&self) -> &[String] {
+        &self.flow.placeholders
+    }
+
+    pub fn values(&self) -> &[String] {
+        &self.values
+    }
+
+    fn push(&mut self, text: &str) {
+        if let Some(value) = self.values.get_mut(self.field) {
+            value.push_str(text);
+        }
+    }
+
+    fn backspace(&mut self) {
+        if let Some(value) = self.values.get_mut(self.field) {
+            value.pop();
+        }
+    }
+
+    /// Advances to the next placeholder; returns true when the last is done.
+    fn next(&mut self) -> bool {
+        if self.field + 1 < self.values.len() {
+            self.field += 1;
+            false
+        } else {
+            true
+        }
+    }
+
+    /// The command with every placeholder replaced, or an error message.
+    fn expand(&self) -> Result<String, String> {
+        let pairs: Vec<(&str, &str)> = self
+            .flow
+            .placeholders
+            .iter()
+            .zip(self.values.iter())
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let workflow = weft_config::Workflow {
+            name: self.flow.name.clone(),
+            description: self.flow.description.clone(),
+            command: self.flow.command.clone(),
+        };
+        workflow.expand(&pairs).map_err(|error| error.to_string())
+    }
+}
+
 /// Buffer size of the per-pane reader threads.
 pub const READ_BUFFER: usize = 16 * 1024;
 
@@ -139,11 +270,12 @@ pub enum Command {
     ResetTerminal,
     ToggleZoom,
     ToggleSessions,
+    Workflows,
     Quit,
 }
 
 /// Palette entries, in display order.
-pub const PALETTE: [(&str, Command); 15] = [
+pub const PALETTE: [(&str, Command); 16] = [
     ("New tab (Ctrl-Shift-T)", Command::NewTab),
     ("Next tab", Command::NextTab),
     ("Close tab (Ctrl-Shift-X)", Command::CloseTab),
@@ -158,6 +290,7 @@ pub const PALETTE: [(&str, Command); 15] = [
     ("Reset terminal", Command::ResetTerminal),
     ("Toggle zoom (Ctrl-Shift-Z)", Command::ToggleZoom),
     ("Toggle sessions (Ctrl-Shift-S)", Command::ToggleSessions),
+    ("Workflows", Command::Workflows),
     ("Quit weft (Ctrl-Shift-Q)", Command::Quit),
 ];
 
@@ -248,6 +381,12 @@ pub struct App {
     /// Last sessions loaded from the store, shown on demand.
     pub sessions: Vec<SessionItem>,
     pub sidebar: Option<Sidebar>,
+    /// Workflows configured by the user.
+    pub flows: Vec<Flow>,
+    /// Workflow list overlay.
+    pub picker: Option<Picker>,
+    /// Placeholder form for the chosen workflow.
+    pub flow_input: Option<FlowInput>,
     shell: String,
     next_tab: usize,
     next_pane: usize,
@@ -282,6 +421,9 @@ impl App {
             quit: false,
             sessions: Vec::new(),
             sidebar: None,
+            flows: Vec::new(),
+            picker: None,
+            flow_input: None,
             shell: shell.to_owned(),
             next_tab: 1,
             next_pane: 1,
@@ -364,6 +506,37 @@ impl App {
                 }
                 Some(PaletteEvent::Close) => self.palette = None,
                 Some(PaletteEvent::Moved) | None => {}
+            }
+            return Ok(());
+        }
+        if let Some(picker) = self.picker.as_mut() {
+            match bytes {
+                b"\x1b[A" => picker.up(),
+                b"\x1b[B" => picker.down(),
+                b"\r" => self.confirm_picker()?,
+                b"\x1b" | b"\x03" => self.picker = None,
+                _ => {}
+            }
+            return Ok(());
+        }
+        if let Some(input) = self.flow_input.as_mut() {
+            match bytes {
+                b"\x1b" | b"\x03" => self.flow_input = None,
+                b"\x7f" => input.backspace(),
+                b"\t" => {
+                    if input.next() {
+                        self.submit_flow()?;
+                    }
+                }
+                b"\r" => self.submit_flow()?,
+                _ => {
+                    if let Ok(text) = std::str::from_utf8(bytes)
+                        && !text.is_empty()
+                        && text.chars().all(|ch| !ch.is_control())
+                    {
+                        input.push(text);
+                    }
+                }
             }
             return Ok(());
         }
@@ -491,6 +664,146 @@ impl App {
         }
         tab.focus = *id;
         true
+    }
+
+    /// Records the workflows the picker can run.
+    pub fn set_flows(&mut self, flows: Vec<Flow>) {
+        self.flows = flows;
+    }
+
+    /// Labels shown by the workflow picker.
+    #[must_use]
+    pub fn picker_labels(&self) -> Vec<String> {
+        let Some(picker) = &self.picker else {
+            return Vec::new();
+        };
+        picker
+            .items()
+            .iter()
+            .map(
+                |name| match self.flows.iter().find(|flow| flow.name == *name) {
+                    Some(flow) if !flow.description.is_empty() => {
+                        format!("{} - {}", flow.name, flow.description)
+                    }
+                    _ => name.clone(),
+                },
+            )
+            .collect()
+    }
+
+    pub fn picker_selected(&self) -> usize {
+        self.picker.as_ref().map_or(0, Picker::selected)
+    }
+
+    pub fn picker_up(&mut self) {
+        if let Some(picker) = self.picker.as_mut() {
+            picker.up();
+        }
+    }
+
+    pub fn picker_down(&mut self) {
+        if let Some(picker) = self.picker.as_mut() {
+            picker.down();
+        }
+    }
+
+    /// Confirms the highlighted workflow, opening its form when needed.
+    pub fn confirm_picker(&mut self) -> io::Result<()> {
+        let Some(picker) = self.picker.take() else {
+            return Ok(());
+        };
+        let Some(name) = picker.choose().map(str::to_owned) else {
+            return Ok(());
+        };
+        let Some(flow) = self.flows.iter().find(|flow| flow.name == name).cloned() else {
+            self.notice = format!("workflow `{name}` disappeared");
+            return Ok(());
+        };
+        if flow.placeholders.is_empty() {
+            self.run_flow(&flow, &[])?;
+        } else {
+            self.flow_input = Some(FlowInput::new(flow));
+        }
+        Ok(())
+    }
+
+    /// Cancels the workflow form.
+    pub fn flow_cancel(&mut self) {
+        self.flow_input = None;
+    }
+
+    /// Drops one character from the active placeholder.
+    pub fn flow_backspace(&mut self) {
+        if let Some(input) = self.flow_input.as_mut() {
+            input.backspace();
+        }
+    }
+
+    /// Appends text to the active placeholder.
+    pub fn flow_push(&mut self, text: &str) {
+        if let Some(input) = self.flow_input.as_mut() {
+            input.push(text);
+        }
+    }
+
+    /// Moves to the next placeholder without submitting.
+    pub fn flow_advance(&mut self) {
+        if let Some(input) = self.flow_input.as_mut() {
+            input.next();
+        }
+    }
+
+    /// Title and prompt lines of the workflow form.
+    #[must_use]
+    pub fn flow_lines(&self) -> Vec<String> {
+        let Some(input) = &self.flow_input else {
+            return Vec::new();
+        };
+        let mut lines = vec![format!(" workflow: {}", input.name())];
+        for (index, name) in input.placeholders().iter().enumerate() {
+            let mark = if index == input.field() { ">" } else { " " };
+            let value = input.values().get(index).map_or("", String::as_str);
+            lines.push(format!("{mark} {name}: {value}"));
+        }
+        lines.push(" Tab next | Enter run | Esc cancel".to_owned());
+        lines
+    }
+
+    /// Expands the form and submits it, reporting validation errors in place.
+    pub fn submit_flow(&mut self) -> io::Result<()> {
+        let Some(input) = self.flow_input.take() else {
+            return Ok(());
+        };
+        match input.expand() {
+            Ok(command) => {
+                let mut bytes = command.into_bytes();
+                bytes.push(b'\r');
+                self.write(&bytes)?;
+            }
+            Err(reason) => {
+                self.notice = format!("workflow: {reason}");
+                self.flow_input = Some(input);
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs a workflow without placeholders directly.
+    fn run_flow(&mut self, flow: &Flow, values: &[(&str, &str)]) -> io::Result<()> {
+        let workflow = weft_config::Workflow {
+            name: flow.name.clone(),
+            description: flow.description.clone(),
+            command: flow.command.clone(),
+        };
+        match workflow.expand(values) {
+            Ok(command) => {
+                let mut bytes = command.into_bytes();
+                bytes.push(b'\r');
+                self.write(&bytes)?;
+            }
+            Err(error) => self.notice = format!("workflow: {error}"),
+        }
+        Ok(())
     }
 
     /// Records the sessions the sidebar may show, newest first.
@@ -704,6 +1017,14 @@ impl App {
                 self.tab_mut().zoomed = !self.tab().zoomed;
                 let area = self.area();
                 resize_tab(self.tab_mut(), area);
+            }
+            Command::Workflows => {
+                if self.flows.is_empty() {
+                    self.notice = "no workflows configured".to_owned();
+                } else {
+                    let items = self.flows.iter().map(|flow| flow.name.clone()).collect();
+                    self.picker = Some(Picker::new(items));
+                }
             }
             Command::Quit => self.quit = true,
         }
@@ -996,6 +1317,51 @@ mod tests {
         assert!(layout.separators.is_empty());
     }
 
+    #[test]
+    fn the_workflow_picker_opens_the_parameter_form() {
+        let theme = crate::theme::resolve("weft-dark");
+        let (mut app, _receiver) = App::new("/bin/sh", (80, 24), theme).expect("shell");
+        app.set_flows(vec![
+            Flow {
+                name: "deploy".to_owned(),
+                description: "deploy the app".to_owned(),
+                command: "cargo deploy {{env}}".to_owned(),
+                placeholders: vec!["env".to_owned()],
+            },
+            Flow {
+                name: "status".to_owned(),
+                description: String::new(),
+                command: "git status".to_owned(),
+                placeholders: Vec::new(),
+            },
+        ]);
+
+        app.apply(Command::Workflows).expect("open picker");
+        assert_eq!(app.picker_labels(), ["deploy - deploy the app", "status"]);
+        app.picker_down();
+        app.picker_up();
+        app.confirm_picker().expect("confirm");
+        assert_eq!(app.flow_input.as_ref().map(FlowInput::name), Some("deploy"));
+        assert!(app.flow_lines()[1].contains("env: "));
+
+        app.flow_push("staging");
+        assert!(app.flow_lines()[1].contains("env: staging"));
+        app.flow_advance();
+        assert!(
+            app.flow_lines()
+                .iter()
+                .any(|line| line.contains("Esc cancel"))
+        );
+
+        app.flow_cancel();
+        assert!(app.flow_input.is_none());
+
+        app.apply(Command::Workflows).expect("open picker");
+        app.picker_down();
+        app.confirm_picker().expect("confirm");
+        assert!(app.flow_input.is_none());
+        assert!(app.picker.is_none());
+    }
     #[test]
     fn the_sidebar_lists_sessions_and_narrows_the_area() {
         let theme = crate::theme::resolve("weft-dark");
