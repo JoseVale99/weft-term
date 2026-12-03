@@ -32,6 +32,21 @@ use weft_store::Store;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Sessions the sidebar lists, newest first, without failing when the store
+/// is missing or empty.
+pub fn load_sessions(limit: usize) -> Vec<app::SessionItem> {
+    Store::open_default()
+        .and_then(|store| store.recent_sessions(limit))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| app::SessionItem {
+            when: entry.when,
+            command: entry.command,
+            exit_code: entry.exit_code,
+        })
+        .collect()
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -184,7 +199,7 @@ fn workflow(args: &[String]) -> io::Result<()> {
 
 fn themes() -> io::Result<()> {
     let config = Config::load(config_path()).map_err(io::Error::other)?;
-    let current = crate::theme::resolve(&config.terminal.theme).name;
+    let current = crate::theme::resolve_config(&config).name;
     for name in crate::theme::names() {
         let theme = crate::theme::resolve(name);
         let marker = if theme.name == current { "*" } else { " " };

@@ -80,6 +80,7 @@ fn saving_and_loading_round_trips_every_field() {
             scrollback: 42_000,
             theme: "weft-light".to_owned(),
         },
+        themes: Vec::new(),
         editor: weft_config::Editor {
             multiline: false,
             history_limit: 900,
@@ -195,5 +196,58 @@ fn a_workflow_without_a_command_is_rejected() {
     match config.validate() {
         Err(Error::Invalid { field, .. }) => assert_eq!(field, "workflows"),
         other => panic!("expected an invalid workflow error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_custom_theme_accepts_partial_colors() {
+    let path = temporary("custom-theme");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r##"[terminal]
+theme = "solar"
+
+[[themes]]
+name = "solar"
+
+[themes.terminal]
+background = "#101010"
+
+[themes.normal]
+red = "#ff0000"
+"##,
+    )
+    .unwrap();
+
+    let config = Config::load(&path).expect("partial themes must load");
+    assert_eq!(config.themes.len(), 1);
+    assert_eq!(config.themes[0].name, "solar");
+    assert_eq!(config.themes[0].terminal.background, "#101010");
+    assert_eq!(config.themes[0].normal.red, "#ff0000");
+    assert!(config.themes[0].normal.green.is_empty());
+}
+
+#[test]
+fn a_malformed_theme_color_is_rejected() {
+    let path = temporary("bad-theme");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r##"[[themes]]
+name = "solar"
+
+[themes.normal]
+red = "not-a-color"
+"##,
+    )
+    .unwrap();
+
+    match Config::load(&path) {
+        Err(Error::Invalid { field, reason }) => {
+            assert_eq!(field, "themes");
+            assert!(reason.contains("normal.red"), "{reason}");
+        }
+        other => panic!("expected an invalid color error, got {other:?}"),
     }
 }

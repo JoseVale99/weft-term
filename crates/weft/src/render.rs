@@ -236,6 +236,53 @@ pub fn palette(items: &[&str], selected: usize, theme: &Theme, cols: usize, out:
     let _ = write!(out, "\x1b[{row};1H{normal}{border}\x1b[0m\x1b[?25l");
 }
 
+/// Paints the session sidebar in the rightmost columns, a selected row
+/// inverted, and leaves the cursor hidden.
+pub fn sidebar(
+    labels: &[String],
+    selected: usize,
+    rows: usize,
+    width: usize,
+    cols: usize,
+    theme: &Theme,
+    out: &mut String,
+) {
+    let column = cols.saturating_sub(width);
+    let room = width.saturating_sub(1);
+    let (fr, fg, fb) = theme.foreground;
+    let (br, bg, bb) = theme.background;
+    let normal = format!("\x1b[0;38;2;{fr};{fg};{fb};48;2;{br};{bg};{bb}m");
+    let active = format!("\x1b[0;38;2;{br};{bg};{bb};48;2;{fr};{fg};{fb}m");
+    for row in 0..=rows {
+        let highlight = row > 0 && row - 1 == selected;
+        let style = if highlight { &active } else { &normal };
+        let text = if row == 0 {
+            " sessions".to_owned()
+        } else {
+            labels.get(row - 1).cloned().unwrap_or_default()
+        };
+        let _ = write!(out, "\x1b[{};{}H{normal}|", row + 1, column + 1);
+        let _ = write!(out, "\x1b[{};{}H{style} ", row + 1, column + 2);
+        pad_into(&text, room, out);
+    }
+    let _ = write!(out, "\x1b[0m\x1b[?25l");
+}
+
+fn pad_into(text: &str, width: usize, out: &mut String) {
+    let mut used = 0;
+    for c in text.chars() {
+        let advance = char_width(c);
+        if used + advance > width {
+            break;
+        }
+        out.push(c);
+        used += advance;
+    }
+    for _ in used..width {
+        out.push(' ');
+    }
+}
+
 fn text_width(text: &str) -> usize {
     text.chars().map(char_width).sum()
 }

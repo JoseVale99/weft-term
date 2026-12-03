@@ -18,8 +18,14 @@ const STATUS_HEIGHT: usize = 1;
 
 /// Runs the interactive terminal until the last shell exits.
 pub fn run() -> io::Result<()> {
-    let config = weft_config::Config::load(crate::config_path()).unwrap_or_default();
-    let theme: &Theme = theme::resolve(&config.terminal.theme);
+    let config = match weft_config::Config::load(crate::config_path()) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("weft: invalid config: {error}");
+            return Err(io::Error::other(error.to_string()));
+        }
+    };
+    let theme: &Theme = theme::resolve_config(&config);
     let shell = config
         .terminal
         .shell
@@ -29,6 +35,7 @@ pub fn run() -> io::Result<()> {
     let dimensions = (cols, rows.saturating_sub(STATUS_HEIGHT).max(1));
 
     let (mut app, receiver) = App::new(&shell, dimensions, theme)?;
+    app.set_sessions(crate::load_sessions(64));
     let sender = app.input_sender();
     let raw = crate::platform::enter_raw()?;
 
@@ -142,6 +149,23 @@ fn paint(app: &mut App) -> String {
         app.theme,
         &mut frame,
     );
+    let gap = app.sidebar_width();
+    if gap > 0 {
+        let labels = app.sidebar_labels();
+        let selected = app
+            .sidebar
+            .as_ref()
+            .map_or(0, super::super::app::Sidebar::selected);
+        render::sidebar(
+            &labels,
+            selected,
+            app.dimensions.1,
+            gap,
+            app.dimensions.0,
+            app.theme,
+            &mut frame,
+        );
+    }
     if let Some(open) = &app.palette {
         let items: Vec<&str> = crate::app::PALETTE
             .iter()

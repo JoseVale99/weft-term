@@ -19,6 +19,53 @@ use crate::theme::{self, Theme};
 /// Buffer size of the per-pane reader threads.
 pub const READ_BUFFER: usize = 16 * 1024;
 
+/// Columns reserved for the session sidebar.
+pub const SIDEBAR_WIDTH: usize = 28;
+
+/// One stored session as the sidebar shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionItem {
+    pub when: String,
+    pub command: String,
+    pub exit_code: Option<i32>,
+}
+
+/// Sidebar state: the entries and which one the user is on.
+#[derive(Debug)]
+pub struct Sidebar {
+    items: Vec<SessionItem>,
+    selected: usize,
+}
+
+impl Sidebar {
+    pub fn new(items: Vec<SessionItem>) -> Self {
+        Self { items, selected: 0 }
+    }
+
+    pub fn items(&self) -> &[SessionItem] {
+        &self.items
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+    }
+
+    pub fn down(&mut self) {
+        if self.selected + 1 < self.items.len() {
+            self.selected += 1;
+        }
+    }
+
+    /// The entry the user would insert, if any.
+    pub fn choose(&self) -> Option<&SessionItem> {
+        self.items.get(self.selected)
+    }
+}
+
 /// Events sent from the reader threads to the event loop.
 #[derive(Debug)]
 pub enum Message {
@@ -91,11 +138,12 @@ pub enum Command {
     ClearScreen,
     ResetTerminal,
     ToggleZoom,
+    ToggleSessions,
     Quit,
 }
 
 /// Palette entries, in display order.
-pub const PALETTE: [(&str, Command); 14] = [
+pub const PALETTE: [(&str, Command); 15] = [
     ("New tab (Ctrl-Shift-T)", Command::NewTab),
     ("Next tab", Command::NextTab),
     ("Close tab (Ctrl-Shift-X)", Command::CloseTab),
@@ -109,6 +157,7 @@ pub const PALETTE: [(&str, Command); 14] = [
     ("Clear screen (Ctrl-Shift-L)", Command::ClearScreen),
     ("Reset terminal", Command::ResetTerminal),
     ("Toggle zoom (Ctrl-Shift-Z)", Command::ToggleZoom),
+    ("Toggle sessions (Ctrl-Shift-S)", Command::ToggleSessions),
     ("Quit weft (Ctrl-Shift-Q)", Command::Quit),
 ];
 
@@ -196,6 +245,9 @@ pub struct App {
     pub palette: Option<Palette>,
     pub notice: String,
     pub quit: bool,
+    /// Last sessions loaded from the store, shown on demand.
+    pub sessions: Vec<SessionItem>,
+    pub sidebar: Option<Sidebar>,
     shell: String,
     next_tab: usize,
     next_pane: usize,
@@ -228,6 +280,8 @@ impl App {
             palette: None,
             notice: String::new(),
             quit: false,
+            sessions: Vec::new(),
+            sidebar: None,
             shell: shell.to_owned(),
             next_tab: 1,
             next_pane: 1,
@@ -264,10 +318,11 @@ impl App {
     }
 
     pub fn area(&self) -> Rect {
+        let sidebar = self.sidebar_width();
         Rect {
             x: 0,
             y: 0,
-            width: self.dimensions.0,
+            width: self.dimensions.0.saturating_sub(sidebar),
             height: self.dimensions.1,
         }
     }
@@ -316,6 +371,35 @@ impl App {
             self.palette = Some(Palette::new());
             return Ok(());
         }
+        if self.sidebar.is_some() {
+            let consumed = match bytes {
+                b"\x1b[A" => {
+                    self.sidebar_up();
+                    true
+                }
+                b"\x1b[B" => {
+                    self.sidebar_down();
+                    true
+                }
+                b"\r" => {
+                    if let Some(item) = self.sidebar_chosen() {
+                        self.write(item.command.as_bytes())?;
+                    }
+                    self.sidebar = None;
+                    self.relayout();
+                    true
+                }
+                b"\x1b" | b"\x03" => {
+                    self.sidebar = None;
+                    self.relayout();
+                    true
+                }
+                _ => false,
+            };
+            if consumed {
+                return Ok(());
+            }
+        }
         if let Some(pane) = self.focused_mut() {
             pane.session.write(bytes)?;
         }
@@ -345,13 +429,8 @@ impl App {
 
     /// Removes a pane whose shell closed. Returns true when the app should end.
     pub fn handle_closed(&mut self, tab: usize, pane: usize) -> bool {
-        let quit = remove_pane(
-            &mut self.tabs,
-            tab,
-            pane,
-            &mut self.active_tab,
-            self.dimensions,
-        );
+        let area = self.area();
+        let quit = remove_pane(&mut self.tabs, tab, pane, &mut self.active_tab, area);
         self.quit |= quit;
         self.quit
     }
@@ -375,14 +454,26 @@ impl App {
         dirty
     }
 
+    /// Sizes every pane to the current area without a window resize.
+    ///
+    /// Toggling overlays such as the sidebar changes the usable cells while the
+    /// window stays the same, so the PTYs must be told the new rectangle.
+    pub fn relayout(&mut self) {
+        let area = self.area();
+        for tab in &mut self.tabs {
+            resize_tab(tab, area);
+        }
+    }
+
     /// Applies a new window size in cells to every tab and its PTYs.
     pub fn resize(&mut self, dimensions: (usize, usize)) {
         if dimensions == self.dimensions {
             return;
         }
         self.dimensions = dimensions;
+        let area = self.area();
         for tab in &mut self.tabs {
-            resize_tab(tab, dimensions);
+            resize_tab(tab, area);
         }
     }
 
@@ -400,6 +491,52 @@ impl App {
         }
         tab.focus = *id;
         true
+    }
+
+    /// Records the sessions the sidebar may show, newest first.
+    pub fn set_sessions(&mut self, sessions: Vec<SessionItem>) {
+        self.sessions = sessions;
+    }
+
+    /// Columns taken by the sidebar, zero when there is room for none.
+    pub fn sidebar_width(&self) -> usize {
+        if self.sidebar.is_none() || self.dimensions.0 < SIDEBAR_WIDTH + 20 {
+            0
+        } else {
+            SIDEBAR_WIDTH + 1
+        }
+    }
+
+    pub fn sidebar_labels(&self) -> Vec<String> {
+        let Some(sidebar) = &self.sidebar else {
+            return Vec::new();
+        };
+        sidebar
+            .items()
+            .iter()
+            .map(|item| {
+                let code = item
+                    .exit_code
+                    .map_or(String::new(), |code| format!(" [{code}]"));
+                format!("{} {}{code}", item.when, item.command)
+            })
+            .collect()
+    }
+
+    pub fn sidebar_up(&mut self) {
+        if let Some(sidebar) = self.sidebar.as_mut() {
+            sidebar.up();
+        }
+    }
+
+    pub fn sidebar_down(&mut self) {
+        if let Some(sidebar) = self.sidebar.as_mut() {
+            sidebar.down();
+        }
+    }
+
+    pub fn sidebar_chosen(&self) -> Option<SessionItem> {
+        self.sidebar.as_ref()?.choose().cloned()
     }
 
     /// Renders block state, tab list and pane position into one status line.
@@ -510,14 +647,14 @@ impl App {
                     }
                     return Ok(());
                 }
-                let dimensions = self.dimensions;
+                let area = self.area();
                 let tab = self.tab_mut();
                 let Some(next) = tab.tree.remove(pane) else {
                     return Ok(());
                 };
                 tab.panes.retain(|found| found.id != pane);
                 tab.focus = next;
-                resize_tab(tab, dimensions);
+                resize_tab(tab, area);
             }
             Command::GrowPane | Command::ShrinkPane => {
                 let delta = if matches!(command, Command::GrowPane) {
@@ -525,10 +662,10 @@ impl App {
                 } else {
                     -5
                 };
-                let dimensions = self.dimensions;
+                let area = self.area();
                 let tab = self.tab_mut();
                 if tab.tree.resize(tab.focus, delta) {
-                    resize_tab(tab, dimensions);
+                    resize_tab(tab, area);
                 } else {
                     self.notice = "no split to resize".to_owned();
                 }
@@ -550,10 +687,23 @@ impl App {
                     let _ = pane.terminal.feed(b"\x1bc");
                 }
             }
+            Command::ToggleSessions => {
+                if self.sidebar.is_some() {
+                    self.sidebar = None;
+                } else if self.sessions.is_empty() {
+                    self.notice = "no sessions recorded yet".to_owned();
+                } else {
+                    self.sidebar = Some(Sidebar::new(self.sessions.clone()));
+                }
+                let area = self.area();
+                for tab in &mut self.tabs {
+                    resize_tab(tab, area);
+                }
+            }
             Command::ToggleZoom => {
                 self.tab_mut().zoomed = !self.tab().zoomed;
-                let dimensions = self.dimensions;
-                resize_tab(self.tab_mut(), dimensions);
+                let area = self.area();
+                resize_tab(self.tab_mut(), area);
             }
             Command::Quit => self.quit = true,
         }
@@ -601,8 +751,8 @@ impl App {
         tab.focus = id;
         tab.panes.push(pane);
         self.next_pane += 1;
-        let dimensions = self.dimensions;
-        resize_tab(self.tab_mut(), dimensions);
+        let area = self.area();
+        resize_tab(self.tab_mut(), area);
         Ok(())
     }
 
@@ -688,13 +838,7 @@ fn tab_layout(tab: &Tab, area: Rect) -> Layout {
     tab.tree.layout(area)
 }
 
-fn resize_tab(tab: &mut Tab, dimensions: (usize, usize)) {
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: dimensions.0,
-        height: dimensions.1,
-    };
+fn resize_tab(tab: &mut Tab, area: Rect) {
     let layout = tab_layout(tab, area);
     if layout.panes.len() != tab.panes.len() {
         return;
@@ -730,7 +874,7 @@ fn remove_pane(
     tab_id: usize,
     pane_id: usize,
     active: &mut usize,
-    dimensions: (usize, usize),
+    area: Rect,
 ) -> bool {
     let Some(position) = tabs.iter().position(|tab| tab.id == tab_id) else {
         return tabs.is_empty();
@@ -761,7 +905,7 @@ fn remove_pane(
     } else if !tab.tree.contains(tab.focus) {
         tab.focus = tab.tree.leaves().first().copied().unwrap_or(0);
     }
-    resize_tab(tab, dimensions);
+    resize_tab(tab, area);
     false
 }
 
@@ -850,6 +994,46 @@ mod tests {
         let layout = tab_layout(&tab, area);
         assert_eq!(layout.panes, [(3, area)]);
         assert!(layout.separators.is_empty());
+    }
+
+    #[test]
+    fn the_sidebar_lists_sessions_and_narrows_the_area() {
+        let theme = crate::theme::resolve("weft-dark");
+        let (mut app, _receiver) = App::new("/bin/sh", (80, 24), theme).expect("shell");
+        let full = app.area().width;
+        app.set_sessions(vec![
+            SessionItem {
+                when: "01-01 10:00".to_owned(),
+                command: "cargo test".to_owned(),
+                exit_code: Some(0),
+            },
+            SessionItem {
+                when: "01-01 09:00".to_owned(),
+                command: "git status".to_owned(),
+                exit_code: Some(1),
+            },
+        ]);
+
+        app.apply(Command::ToggleSessions).expect("toggle");
+        assert_eq!(app.sidebar_width(), SIDEBAR_WIDTH + 1);
+        assert_eq!(app.area().width, full - SIDEBAR_WIDTH - 1);
+        assert_eq!(app.sidebar_labels().len(), 2);
+        assert!(app.sidebar_labels()[0].contains("cargo test"));
+
+        app.sidebar_down();
+        assert_eq!(
+            app.sidebar_chosen().map(|item| item.command),
+            Some("git status".to_owned())
+        );
+        app.sidebar_up();
+        assert_eq!(
+            app.sidebar_chosen().map(|item| item.command),
+            Some("cargo test".to_owned())
+        );
+
+        app.apply(Command::ToggleSessions).expect("toggle");
+        assert!(app.sidebar.is_none());
+        assert_eq!(app.area().width, full);
     }
 
     #[test]
