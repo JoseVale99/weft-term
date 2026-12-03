@@ -196,6 +196,10 @@ estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
   `kernel32` sin dependencias externas): modo raw y VT por consola, sesión
   spawn/read/write/resize/kill en `weft-term::conpty` y el mismo TUI de Unix.
   El test de ConPTY corre en el CI de Windows; en Unix el código es inerte.
+- El zoom de panel (paleta, `Ctrl-Shift-Z`) da al panel enfocado toda la
+  pestaña sin tocar el árbol de splits: al deshacerlo, los paneles recuperan su
+  reparto. La paleta enumera el atajo de cada accion. `crates/xtask/src/
+  architecture.rs` verifica las reglas de dependencia entre crates.
 - La ventana GPU esta implementada (`weft gpu` y modo por defecto con display).
   El render es por daño: el grid se convierte en runs con estilo y cada run se
   busca en una cache de shaping por (texto, negrita, cursiva), asi que solo se

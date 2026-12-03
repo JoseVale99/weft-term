@@ -52,6 +52,8 @@ pub struct Tab {
     pub panes: Vec<Pane>,
     pub focus: usize,
     pub tree: SplitTree,
+    /// Focused pane filling the whole tab instead of sharing it.
+    pub zoomed: bool,
 }
 
 impl Tab {
@@ -88,24 +90,26 @@ pub enum Command {
     CycleTheme,
     ClearScreen,
     ResetTerminal,
+    ToggleZoom,
     Quit,
 }
 
 /// Palette entries, in display order.
-pub const PALETTE: [(&str, Command); 13] = [
-    ("New tab", Command::NewTab),
+pub const PALETTE: [(&str, Command); 14] = [
+    ("New tab (Ctrl-Shift-T)", Command::NewTab),
     ("Next tab", Command::NextTab),
-    ("Close tab", Command::CloseTab),
-    ("Split down", Command::SplitDown),
-    ("Split right", Command::SplitRight),
-    ("Next pane", Command::NextPane),
-    ("Close pane", Command::ClosePane),
+    ("Close tab (Ctrl-Shift-X)", Command::CloseTab),
+    ("Split down (Ctrl-Shift-D)", Command::SplitDown),
+    ("Split right (Ctrl-Shift-E)", Command::SplitRight),
+    ("Next pane (Ctrl-Shift-N)", Command::NextPane),
+    ("Close pane (Ctrl-Shift-W)", Command::ClosePane),
     ("Grow pane", Command::GrowPane),
     ("Shrink pane", Command::ShrinkPane),
-    ("Cycle theme (dark/light)", Command::CycleTheme),
-    ("Clear screen", Command::ClearScreen),
+    ("Cycle theme (Ctrl-Shift-R)", Command::CycleTheme),
+    ("Clear screen (Ctrl-Shift-L)", Command::ClearScreen),
     ("Reset terminal", Command::ResetTerminal),
-    ("Quit weft", Command::Quit),
+    ("Toggle zoom (Ctrl-Shift-Z)", Command::ToggleZoom),
+    ("Quit weft (Ctrl-Shift-Q)", Command::Quit),
 ];
 
 /// Palette keys in order, for the TUI, which reads raw bytes.
@@ -214,6 +218,7 @@ impl App {
             panes: vec![pane],
             focus,
             tree: SplitTree::new(focus),
+            zoomed: false,
         }];
         let app = Self {
             tabs,
@@ -251,8 +256,11 @@ impl App {
     }
 
     /// Pane rectangles and separators of the active tab.
+    ///
+    /// A zoomed tab gives the focused pane every cell: the other panes keep
+    /// their shell state and their split-tree slot, and unzooming restores them.
     pub fn layout(&self) -> Layout {
-        self.tab().tree.layout(self.area())
+        tab_layout(self.tab(), self.area())
     }
 
     pub fn area(&self) -> Rect {
@@ -456,6 +464,7 @@ impl App {
                             panes: vec![pane],
                             focus: pane_id,
                             tree: SplitTree::new(pane_id),
+                            zoomed: false,
                         });
                         self.active_tab = self.tabs.len() - 1;
                         self.next_tab += 1;
@@ -541,6 +550,11 @@ impl App {
                     let _ = pane.terminal.feed(b"\x1bc");
                 }
             }
+            Command::ToggleZoom => {
+                self.tab_mut().zoomed = !self.tab().zoomed;
+                let dimensions = self.dimensions;
+                resize_tab(self.tab_mut(), dimensions);
+            }
             Command::Quit => self.quit = true,
         }
         Ok(())
@@ -548,6 +562,9 @@ impl App {
 
     /// Splits the focused pane, creating its shell only once the layout fits.
     pub fn split(&mut self, orientation: Orientation) -> io::Result<()> {
+        // Splitting while zoomed would hide the new pane behind the zoom, so
+        // the split first returns to the tiled layout.
+        self.tab_mut().zoomed = false;
         let area = self.area();
         let tab = self.tab();
         if !split_fits(&tab.tree, tab.focus, self.next_pane, orientation, area) {
@@ -660,6 +677,17 @@ fn spawn_pane(
     })
 }
 
+/// Pane rectangles for a tab: the focused pane alone when zoomed.
+fn tab_layout(tab: &Tab, area: Rect) -> Layout {
+    if tab.zoomed {
+        return Layout {
+            panes: vec![(tab.focus, area)],
+            separators: Vec::new(),
+        };
+    }
+    tab.tree.layout(area)
+}
+
 fn resize_tab(tab: &mut Tab, dimensions: (usize, usize)) {
     let area = Rect {
         x: 0,
@@ -667,7 +695,7 @@ fn resize_tab(tab: &mut Tab, dimensions: (usize, usize)) {
         width: dimensions.0,
         height: dimensions.1,
     };
-    let layout = tab.tree.layout(area);
+    let layout = tab_layout(tab, area);
     if layout.panes.len() != tab.panes.len() {
         return;
     }
@@ -800,6 +828,28 @@ mod tests {
         };
         assert!(!split_fits(&tree, 0, 1, Orientation::Stacked, short));
         assert!(split_fits(&tree, 0, 1, Orientation::SideBySide, short));
+    }
+
+    #[test]
+    fn a_zoomed_tab_gives_the_focused_pane_every_cell() {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 80,
+            height: 24,
+        };
+        let tree = SplitTree::new(3);
+        let tab = Tab {
+            id: 0,
+            title: "zsh".to_owned(),
+            panes: Vec::new(),
+            focus: 3,
+            tree,
+            zoomed: true,
+        };
+        let layout = tab_layout(&tab, area);
+        assert_eq!(layout.panes, [(3, area)]);
+        assert!(layout.separators.is_empty());
     }
 
     #[test]

@@ -972,6 +972,9 @@ impl GpuState {
                 "d" => Some(app::Command::SplitDown),
                 "e" => Some(app::Command::SplitRight),
                 "n" => Some(app::Command::NextPane),
+                // Caps. In the terminal the shell owns lowercase Ctrl-Z, so zoom
+                // cannot share the byte-level undo shortcut.
+                "z" => Some(app::Command::ToggleZoom),
                 "r" => Some(app::Command::CycleTheme),
                 "q" => Some(app::Command::Quit),
                 _ => None,
@@ -1059,7 +1062,7 @@ impl GpuState {
         let theme = self.app.theme;
         let cell = (self.cell_width, self.line_height);
         let tab = &self.app.tabs[self.app.active_tab];
-        let layout = tab.tree.layout(self.app.area());
+        let layout = self.app.layout();
         let mut plan = FramePlan {
             runs: tab_strip_runs(&self.app, self.app.dimensions.0),
             panels: Vec::new(),

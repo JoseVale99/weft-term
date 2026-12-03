@@ -4,6 +4,7 @@
 //! `cargo` instead of reimplementing it, so the same commands work locally and
 //! in CI.
 
+mod architecture;
 mod corpus;
 
 use std::path::PathBuf;
