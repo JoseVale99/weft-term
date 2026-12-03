@@ -217,3 +217,13 @@ fn pty_resize_does_not_fail() {
     let session = Session::spawn("sh", &["-c", "sleep 0.1"], 80, 24).expect("spawn");
     session.resize(100, 40).expect("resize");
 }
+
+#[test]
+fn bracketed_paste_mode_is_tracked() {
+    let mut terminal = term(10, 2);
+    assert!(!terminal.bracketed_paste());
+    terminal.feed(b"\x1b[?2004h");
+    assert!(terminal.bracketed_paste());
+    terminal.feed(b"\x1b[?2004l");
+    assert!(!terminal.bracketed_paste());
+}
