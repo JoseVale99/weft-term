@@ -60,6 +60,8 @@ enum State {
 pub struct Terminal {
     pub grid: Grid,
     pub blocks: Blocks,
+    /// Mode 2004: the program wants pastes wrapped in `CSI 200~ ... 201~`.
+    bracketed_paste: bool,
     /// Semantic events produced since the last call to [`Terminal::take_events`].
     events: Vec<Event>,
     responses: Vec<u8>,
@@ -75,6 +77,7 @@ impl Terminal {
         Self {
             grid: Grid::new(cols, rows),
             blocks: Blocks::new(),
+            bracketed_paste: false,
             events: Vec::new(),
             responses: Vec::new(),
             state: State::Ground,
@@ -100,6 +103,11 @@ impl Terminal {
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
         self.grid.resize(cols, rows);
+    }
+
+    /// Whether the program enabled bracketed paste (mode 2004).
+    pub fn bracketed_paste(&self) -> bool {
+        self.bracketed_paste
     }
 
     /// Writes text as if the program had printed it (used by tests and by the
@@ -361,7 +369,8 @@ impl Terminal {
                         self.grid.exit_alt_screen();
                     }
                 }
-                1000..=1006 | 1015 | 2004 | 2026 => {}
+                1000..=1006 | 1015 | 2026 => {}
+                2004 => self.bracketed_paste = enable,
                 _ => {}
             }
         }
