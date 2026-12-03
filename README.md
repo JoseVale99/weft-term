@@ -20,23 +20,31 @@ Early development, but already a working terminal on Unix. Version `0.0.0`.
 | Full-screen front-end with status bar | Implemented (Unix) |
 | Block shell front-end | Implemented (all platforms) |
 | Shell integration scripts (bash, zsh, fish) | Implemented, loadable today |
-| GPU window (winit, wgpu, glyphon) | Next milestone |
+| GPU window (winit, wgpu, glyphon) | Implemented, falls back to the TUI |
 | Input editor, agent, persistence | Planned |
 
 ## Try it
 
 ```sh
 cargo build
-./target/debug/weft                 # interactive terminal on this machine
+./target/debug/weft # GPU window, or the TUI when there is no display
+./target/debug/weft tui # force the full-screen TUI
+./target/debug/weft gpu # force the GPU window
 ./target/debug/weft run 'git log'   # run one command, report its block
 ./target/debug/weft shell           # block shell without a PTY
 ./target/debug/weft integration bash >> ~/.bashrc
 ```
 
 The interactive front-end runs your `$SHELL` on a real pseudo-terminal, renders
-the screen with an ANSI renderer, keeps a scrollback buffer and shows a
+the screen with the GPU window (or the ANSI renderer when no display is
+reachable) and shows a
 status bar with the working directory, the state of the current block and the
 exit code of the last command.
+
+Both front-ends share the same state: tabs, split panes, the `F1` palette,
+mouse selection and copy/paste (`Ctrl+Shift+C` / `Ctrl+Shift+V`). The GPU one
+adds window shortcuts: `Ctrl+Shift+D` splits down, `Ctrl+Shift+E` splits right,
+`Ctrl+Shift+T` opens a tab and `Ctrl+Shift+W` closes the pane.
 
 ## What Weft is
 
@@ -55,8 +63,8 @@ the shell integration script the user sources in their own shell.
 
 ## Principles
 
-- Native rendering. A text grid owned by the application, not a DOM, with a
-  GPU path as the next milestone.
+- Native rendering. A text grid owned by the application, not a DOM, drawn by
+  a GPU front-end (`winit`/`wgpu`/`glyphon`) with a full-screen TUI fallback.
 - Deterministic core. Parsing and block logic are pure, replayable and tested
   against recorded sessions.
 - Honest degradation. Missing shell integration is a visible state, not a silent
@@ -114,16 +122,18 @@ Requirements:
 - Linux and macOS: a C toolchain is not needed; the terminal engine talks to
   POSIX directly
 - Windows: MSVC toolchain for the block shell
+- Linux: X11 or Wayland and a Vulkan/GL driver for the GPU window (the TUI
+  needs none)
 
-The current build has no external crates, so it builds offline:
+The build fetches crates from crates.io once; after that it works offline:
 
 ```sh
 cargo build
-cargo test        # 33 tests across the engine, the block model and a real PTY
+cargo test # engine, block model, front-end state and a real PTY
 ```
 
-The GPU window will add `winit`, `wgpu` and `glyphon`. Their versions are
-resolved by a script instead of being guessed in the manifest:
+The GPU window uses `winit`, `wgpu` and `glyphon`. Their versions are resolved
+by a script instead of being guessed in the manifest:
 
 ```sh
 ./scripts/bootstrap-deps.sh
