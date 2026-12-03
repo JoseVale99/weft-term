@@ -42,6 +42,11 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Parity corpus
+        # The recorded PTY corpus is the executable spec; it runs once, on
+        # Linux, because the bytes do not depend on the host.
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo xtask parity
       - name: Build
         # The debug build already compiles the workspace everywhere; the
         # release link is slow and buys little on macOS and Windows.
