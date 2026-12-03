@@ -18,7 +18,26 @@ pub enum Completion {
     None,
 }
 
-/// A multiline text buffer with a grapheme-aware cursor and a kill ring.
+/// Steps kept for undo. Deeper than any line a human edits by hand.
+const UNDO_LIMIT: usize = 256;
+
+/// Time between changes that still belong to one undo step.
+const COALESCE: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// What one undo step reaches back to.
+///
+/// Changes that arrive within [`COALESCE`] and all add or all remove text
+/// merge with the previous step, so typing a word or holding backspace is one
+/// `Ctrl+Z`; a cursor move or a paste starts a new one.
+#[derive(Debug, Clone)]
+struct Step {
+    text: String,
+    cursor: usize,
+    adds: bool,
+    at: std::time::Instant,
+}
+
+/// A multiline text buffer with a grapheme-aware cursor, a kill ring and undo.
 #[derive(Debug, Clone, Default)]
 pub struct Editor {
     text: String,
@@ -26,6 +45,8 @@ pub struct Editor {
     /// Column the user is aiming for while moving vertically.
     desired_column: Option<usize>,
     kills: Vec<String>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
 }
 
 impl Editor {
@@ -50,16 +71,30 @@ impl Editor {
     }
 
     /// Replaces the whole buffer and leaves the cursor at the end.
+    ///
+    /// It starts a new undo step, so a recalled history entry can be undone
+    /// like anything else.
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = sanitize(&text.into());
+        let text = sanitize(&text.into());
+        if text == self.text {
+            self.cursor = self.text.len();
+            return;
+        }
+        self.record(true, true);
+        self.text = text;
         self.cursor = self.text.len();
         self.desired_column = None;
     }
 
     /// Empties the buffer and returns what it held.
+    ///
+    /// It also empties the undo history: the submitted line lives in the
+    /// command history, and the next line starts with a clean slate.
     pub fn take(&mut self) -> String {
         self.cursor = 0;
         self.desired_column = None;
+        self.undo.clear();
+        self.redo.clear();
         std::mem::take(&mut self.text)
     }
 
@@ -69,6 +104,13 @@ impl Editor {
     /// inject escape sequences into the terminal.
     pub fn insert(&mut self, text: &str) {
         let text = sanitize(text);
+        if text.is_empty() {
+            return;
+        }
+        // A pasted block, or text starting a new line, is never one step with
+        // what was typed before it.
+        let paste = text.chars().count() > 1 || text.starts_with('\n');
+        self.record(true, paste);
         self.text.insert_str(self.cursor, &text);
         self.cursor += text.len();
         self.desired_column = None;
@@ -82,6 +124,7 @@ impl Editor {
     /// Removes the grapheme before the cursor.
     pub fn backspace(&mut self) {
         if let Some((start, _)) = self.previous_grapheme() {
+            self.record(false, false);
             self.text.replace_range(start..self.cursor, "");
             self.cursor = start;
             self.desired_column = None;
@@ -91,6 +134,7 @@ impl Editor {
     /// Removes the grapheme after the cursor.
     pub fn delete_forward(&mut self) {
         if let Some((_, end)) = self.next_grapheme() {
+            self.record(false, false);
             self.text.replace_range(self.cursor..end, "");
             self.desired_column = None;
         }
@@ -202,6 +246,76 @@ impl Editor {
         self.kill(self.cursor..end);
     }
 
+    /// Whether there is a change to undo.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Whether an undone change can be redone.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Goes back one step, returning the cursor to where it was.
+    pub fn undo(&mut self) -> bool {
+        let Some(step) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(self.current(step.at));
+        self.text = step.text;
+        self.cursor = step.cursor.min(self.text.len());
+        self.desired_column = None;
+        true
+    }
+
+    /// Reapplies the last undone step.
+    pub fn redo(&mut self) -> bool {
+        let Some(step) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(self.current(step.at));
+        self.text = step.text;
+        self.cursor = step.cursor.min(self.text.len());
+        self.desired_column = None;
+        true
+    }
+
+    /// Remembers the state before a change, merging with the previous step when
+    /// the change continues it.
+    fn record(&mut self, adds: bool, boundary: bool) {
+        let now = std::time::Instant::now();
+        self.redo.clear();
+        let merge = !boundary
+            && self
+                .undo
+                .last()
+                .is_some_and(|step| step.adds == adds && now.duration_since(step.at) < COALESCE);
+        if merge {
+            if let Some(step) = self.undo.last_mut() {
+                step.at = now;
+            }
+            return;
+        }
+        self.undo.push(Step {
+            text: self.text.clone(),
+            cursor: self.cursor,
+            adds,
+            at: now,
+        });
+        if self.undo.len() > UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+    }
+
+    fn current(&self, at: std::time::Instant) -> Step {
+        Step {
+            text: self.text.clone(),
+            cursor: self.cursor,
+            adds: false,
+            at,
+        }
+    }
+
     /// Inserts the most recent killed text.
     pub fn yank(&mut self) {
         if let Some(text) = self.kills.first().cloned() {
@@ -269,6 +383,8 @@ impl Editor {
         if range.is_empty() {
             return;
         }
+        // Every kill is its own step: `Ctrl+W Ctrl+W` undoes one word at a time.
+        self.record(false, true);
         let killed = self.text[range.clone()].to_owned();
         self.text.replace_range(range.clone(), "");
         self.cursor = range.start;
@@ -479,6 +595,66 @@ mod tests {
         assert_eq!(editor.take(), "ls -la");
         assert!(editor.is_empty());
         assert_eq!(editor.cursor(), 0);
+    }
+
+    #[test]
+    fn undo_restores_the_previous_text_and_cursor() {
+        let mut editor = Editor::new();
+        let text = "echo hola";
+        for c in text.chars() {
+            editor.insert(&c.to_string());
+        }
+        editor.move_left();
+        assert_eq!(editor.cursor(), text.len() - 1);
+        assert!(editor.undo());
+        assert_eq!(editor.text(), "");
+        assert_eq!(editor.cursor(), 0);
+        assert!(editor.redo());
+        assert_eq!(editor.text(), text);
+        // Redo returns to the cursor the user had when they asked for undo.
+        assert_eq!(editor.cursor(), text.len() - 1);
+    }
+
+    #[test]
+    fn deletes_are_undone_one_word_at_a_time() {
+        let mut editor = Editor::new();
+        editor.insert("git status");
+        editor.kill_word_back();
+        editor.kill_word_back();
+        assert_eq!(editor.text(), "");
+        assert!(editor.undo());
+        assert_eq!(editor.text(), "git ");
+        assert!(editor.undo());
+        assert_eq!(editor.text(), "git status");
+        assert!(editor.undo());
+        assert_eq!(editor.text(), "");
+        assert!(!editor.undo());
+    }
+
+    #[test]
+    fn a_history_recall_can_be_undone() {
+        let mut editor = Editor::new();
+        editor.insert("draft");
+        editor.set_text("cargo test");
+        assert!(editor.undo());
+        assert_eq!(editor.text(), "draft");
+    }
+
+    #[test]
+    fn taking_the_line_clears_the_undo_history() {
+        let mut editor = Editor::new();
+        editor.insert("ls");
+        assert_eq!(editor.take(), "ls");
+        assert!(!editor.can_undo());
+        assert!(!editor.undo());
+    }
+
+    #[test]
+    fn undo_stops_at_the_beginning() {
+        let mut editor = Editor::new();
+        editor.insert("");
+        assert!(!editor.can_undo());
+        assert!(!editor.undo());
     }
 
     #[test]
