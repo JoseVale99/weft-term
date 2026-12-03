@@ -12,6 +12,7 @@ name = "xtask"
 path = "src/main.rs"
 
 [dependencies]
+weft-term = { version = "0.0.0", path = "../weft-term" }
 
 [lints]
 workspace = true

@@ -19,7 +19,11 @@
 #![deny(unsafe_code)]
 #![warn(missing_debug_implementations)]
 
+use serde as _;
+use serde_json as _;
+
 pub mod blocks;
+pub mod corpus;
 pub mod fuzzy;
 pub mod grid;
 pub mod history;
