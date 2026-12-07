@@ -118,6 +118,8 @@ pub fn run() -> io::Result<()> {
             }
             Ok(Message::InputClosed) => break,
             Err(RecvTimeoutError::Timeout) => {
+                // A scroll key split across reads waits at most one tick.
+                app.flush_pending()?;
                 if let Ok((cols, rows)) = crate::platform::window_size() {
                     let rows = rows.saturating_sub(STATUS_HEIGHT).max(1);
                     if (cols, rows) != app.dimensions {
@@ -156,6 +158,7 @@ fn paint(app: &mut App) -> String {
                 active: *id == tab.focus,
                 row: rect.y,
                 column: rect.x,
+                offset: pane.scroll,
             });
         }
     }
