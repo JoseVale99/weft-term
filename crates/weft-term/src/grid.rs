@@ -211,6 +211,41 @@ impl Grid {
         &self.screen().cells[start..start + self.cols]
     }
 
+    /// Lines above the live screen that the user can scroll through.
+    ///
+    /// The alternate screen has no history: a full-screen program owns its
+    /// viewport and scrolling would leave the program's picture.
+    pub fn history_len(&self) -> usize {
+        if self.alt_active {
+            0
+        } else {
+            self.scrollback.len()
+        }
+    }
+
+    /// Row `y` of the viewport `offset` lines above the live screen.
+    ///
+    /// `offset` is clamped so the oldest line stops at the top of the screen,
+    /// which keeps the renderer from having to bound it.
+    pub fn view_row(&self, y: usize, offset: usize) -> &[Cell] {
+        let history = self.history_len();
+        let offset = offset.min(history);
+        let first = history - offset;
+        let line = first + y;
+        if line < history {
+            return &self.scrollback[line];
+        }
+        self.row(line - history)
+    }
+
+    /// Cell at `(x, y)` of the viewport `offset` lines above the live screen.
+    pub fn view_cell(&self, x: usize, y: usize, offset: usize) -> Cell {
+        if y >= self.rows {
+            return Cell::default();
+        }
+        self.view_row(y, offset).get(x).copied().unwrap_or_default()
+    }
+
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let cols = cols.max(1);
         let rows = rows.max(1);
