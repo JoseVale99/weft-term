@@ -89,7 +89,7 @@ chunks, answers device status and attribute queries the way xterm does, and
 ignores what it does not understand. The block model is driven only by the
 shell's semantic markers, never by guessing prompt boundaries.
 
-## Planned feature set for v0.1
+## Feature set for v0.1
 
 | Feature | Scope |
 | --- | --- |
@@ -108,9 +108,9 @@ shell's semantic markers, never by guessing prompt boundaries.
 ```
 crates/weft         application: front-ends, renderer, input
 crates/weft-term    PTY sessions, VT grid, scrollback, block model
-crates/weft-config  configuration, themes, keybindings   (planned)
-crates/weft-store   history, blocks, sessions            (planned)
-crates/weft-agent   model providers, tools               (planned)
+crates/weft-config  configuration, themes, workflows and keys
+crates/weft-store   redb database: history, sessions, blocks, workflows
+crates/weft-agent   conversation, providers, tools, approval gate
 shell/              bash, zsh and fish integration
 docs/               architecture and stack
 ```
