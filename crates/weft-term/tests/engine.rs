@@ -241,7 +241,10 @@ fn view_text(terminal: &Terminal, y: usize, offset: usize) -> String {
             line.push(cell.ch);
         }
     }
-    line.trim_end().to_owned()
+    let line = line.trim_end().to_owned();
+    // The engine hands the same text out for whoever searches or copies.
+    assert_eq!(terminal.grid.view_line(y, offset), line);
+    line
 }
 
 #[test]
