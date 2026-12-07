@@ -25,8 +25,11 @@ const BUILTINS: [&str; 5] = ["cd", "exit", "help", "history", "quit"];
 
 /// Runs the block shell.
 pub fn run() -> io::Result<()> {
-    let history_limit = 5_000;
-    let store = Store::open_default().ok();
+    let config = crate::Config::load(crate::config_path()).unwrap_or_default();
+    let history_limit = config.editor.history_limit.max(1);
+    let store = Store::open_default()
+        .map(|store| store.with_limits(config.store.history_limit, config.store.session_limit))
+        .ok();
     if platform::is_interactive()
         && let Ok(_raw) = platform::enter_raw()
     {
@@ -296,6 +299,9 @@ fn run_line(line: &str, history: &mut History, store: Option<&Store>) -> io::Res
     history.record(line);
     if let Some(store) = store {
         let _ = store.append_history(line);
+        if let Ok(directory) = env::current_dir() {
+            let _ = store.remember_directory(&directory);
+        }
     }
     let cwd = env::current_dir()
         .map(|path| path.display().to_string())

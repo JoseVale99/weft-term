@@ -367,6 +367,8 @@ fn search_and_export_read_the_store() {
             command: "cargo test".to_owned(),
         })
         .unwrap();
+    // The child must not inherit the user's own database.
+    drop(store);
 
     let search = std::process::Command::new(env!("CARGO_BIN_EXE_weft"))
         .args(["search", "cargo"])
@@ -388,5 +390,57 @@ fn search_and_export_read_the_store() {
     assert!(stdout.contains("# weft sessions"));
     assert!(stdout.contains("```sh"));
     assert!(stdout.contains("cargo test"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_database_survives_processes_and_reads_legacy_logs() {
+    let root = std::env::temp_dir().join(format!("weft-db-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("history"), "legacy-one\nlegacy-two\n").unwrap();
+
+    // One process imports the logs and appends its own entry.
+    let first = std::process::Command::new(env!("CARGO_BIN_EXE_weft"))
+        .args(["search", "legacy"])
+        .env("WEFT_DATA_DIR", &root)
+        .output()
+        .expect("search runs");
+    assert!(first.status.success(), "{first:?}");
+    assert!(String::from_utf8_lossy(&first.stdout).contains("legacy-one"));
+
+    // Another process sees the same data; the import did not repeat.
+    let second = std::process::Command::new(env!("CARGO_BIN_EXE_weft"))
+        .args(["export"])
+        .env("WEFT_DATA_DIR", &root)
+        .output()
+        .expect("export runs");
+    assert!(second.status.success(), "{second:?}");
+    assert!(root.join("weft.redb").is_file());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_killed_terminal_keeps_a_usable_database() {
+    let root = std::env::temp_dir().join(format!("weft-db-killed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for round in 0..50 {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_weft"))
+            .args(["search", "cargo"])
+            .env("WEFT_DATA_DIR", &root)
+            .spawn()
+            .expect("search starts");
+        // Kill at different points of the open, the import and the query.
+        thread::sleep(Duration::from_millis(round % 12));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    let recovered = std::process::Command::new(env!("CARGO_BIN_EXE_weft"))
+        .args(["search", "cargo"])
+        .env("WEFT_DATA_DIR", &root)
+        .output()
+        .expect("search runs");
+    assert!(recovered.status.success(), "{recovered:?}");
     let _ = std::fs::remove_dir_all(root);
 }

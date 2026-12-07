@@ -9,6 +9,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use weft_term::layout::{Layout, Orientation, Rect, SplitTree};
 use weft_term::{BlockState, Session, Terminal};
@@ -395,6 +396,8 @@ pub struct App {
     pub picker: Option<Picker>,
     /// Assistant side panel.
     pub agent: Option<Panel>,
+    /// Local database shared with the session history.
+    pub store: Option<weft_store::Store>,
     /// Placeholder form for the chosen workflow.
     pub flow_input: Option<FlowInput>,
     shell: String,
@@ -435,6 +438,7 @@ impl App {
             picker: None,
             flow_input: None,
             agent: None,
+            store: None,
             shell: shell.to_owned(),
             next_tab: 1,
             next_pane: 1,
@@ -748,9 +752,15 @@ impl App {
     /// Records the workflows the picker can run.
     /// Recent commands the assistant may read.
     pub fn recent_commands(&self) -> Vec<String> {
-        weft_store::Store::open_default()
-            .and_then(|store| store.load_history(20))
+        self.store
+            .as_ref()
+            .and_then(|store| store.load_history(20).ok())
             .unwrap_or_default()
+    }
+
+    /// Shares the local database that the history view reads.
+    pub fn set_store(&mut self, store: Option<weft_store::Store>) {
+        self.store = store;
     }
 
     /// Visible scrollback of the focused pane, as plain text.
@@ -1250,6 +1260,14 @@ pub fn split_fits(
     })
 }
 
+/// Name of the running session, shared with the shell integration.
+fn session_stamp() -> String {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    format!("{}-{stamp}", std::process::id())
+}
+
 fn spawn_pane(
     pane: usize,
     tab: usize,
@@ -1258,7 +1276,8 @@ fn spawn_pane(
     rows: usize,
     sender: &Sender<Message>,
 ) -> io::Result<Pane> {
-    let session = Session::spawn(shell, &[], cols, rows)?;
+    let stamp = [("WEFT_SESSION", session_stamp())];
+    let session = Session::spawn_stamped(shell, &[], cols, rows, &stamp)?;
     let mut master = session.try_clone_master()?;
     let output_sender = sender.clone();
     thread::spawn(move || {

@@ -1,16 +1,20 @@
-//! Local persistence for Weft: command history and session records.
+//! Local persistence for Weft: history, sessions, blocks and workflows.
 //!
-//! The format is line based and self-describing, so a damaged line is skipped
-//! instead of discarding the whole file. Fields are escaped to keep one record
-//! per line even when a command spans several lines or contains tabs.
+//! Everything lives in one `redb` database next to the data directory. Records
+//! are escaped into one UTF-8 line so a command with tabs or newlines survives
+//! the round trip, and every write is a single ACID transaction: a process
+//! killed mid-write loses at most the entry being written, never the file.
 //!
-//! Writes go through a temporary file and a rename, so an interrupted write
-//! cannot leave a half-written history behind.
+//! Installs from before the database keep their `history` and `sessions` log
+//! files; the first open imports them once and leaves the originals untouched.
+
+mod db;
 
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A command run in a session, with the context needed to explain it later.
@@ -50,14 +54,59 @@ impl SessionEntry {
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    database: Arc<redb::Database>,
+    history_limit: usize,
+    session_limit: usize,
+}
+
+/// One executed block, the unit the history view shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockRecord {
+    /// Unix timestamp in seconds.
+    pub at: u64,
+    /// Exit code reported by the shell.
+    pub exit: i32,
+    /// Wall-clock duration in milliseconds.
+    pub duration_ms: u64,
+    /// Working directory where the command ran.
+    pub cwd: String,
+    /// Command line.
+    pub command: String,
+    /// Captured output.
+    pub output: String,
+}
+
+/// One workflow saved in the local database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowRecord {
+    /// Workflow name.
+    pub name: String,
+    /// Human description.
+    pub description: String,
+    /// Command template.
+    pub command: String,
 }
 
 impl Store {
     /// Opens or creates a store rooted at `root`.
+    ///
+    /// The first open imports the legacy `history` and `sessions` logs once;
+    /// the files stay on disk untouched so an older build can still read them.
     pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
         fs::create_dir_all(&root)?;
-        Ok(Self { root })
+        db::remove_temporary(&root);
+        let database = db::open(&db::database_path(&root))?;
+        let mut store = Self {
+            root,
+            database: Arc::new(database),
+            history_limit: 20_000,
+            session_limit: 2_000,
+        };
+        store.import_legacy()?;
+        store.compact_history(store.history_limit)?;
+        store.compact_sessions(store.session_limit)?;
+        Ok(store)
     }
 
     /// Opens the store under the platform data directory.
@@ -86,34 +135,40 @@ impl Store {
         &self.root
     }
 
-    /// Path of the history file.
+    /// Applies the configured retention limits.
+    #[must_use]
+    pub fn with_limits(mut self, history: usize, sessions: usize) -> Self {
+        self.history_limit = history.max(1);
+        self.session_limit = sessions.max(1);
+        self
+    }
+
+    /// Path of the legacy history file, kept for migration.
     pub fn history_path(&self) -> PathBuf {
         self.root.join("history")
     }
 
-    /// Path of the session log.
+    /// Path of the legacy session log, kept for migration.
     pub fn sessions_path(&self) -> PathBuf {
         self.root.join("sessions")
     }
 
+    /// Imports the legacy logs once, before the database takes over.
+    fn import_legacy(&mut self) -> io::Result<()> {
+        if db::imported(&self.database)? {
+            return Ok(());
+        }
+        let history = read_history(&self.history_path())?;
+        let sessions = read_sessions(&self.sessions_path())?;
+        db::import(&self.database, &history, &sessions)
+    }
+
     /// Loads at most `limit` history entries, oldest first.
     pub fn load_history(&self, limit: usize) -> io::Result<Vec<String>> {
-        let Some(file) = open_if_exists(&self.history_path())? else {
-            return Ok(Vec::new());
-        };
-        let mut entries: Vec<String> = Vec::new();
-        for line in BufReader::new(file).lines() {
-            let line = line?;
-            let entry = decode(&line);
-            if entry.is_empty() {
-                continue;
-            }
-            if entries.len() == limit {
-                entries.remove(0);
-            }
-            entries.push(entry);
-        }
-        Ok(entries)
+        Ok(db::recent(&self.database, db::HISTORY, limit)?
+            .iter()
+            .map(|record| decode(record))
+            .collect())
     }
 
     /// Appends one command line, ignoring empty input.
@@ -122,47 +177,39 @@ impl Store {
         if line.is_empty() {
             return Ok(());
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.history_path())?;
-        writeln!(file, "{}", encode(line))
+        db::append_history(&self.database, &[line.to_owned()])?;
+        self.trim_history()
     }
 
     /// Rewrites the history keeping only the newest `limit` entries.
     pub fn compact_history(&self, limit: usize) -> io::Result<()> {
-        let entries = self.load_history(limit)?;
-        let mut body = String::new();
-        for entry in entries {
-            body.push_str(&encode(&entry));
-            body.push('\n');
-        }
-        write_atomic(&self.history_path(), body.as_bytes())
+        db::trim(&self.database, db::HISTORY, limit.max(1))
     }
 
-    /// Empties the history file.
+    fn trim_history(&self) -> io::Result<()> {
+        db::trim(&self.database, db::HISTORY, self.history_limit)
+    }
+
+    /// Empties the history table.
     pub fn clear_history(&self) -> io::Result<()> {
-        write_atomic(&self.history_path(), b"")
+        db::clear(&self.database, db::HISTORY)
     }
 
     /// Appends one session record.
     pub fn append_session(&self, entry: &SessionEntry) -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.sessions_path())?;
-        writeln!(
-            file,
-            "{}\t{}\t{}\t{}\t{}",
-            entry.at,
-            entry.exit,
-            entry.duration_ms,
-            encode(&entry.cwd),
-            encode(&entry.command)
-        )
+        db::append_sessions(&self.database, std::slice::from_ref(entry))?;
+        db::trim(&self.database, db::SESSIONS, self.session_limit)
     }
 
-    /// Loads the session log, oldest first. Malformed lines are skipped.
+    /// Loads the session log, oldest first. Malformed rows are skipped.
+    pub fn sessions(&self) -> io::Result<Vec<SessionEntry>> {
+        let records = db::recent(&self.database, db::SESSIONS, usize::MAX)?;
+        Ok(records
+            .iter()
+            .filter_map(|record| decode_session(record))
+            .collect())
+    }
+
     /// Last `limit` sessions, newest first, described for the interface.
     ///
     /// The sidebar only needs a short stamp and the command, so the store
@@ -181,56 +228,76 @@ impl Store {
             .collect())
     }
 
-    pub fn sessions(&self) -> io::Result<Vec<SessionEntry>> {
-        let Some(file) = open_if_exists(&self.sessions_path())? else {
-            return Ok(Vec::new());
-        };
-        let mut entries = Vec::new();
-        for line in BufReader::new(file).lines() {
-            let line = line?;
-            let mut fields = line.splitn(5, '\t');
-            let (Some(at), Some(exit), Some(duration), Some(cwd), Some(command)) = (
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-            ) else {
-                continue;
-            };
-            let (Ok(at), Ok(exit), Ok(duration_ms)) = (at.parse(), exit.parse(), duration.parse())
-            else {
-                continue;
-            };
-            entries.push(SessionEntry {
-                at,
-                exit,
-                duration_ms,
-                cwd: decode(cwd),
-                command: decode(command),
-            });
-        }
-        Ok(entries)
+    /// Keeps only the newest `limit` session records.
+    pub fn compact_sessions(&self, limit: usize) -> io::Result<()> {
+        db::trim(&self.database, db::SESSIONS, limit.max(1))
     }
 
-    /// Empties the session log.
+    /// Empties the session table.
     pub fn clear_sessions(&self) -> io::Result<()> {
-        write_atomic(&self.sessions_path(), b"")
+        db::clear(&self.database, db::SESSIONS)
     }
-}
 
-/// Current Unix time in seconds.
-pub fn unix_time() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
-}
+    /// Appends one executed block, including its output.
+    pub fn append_block(&self, block: &BlockRecord) -> io::Result<()> {
+        let record = format!(
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            block.at,
+            block.exit,
+            block.duration_ms,
+            encode(&block.cwd),
+            encode(&block.command),
+            encode(&block.output)
+        );
+        db::append_record(&self.database, db::BLOCKS, &record)
+    }
 
-fn open_if_exists(path: &Path) -> io::Result<Option<fs::File>> {
-    match fs::File::open(path) {
-        Ok(file) => Ok(Some(file)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+    /// Newest `limit` blocks, oldest first.
+    pub fn blocks(&self, limit: usize) -> io::Result<Vec<BlockRecord>> {
+        let records = db::recent(&self.database, db::BLOCKS, limit)?;
+        Ok(records
+            .iter()
+            .filter_map(|record| decode_block(record))
+            .collect())
+    }
+
+    /// Saves or replaces one workflow by name.
+    pub fn save_workflow(&self, workflow: &WorkflowRecord) -> io::Result<()> {
+        let record = format!(
+            "{}\t{}\t{}",
+            encode(&workflow.description),
+            encode(&workflow.command),
+            workflow.name
+        );
+        db::save(&self.database, db::WORKFLOWS, &workflow.name, &record)
+    }
+
+    /// Working directory recorded by the last interface, if any.
+    pub fn last_directory(&self) -> Option<String> {
+        let text = fs::read_to_string(self.root.join("last-dir")).ok()?;
+        let text = text.trim();
+        if text.is_empty() {
+            None
+        } else {
+            Some(text.to_owned())
+        }
+    }
+
+    /// Records the directory the next interface should open in.
+    pub fn remember_directory(&self, directory: &Path) -> io::Result<()> {
+        write_atomic(
+            &self.root.join("last-dir"),
+            directory.to_string_lossy().as_bytes(),
+        )
+    }
+
+    /// Every saved workflow, ordered by name.
+    pub fn workflows(&self) -> io::Result<Vec<WorkflowRecord>> {
+        let records = db::all(&self.database, db::WORKFLOWS)?;
+        Ok(records
+            .iter()
+            .filter_map(|(name, record)| decode_workflow(name, record))
+            .collect())
     }
 }
 
@@ -250,6 +317,114 @@ fn write_atomic(path: &Path, body: &[u8]) -> io::Result<()> {
         fs::rename(&temporary, path)?;
     }
     Ok(())
+}
+
+fn read_history(path: &Path) -> io::Result<Vec<String>> {
+    let Some(file) = open_if_exists(path)? else {
+        return Ok(Vec::new());
+    };
+    let mut entries = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let entry = decode(&line?);
+        if !entry.is_empty() {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+
+fn read_sessions(path: &Path) -> io::Result<Vec<SessionEntry>> {
+    let Some(file) = open_if_exists(path)? else {
+        return Ok(Vec::new());
+    };
+    let mut entries = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if let Some(entry) = decode_session(&line) {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+
+/// Current Unix time in seconds.
+fn unix_time() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn open_if_exists(path: &Path) -> io::Result<Option<fs::File>> {
+    match fs::File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn decode_session(line: &str) -> Option<SessionEntry> {
+    let mut fields = line.splitn(5, '\t');
+    let (Some(at), Some(exit), Some(duration), Some(cwd), Some(command)) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return None;
+    };
+    let (Ok(at), Ok(exit), Ok(duration_ms)) = (at.parse(), exit.parse(), duration.parse()) else {
+        return None;
+    };
+    Some(SessionEntry {
+        at,
+        exit,
+        duration_ms,
+        cwd: decode(cwd),
+        command: decode(command),
+    })
+}
+
+fn decode_block(line: &str) -> Option<BlockRecord> {
+    let mut fields = line.splitn(6, '\t');
+    let (Some(at), Some(exit), Some(duration), Some(cwd), Some(command), Some(output)) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return None;
+    };
+    let (Ok(at), Ok(exit), Ok(duration_ms)) = (at.parse(), exit.parse(), duration.parse()) else {
+        return None;
+    };
+    Some(BlockRecord {
+        at,
+        exit,
+        duration_ms,
+        cwd: decode(cwd),
+        command: decode(command),
+        output: decode(output),
+    })
+}
+
+fn decode_workflow(name: &str, line: &str) -> Option<WorkflowRecord> {
+    let mut fields = line.splitn(3, '\t');
+    let (Some(description), Some(command), Some(ignored)) =
+        (fields.next(), fields.next(), fields.next())
+    else {
+        return None;
+    };
+    if ignored != name {
+        return None;
+    }
+    Some(WorkflowRecord {
+        name: name.to_owned(),
+        description: decode(description),
+        command: decode(command),
+    })
 }
 
 fn encode(field: &str) -> String {
@@ -353,6 +528,128 @@ mod tests {
         let entry = SessionEntry::now("/tmp/with\ttab", "printf 'a\\tb'", 1, 7);
         store.append_session(&entry).unwrap();
         assert_eq!(store.sessions().unwrap(), [entry]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn legacy_logs_are_imported_once_without_duplicates() {
+        let root = env::temp_dir().join(format!("weft-store-{}-legacy", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("history"), "one\ntwo\n").unwrap();
+        fs::write(
+            root.join("sessions"),
+            format!("1\t0\t5\t{}\t{}", encode("/tmp"), encode("ls")),
+        )
+        .unwrap();
+
+        let store = Store::open(&root).unwrap();
+        assert_eq!(store.load_history(10).unwrap(), ["one", "two"]);
+        assert_eq!(store.sessions().unwrap().len(), 1);
+        drop(store);
+
+        let store = Store::open(&root).unwrap();
+        assert_eq!(store.load_history(10).unwrap(), ["one", "two"]);
+        assert_eq!(store.sessions().unwrap().len(), 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn blocks_and_workflows_round_trip() {
+        let (store, root) = store("blocks");
+        let block = BlockRecord {
+            at: 7,
+            exit: 0,
+            duration_ms: 12,
+            cwd: "/work".to_owned(),
+            command: "make test".to_owned(),
+            output: "ok\nsecond line\twith tab".to_owned(),
+        };
+        store.append_block(&block).unwrap();
+        assert_eq!(store.blocks(10).unwrap(), [block]);
+
+        let workflow = WorkflowRecord {
+            name: "deploy".to_owned(),
+            description: "ship it".to_owned(),
+            command: "git push origin {{branch}}".to_owned(),
+        };
+        store.save_workflow(&workflow).unwrap();
+        store.save_workflow(&workflow).unwrap();
+        assert_eq!(store.workflows().unwrap(), [workflow]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn limits_apply_to_new_writes_and_reopen() {
+        let (store, root) = store("limits");
+        let limited = store.with_limits(2, 2);
+        for line in ["one", "two", "three"] {
+            limited.append_history(line).unwrap();
+        }
+        for index in 0..3 {
+            limited
+                .append_session(&SessionEntry {
+                    at: index,
+                    exit: 0,
+                    duration_ms: 1,
+                    cwd: "/".to_owned(),
+                    command: format!("cmd-{index}"),
+                })
+                .unwrap();
+        }
+        assert_eq!(limited.load_history(10).unwrap(), ["two", "three"]);
+        assert_eq!(limited.sessions().unwrap().len(), 2);
+        drop(limited);
+
+        let reopened = Store::open(&root).unwrap();
+        assert!(reopened.load_history(10).unwrap().len() <= 2);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn crash_child() {
+        if env::var_os("WEFT_CRASH_CHILD").is_none() {
+            return;
+        }
+        let root = PathBuf::from(env::var_os("WEFT_CRASH_DATA").unwrap());
+        let store = Store::open(&root).unwrap();
+        store
+            .append_history(&format!("killed-{}", std::process::id()))
+            .unwrap();
+        std::process::abort();
+    }
+
+    #[test]
+    fn fifty_killed_writers_leave_a_readable_database() {
+        let root = env::temp_dir().join(format!("weft-store-{}-crash", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let binary = env::current_exe().unwrap();
+        for round in 0..50 {
+            let status = std::process::Command::new(&binary)
+                .args(["--exact", "tests::crash_child", "--nocapture"])
+                .env("WEFT_CRASH_CHILD", "1")
+                .env("WEFT_CRASH_DATA", &root)
+                .status()
+                .unwrap();
+            assert!(!status.success(), "round {round} was not killed");
+
+            let store = Store::open(&root).unwrap();
+            assert!(store.load_history(10).unwrap().len() <= 10);
+        }
+        let store = Store::open(&root).unwrap();
+        assert!(store.load_history(5_000).unwrap().len() >= 49);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_last_directory_survives_a_reopen() {
+        let (store, root) = store("last-dir");
+        assert_eq!(store.last_directory(), None);
+        store.remember_directory(Path::new("/tmp/project")).unwrap();
+        drop(store);
+
+        let reopened = Store::open(&root).unwrap();
+        assert_eq!(reopened.last_directory(), Some("/tmp/project".to_owned()));
         let _ = fs::remove_dir_all(root);
     }
 

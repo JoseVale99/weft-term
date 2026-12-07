@@ -8,6 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+redb = "2.6.4"
 
 [lints.rust]
 unsafe_code = "deny"

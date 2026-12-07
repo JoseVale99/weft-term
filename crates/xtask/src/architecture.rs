@@ -13,7 +13,7 @@ const ALLOWED: [(&str, &[&str]); 6] = [
         &["serde", "serde_json", "unicode-segmentation"],
     ),
     ("weft-config", &["serde", "thiserror", "toml"]),
-    ("weft-store", &[]),
+    ("weft-store", &["redb"]),
     ("weft-agent", &[]),
     (
         "weft",

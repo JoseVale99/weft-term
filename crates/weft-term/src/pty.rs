@@ -22,6 +22,21 @@ pub struct Session {
 impl Session {
     /// Spawns `program` with `args` on a new PTY of the given size.
     pub fn spawn(program: &str, args: &[&str], cols: usize, rows: usize) -> io::Result<Self> {
+        Self::spawn_stamped(program, args, cols, rows, &[])
+    }
+
+    /// Spawns `program` on a new PTY and records the surrounding session.
+    ///
+    /// `stamp` holds `KEY=value` pairs for the shell environment, which is how
+    /// the shell integration names the session without the interface having to
+    /// know anything about shell syntax.
+    pub fn spawn_stamped(
+        program: &str,
+        args: &[&str],
+        cols: usize,
+        rows: usize,
+        stamp: &[(&str, String)],
+    ) -> io::Result<Self> {
         let (master, slave, _path) = sys::open_pty()?;
         sys::set_size(slave.as_raw_fd(), cols, rows)?;
 
@@ -37,6 +52,9 @@ impl Session {
             .stderr(stderr)
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor");
+        for (key, value) in stamp {
+            command.env(key, value);
+        }
 
         // SAFETY: `pre_exec` runs in the child between fork and exec. It only
         // calls async-signal-safe functions (`setsid`, `ioctl`) and allocates
