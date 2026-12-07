@@ -30,6 +30,14 @@ fn collect(receiver: &mpsc::Receiver<Vec<u8>>, all: &mut String, limit: Duration
     }
 }
 
+/// The last frame of a paint buffer: the TUI opens each one with a
+/// synchronized-update header, so the text after the last header is what the
+/// screen currently shows.
+fn last_frame(text: &str) -> String {
+    text.rsplit_once("\x1b[?2026h")
+        .map_or_else(String::new, |(_before, frame)| frame.to_owned())
+}
+
 #[test]
 fn interactive_terminal_runs_a_command_and_exits() {
     let mut session =
@@ -469,10 +477,6 @@ fn resident_kb(pid: u32) -> Option<u64> {
         .ok()
 }
 
-// The keys race the live output: the history only exists once the pane tall
-// enough to scroll is full, and pty buffers do not tell the test when the
-// engine has taken the lines. The scroll maths is covered by the engine tests.
-#[ignore = "flaky: the pty read buffer hides when the pane got its history"]
 #[test]
 fn the_viewport_scrolls_back_and_returns_to_live_output() {
     // A tall pane makes the shell push lines into the history of a full screen
@@ -506,27 +510,45 @@ fn the_viewport_scrolls_back_and_returns_to_live_output() {
     }
     assert!(output.contains("seq-done"), "seq output missing");
 
-    // Let the last frame land, so the marker can only come from a new paint.
-    std::thread::sleep(Duration::from_millis(700));
-    while receiver.try_recv().is_ok() {}
-
-    // Shift+PageUp belongs to the viewport, not to the shell: the status line
-    // says which lines are on screen instead of following the output.
+    // The output reaching the pty is not the same as the pane having it: the
+    // engine still has to parse it, and a key sent in that window scrolls
+    // nothing. Keep scrolling up until the frame shows older lines, which is
+    // the row a full screen above the live output.
     let mut painted = String::new();
-    session.write(b"\x1b[5;2~").expect("scroll up");
-    collect(&receiver, &mut painted, Duration::from_millis(600));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        painted.clear();
+        session.write(b"\x1b[5;2~").expect("scroll up");
+        collect(&receiver, &mut painted, Duration::from_millis(300));
+        if !last_frame(&painted).contains("seq-done") {
+            break;
+        }
+    }
+    // Shift+PageUp belongs to the viewport, not to the shell: the pane shows a
+    // screen of the history, where the last line the shell printed is gone.
     assert!(
-        painted.contains("history"),
-        "the status line never reported history"
+        !last_frame(&painted).contains("seq-done"),
+        "the viewport stayed on the live output:\n{}",
+        last_frame(&painted)
     );
 
-    // End returns to the live output, which paints without the marker again.
-    session.write(b"\x1b[F").expect("scroll live");
+    // End returns to the live output, so the last lines are back on screen. It
+    // competes with the echo of the keys that scrolled, so it is sent until a
+    // frame shows them.
     let mut after = String::new();
-    collect(&receiver, &mut after, Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        after.clear();
+        session.write(b"\x1b[F").expect("scroll live");
+        collect(&receiver, &mut after, Duration::from_millis(300));
+        if last_frame(&after).contains("seq-done") {
+            break;
+        }
+    }
     assert!(
-        after.contains("pane 1/1") && !after.contains("history"),
-        "the viewport did not return to live output"
+        last_frame(&after).contains("seq-done"),
+        "the viewport did not return to live output:\n{}",
+        last_frame(&after)
     );
 
     session.write(b"exit\r").expect("write exit");
