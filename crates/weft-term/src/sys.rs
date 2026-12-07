@@ -419,6 +419,7 @@ mod windows_glue {
         ) -> Bool;
         fn WaitForSingleObject(handle: StdHandle, milliseconds: u32) -> u32;
         fn GetExitCodeProcess(handle: StdHandle, code: *mut u32) -> Bool;
+        fn GetProcessId(process: StdHandle) -> u32;
         fn TerminateProcess(handle: StdHandle, code: u32) -> Bool;
         fn CloseHandle(handle: StdHandle) -> Bool;
     }
@@ -444,6 +445,13 @@ mod windows_glue {
     unsafe impl Send for Conpty {}
 
     impl Conpty {
+        /// Identifier of the process attached to this console.
+        pub fn process_id(process: StdHandle) -> u32 {
+            // SAFETY: the handle was returned by `CreateProcessW` and stays
+            // valid until the session closes it.
+            unsafe { GetProcessId(process) }
+        }
+
         /// Creates a pseudo console of `cols` by `rows` wired to a fresh pipe
         /// pair. Returns the console plus the pipes the host keeps: the input
         /// write end and the output read end.

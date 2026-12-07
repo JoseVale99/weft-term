@@ -9,7 +9,8 @@ not affiliated with Warp, and it contains no Warp code, assets or trademarks.
 
 ## Status
 
-Early development, but already a working terminal on Unix. Version `0.0.0`.
+First release candidate: a working terminal on Linux, macOS and Windows
+(block shell). Version `0.1.0`.
 
 | Area | State |
 | --- | --- |
@@ -21,7 +22,10 @@ Early development, but already a working terminal on Unix. Version `0.0.0`.
 | Block shell front-end | Implemented (all platforms) |
 | Shell integration scripts (bash, zsh, fish) | Implemented, loadable today |
 | GPU window (winit, wgpu, glyphon) | Implemented, falls back to the TUI |
-| Input editor, agent, persistence | Planned |
+| Input editor (undo/redo, IME, completion) | Implemented, covered by tests |
+| Agent panel with approval and cancellation | Implemented (GPU and TUI) |
+| Local database (`redb`), search and export | Implemented, covered by tests |
+| Release artifacts (tarball, deb, dmg, msi) | Implemented; CI builds them per tag |
 
 ## Try it
 
@@ -160,8 +164,24 @@ Platform-specific behavior (IME, modifier keys, clipboard, credential storage)
 is isolated behind small modules so no platform leaks into the core. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Packaging a release
+
+```sh
+cargo xtask package          # dist/ with what this host can build
+cargo xtask package --strict # fail when a platform installer tool is missing
+```
+
+The portable `tar.gz` (binary, licence, user guide, shell integration) is built
+everywhere. On top of it the host adds its own installer with native tools: a
+`deb` through `dpkg-deb` and an AppImage through `appimagetool` on Linux, a
+`dmg` with a universal `lipo` binary on macOS, and an `msi` through WiX on
+Windows. Every artifact lands in `SHA256SUMS`, and `WEFT_SIGNING_KEY` makes
+`minisign` sign them. The release workflow builds the same three hosts on every
+`v*` tag and publishes the files.
+
 ## Documentation
 
+- [User guide](docs/USER_GUIDE.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Rust stack and rationale](docs/STACK.md)
 

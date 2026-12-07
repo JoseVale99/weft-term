@@ -102,6 +102,11 @@ impl Session {
     }
 
     /// Terminates the child shell.
+    /// Identifier of the process running on the other side of the PTY.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn kill(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();

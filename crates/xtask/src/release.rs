@@ -1,0 +1,539 @@
+//! Release artifacts: one portable archive plus the installer of this host.
+//!
+//! The same entry point (`cargo xtask package`) runs on every platform and
+//! produces what the host can build with native tools: `dpkg-deb` and
+//! `appimagetool` on Linux, `hdiutil` on macOS and WiX on Windows. A missing
+//! tool is reported and skipped, so a developer without packaging tools still
+//! gets the portable archive; `--strict` turns that into an error for CI.
+//!
+//! Every artifact gets a `sha256` entry in `SHA256SUMS` and, when `minisign`
+//! is installed and `WEFT_SIGNING_KEY` points at a secret key, a signature.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Files copied into the archive, relative to the workspace root.
+const DOCUMENTS: [(&str, &str); 2] = [
+    // The user guide of this version travels with the binary it describes.
+    ("docs/USER_GUIDE.md", "README.md"),
+    ("LICENSE", "LICENSE"),
+];
+
+/// An icon in the freedesktop naming scheme, drawn for Weft (not copied).
+const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="4" y="8" width="56" height="48" rx="8" fill="#101418"/>
+  <path d="M16 22l8 6-8 6" fill="none" stroke="#7fd6a4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M30 34h18" stroke="#7fd6a4" stroke-width="4" stroke-linecap="round"/>
+</svg>
+"##;
+
+/// Desktop entry used by the `deb` and the AppImage.
+const DESKTOP: &str = "[Desktop Entry]\nType=Application\nName=Weft\nComment=Terminal with blocks and agents\nExec=weft\nTerminal=false\nCategories=System;TerminalEmulator;\nIcon=weft\n";
+
+/// Builds every artifact this host can produce into `out`.
+pub(crate) fn build(out: &Path, strict: bool) -> io::Result<Vec<PathBuf>> {
+    let root = workspace_root();
+    let version = package_version(&root)?;
+    let host = host();
+    let name = format!("weft-{version}-{host}");
+    let binary = root
+        .join("target")
+        .join("release")
+        .join(format!("weft{}", std::env::consts::EXE_SUFFIX));
+    if !binary.is_file() {
+        return Err(io::Error::other(format!(
+            "{} is missing; run the release build first",
+            binary.display()
+        )));
+    }
+    fs::create_dir_all(out)?;
+    remove_stale(out);
+
+    let staging = out.join(format!("{name}.tmp"));
+    let _ = fs::remove_dir_all(&staging);
+    let inside = staging.join(&name);
+    fs::create_dir_all(&inside)?;
+    fs::copy(&binary, inside.join("weft"))?;
+    for (from, to) in DOCUMENTS {
+        let source = root.join(from);
+        if source.is_file() {
+            fs::copy(&source, inside.join(to))?;
+        }
+    }
+    let integration = inside.join("weft-integration.sh");
+    let script = Command::new(&binary)
+        .arg("integration")
+        .arg("bash")
+        .output()?
+        .stdout;
+    fs::write(&integration, script)?;
+
+    let tarball = out.join(format!("{name}.tar.gz"));
+    let status = Command::new("tar")
+        .current_dir(&staging)
+        .arg("-czf")
+        .arg(&tarball)
+        .arg(&name)
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other("tar failed"));
+    }
+    let mut artifacts = vec![tarball];
+
+    // The platform installers reuse the unpacked tree, which is why it is
+    // still around here: one binary, three wrappers.
+    let extras = match std::env::consts::OS {
+        "linux" => linux_installers(out, &staging, &name, &version, strict)?,
+        "macos" => macos_installer(out, &staging, &name, &version, strict)?,
+        "windows" => windows_installer(out, &staging, &name, &version, strict)?,
+        _ => Vec::new(),
+    };
+    artifacts.extend(extras);
+    fs::remove_dir_all(&staging)?;
+
+    write_checksums(out, &artifacts)?;
+    sign(out, &artifacts)?;
+    Ok(artifacts)
+}
+
+/// Drops the artifacts of a previous run so a release directory never mixes
+/// two versions.
+fn remove_stale(out: &Path) {
+    let Ok(entries) = fs::read_dir(out) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Every artifact starts with `weft-` or `weft_`; anything else in the
+        // directory belongs to the user and is left alone.
+        let stale = name.starts_with("weft-")
+            || name.starts_with("weft_")
+            || name == "SHA256SUMS"
+            || name == "SHA256SUMS.minisig"
+            || name == "Weft.AppDir";
+        if stale {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `deb` and AppImage, built from the unpacked archive.
+fn linux_installers(
+    out: &Path,
+    staging: &Path,
+    name: &str,
+    version: &str,
+    strict: bool,
+) -> io::Result<Vec<PathBuf>> {
+    let tree = staging.join(name);
+    let mut artifacts = Vec::new();
+    let deb = deb(out, &tree, version, strict)?;
+    artifacts.extend(deb);
+    // The AppImage is an extra: a host without `appimagetool` still ships the
+    // tarball and the deb, which is what the release job requires.
+    let image = appimage(out, &tree, version, false)?;
+    artifacts.extend(image);
+    Ok(artifacts)
+}
+
+fn deb(out: &Path, tree: &Path, version: &str, strict: bool) -> io::Result<Vec<PathBuf>> {
+    let architecture = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let package = out.join(format!("weft_{version}_{architecture}"));
+    let _ = fs::remove_dir_all(&package);
+    let payload = package.join("usr").join("bin");
+    fs::create_dir_all(&payload)?;
+    fs::copy(tree.join("weft"), payload.join("weft"))?;
+    let docs = package.join("usr").join("share").join("doc").join("weft");
+    fs::create_dir_all(&docs)?;
+    for file in ["README.md", "LICENSE"] {
+        if tree.join(file).is_file() {
+            fs::copy(tree.join(file), docs.join(file))?;
+        }
+    }
+    let applications = package.join("usr").join("share").join("applications");
+    fs::create_dir_all(&applications)?;
+    fs::write(applications.join("weft.desktop"), DESKTOP)?;
+    let icons = package
+        .join("usr")
+        .join("share")
+        .join("icons")
+        .join("hicolor")
+        .join("scalable")
+        .join("apps");
+    fs::create_dir_all(&icons)?;
+    fs::write(icons.join("weft.svg"), ICON)?;
+    let size = directory_size(&package)? / 1024;
+    let control = package.join("DEBIAN");
+    fs::create_dir_all(&control)?;
+    fs::write(
+        control.join("control"),
+        format!(
+            "Package: weft\nVersion: {version}\nSection: utils\nPriority: optional\nArchitecture: {architecture}\nInstalled-Size: {size}\nMaintainer: Weft contributors <weft@example.invalid>\nHomepage: https://github.com/JoseVale99/weft-term\nDescription: terminal with blocks and agents\n A native terminal written in Rust: commands become blocks with an exit\n code, a directory and a duration, and an assistant can propose the next\n one.\n",
+        ),
+    )?;
+    let target = out.join(format!("weft_{version}_{architecture}.deb"));
+    let _ = fs::remove_file(&target);
+    match Command::new("dpkg-deb")
+        .args(["--root-owner-group", "-Zxz", "--build"])
+        .arg(&package)
+        .arg(&target)
+        .status()
+    {
+        Ok(status) if status.success() => {
+            fs::remove_dir_all(&package)?;
+            Ok(vec![target])
+        }
+        Ok(status) => {
+            let _ = fs::remove_dir_all(&package);
+            Err(io::Error::other(format!("dpkg-deb failed with {status}")))
+        }
+        Err(error) if strict => Err(io::Error::other(format!("no dpkg-deb: {error}"))),
+        Err(error) => {
+            println!("package: no deb, dpkg-deb is not available ({error})");
+            let _ = fs::remove_dir_all(&package);
+            Ok(Vec::new())
+        }
+    }
+}
+
+fn appimage(out: &Path, tree: &Path, version: &str, strict: bool) -> io::Result<Vec<PathBuf>> {
+    let appdir = out.join("Weft.AppDir");
+    let _ = fs::remove_dir_all(&appdir);
+    let binaries = appdir.join("usr").join("bin");
+    fs::create_dir_all(&binaries)?;
+    fs::copy(tree.join("weft"), binaries.join("weft"))?;
+    for file in ["README.md", "LICENSE"] {
+        if tree.join(file).is_file() {
+            fs::copy(tree.join(file), appdir.join(file))?;
+        }
+    }
+    fs::write(appdir.join("weft.svg"), ICON)?;
+    fs::write(appdir.join("weft.desktop"), DESKTOP)?;
+    // AppRun is what the AppImage runs; it must find the payload.
+    let run = appdir.join("AppRun");
+    fs::write(
+        &run,
+        "#!/bin/sh\nHERE=$(dirname \"$(readlink -f \"$0\")\")\nexec \"$HERE/usr/bin/weft\" \"$@\"\n",
+    )?;
+    // `chmod` rather than `PermissionsExt`, which only exists on Unix and
+    // would fail to compile on the Windows host.
+    let status = Command::new("chmod").arg("+x").arg(&run).status()?;
+    if !status.success() {
+        return Err(io::Error::other("chmod failed"));
+    }
+
+    let target = out.join(format!("weft-{version}-{}.AppImage", host()));
+    match Command::new("appimagetool")
+        .arg(&appdir)
+        .arg(&target)
+        .env("ARCH", std::env::consts::ARCH)
+        .status()
+    {
+        Ok(status) if status.success() => {
+            fs::remove_dir_all(&appdir)?;
+            Ok(vec![target])
+        }
+        Ok(status) => {
+            let _ = fs::remove_dir_all(&appdir);
+            Err(io::Error::other(format!(
+                "appimagetool failed with {status}"
+            )))
+        }
+        Err(error) if strict => Err(io::Error::other(format!("no appimagetool: {error}"))),
+        Err(error) => {
+            println!("package: no AppImage, appimagetool is not available ({error})");
+            let _ = fs::remove_dir_all(&appdir);
+            Ok(Vec::new())
+        }
+    }
+}
+
+fn macos_installer(
+    out: &Path,
+    staging: &Path,
+    name: &str,
+    version: &str,
+    strict: bool,
+) -> io::Result<Vec<PathBuf>> {
+    let tree = staging.join(name);
+    let bundle = staging.join("Weft.app");
+    let macos = bundle.join("Contents").join("MacOS");
+    fs::create_dir_all(&macos)?;
+    fs::copy(tree.join("weft"), macos.join("weft"))?;
+    let resources = bundle.join("Contents").join("Resources");
+    fs::create_dir_all(&resources)?;
+    fs::write(resources.join("weft.svg"), ICON)?;
+    fs::write(
+        bundle.join("Contents").join("Info.plist"),
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n  <key>CFBundleName</key><string>Weft</string>\n  <key>CFBundleIdentifier</key><string>dev.weft.terminal</string>\n  <key>CFBundleExecutable</key><string>weft</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>{version}</string>\n  <key>LSMinimumSystemVersion</key><string>11.0</string>\n</dict></plist>\n",
+        ),
+    )?;
+    let target = out.join(format!("weft-{version}-{}.dmg", host()));
+    let status = Command::new("hdiutil")
+        .args(["create", "-volname", "Weft", "-srcfolder"])
+        .arg(&bundle)
+        .args(["-ov", "-format", "UDZO"])
+        .arg(&target)
+        .status();
+    let _ = fs::remove_dir_all(&bundle);
+    match status {
+        Ok(status) if status.success() => Ok(vec![target]),
+        Ok(status) => Err(io::Error::other(format!("hdiutil failed with {status}"))),
+        Err(error) if strict => Err(io::Error::other(format!("no hdiutil: {error}"))),
+        Err(error) => {
+            println!("package: no dmg, hdiutil is not available ({error})");
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// WiX source for the MSI; generated so the version has one source of truth.
+fn wix_source(version: &str, binary: &Path, licence: &Path) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="9f2b6f0d-6d1c-4f5e-9d8a-1c2b3a4d5e6f" Name="Weft" Language="1033" Version="{version}" Manufacturer="Weft contributors" UpgradeCode="7b6f0e4a-2d1c-4a3b-8f9e-0d1c2b3a4d5e">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="A newer Weft is already installed." />
+    <Media Id="1" Cabinet="weft.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder" Name="PFiles">
+        <Directory Id="INSTALLDIR" Name="Weft">
+          <Component Id="Binary" Guid="2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d">
+            <File Id="WeftExe" Source="{binary}" KeyPath="yes" />
+          </Component>
+          <Component Id="Licence" Guid="3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f">
+            <File Id="LicenceFile" Source="{licence}" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Weft" Level="1">
+      <ComponentRef Id="Binary" />
+      <ComponentRef Id="Licence" />
+    </Feature>
+  </Product>
+</Wix>
+"#,
+        binary = binary.display(),
+        licence = licence.display(),
+    )
+}
+
+fn windows_installer(
+    out: &Path,
+    staging: &Path,
+    name: &str,
+    version: &str,
+    strict: bool,
+) -> io::Result<Vec<PathBuf>> {
+    let tree = staging.join(name);
+    let source = staging.join("weft.wxs");
+    fs::write(
+        &source,
+        wix_source(version, &tree.join("weft.exe"), &tree.join("LICENSE")),
+    )?;
+    let wixobj = staging.join("weft.wixobj");
+    let compiled = Command::new("candle.exe")
+        .arg("-nologo")
+        .arg("-out")
+        .arg(&wixobj)
+        .arg(&source)
+        .status();
+    match compiled {
+        Ok(status) if status.success() => {}
+        Ok(status) => return Err(io::Error::other(format!("candle.exe failed with {status}"))),
+        Err(error) if strict => return Err(io::Error::other(format!("no WiX: {error}"))),
+        Err(error) => {
+            println!("package: no msi, WiX is not available ({error})");
+            return Ok(Vec::new());
+        }
+    }
+    let target = out.join(format!("weft-{version}-{}.msi", host()));
+    let status = Command::new("light.exe")
+        .arg("-nologo")
+        .args(["-ext", "WixUIExtension"])
+        .arg("-out")
+        .arg(&target)
+        .arg(&wixobj)
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!("light.exe failed with {status}")));
+    }
+    Ok(vec![target])
+}
+
+/// `SHA256SUMS`, relative names so the file travels with the artifacts.
+fn write_checksums(out: &Path, artifacts: &[PathBuf]) -> io::Result<()> {
+    let mut body = String::new();
+    for artifact in artifacts {
+        let digest = sha256(artifact)?;
+        let name = artifact.file_name().unwrap_or_default().to_string_lossy();
+        body.push_str(&format!("{digest}  {name}\n"));
+    }
+    fs::write(out.join("SHA256SUMS"), body)
+}
+
+/// Signs every artifact with `minisign` when a key is configured.
+///
+/// The key is a path in `WEFT_SIGNING_KEY`, never a secret in the repository;
+/// without it the release ships checksums only and says so.
+fn sign(out: &Path, artifacts: &[PathBuf]) -> io::Result<()> {
+    let Ok(key) = std::env::var("WEFT_SIGNING_KEY") else {
+        return Ok(());
+    };
+    for artifact in artifacts {
+        let status = Command::new("minisign")
+            .args(["-S", "-s", &key, "-m"])
+            .arg(artifact)
+            .status();
+        match status {
+            Ok(status) if status.success() => {}
+            Ok(status) => return Err(io::Error::other(format!("minisign failed with {status}"))),
+            Err(error) => {
+                println!("package: unsigned, minisign is not available ({error})");
+                let _ = out;
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `sha256sum`-compatible digest of one file.
+fn sha256(path: &Path) -> io::Result<String> {
+    let output = Command::new("sha256sum").arg(path).output().or_else(|_| {
+        Command::new("shasum")
+            .args(["-a", "256"])
+            .arg(path)
+            .output()
+    })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let digest = text.split_whitespace().next().unwrap_or_default();
+    if digest.len() != 64 {
+        return Err(io::Error::other(format!("no sha256 tool: {text}")));
+    }
+    Ok(digest.to_owned())
+}
+
+fn directory_size(path: &Path) -> io::Result<u64> {
+    let mut total = 0;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        total += if metadata.is_dir() {
+            directory_size(&entry.path())?
+        } else {
+            metadata.len()
+        };
+    }
+    Ok(total)
+}
+
+/// Version in the `weft` manifest, read without a TOML dependency.
+fn package_version(root: &Path) -> io::Result<String> {
+    let manifest = root.join("crates").join("weft").join("Cargo.toml");
+    let text = fs::read_to_string(&manifest)?;
+    let mut table = "";
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            table = line;
+            continue;
+        }
+        if line.starts_with("version") && table == "[package]" {
+            let (_, value) = line.split_once('=').unwrap_or(("", ""));
+            let value = value.trim().trim_matches('"');
+            if value.starts_with('{') {
+                // `version.workspace = true` inherits the workspace version.
+                return workspace_version(root);
+            }
+            return Ok(value.to_owned());
+        }
+    }
+    workspace_version(root)
+}
+
+fn workspace_version(root: &Path) -> io::Result<String> {
+    let text = fs::read_to_string(root.join("Cargo.toml"))?;
+    let mut table = "";
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            table = line;
+            continue;
+        }
+        if table == "[workspace.package]" && line.starts_with("version") {
+            let (_, value) = line.split_once('=').unwrap_or(("", ""));
+            return Ok(value.trim().trim_matches('"').to_owned());
+        }
+    }
+    Err(io::Error::other("no version in the manifests"))
+}
+
+fn host() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Workspace root: the first ancestor whose manifest declares `[workspace]`.
+///
+/// A crate manifest is closer than the workspace one, so the search cannot stop
+/// at the first `Cargo.toml`; tests run with the crate as the working directory.
+fn workspace_root() -> PathBuf {
+    let start = std::env::var("CARGO_MANIFEST_DIR").map_or_else(
+        |_| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        PathBuf::from,
+    );
+    let mut directory = start;
+    loop {
+        if std::fs::read_to_string(directory.join("Cargo.toml"))
+            .is_ok_and(|text| text.lines().any(|line| line.trim() == "[workspace]"))
+        {
+            return directory;
+        }
+        if !directory.pop() {
+            return PathBuf::from(".");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_comes_from_the_workspace() {
+        let root = workspace_root();
+        let version = package_version(&root).expect("version");
+        assert!(!version.is_empty());
+        assert!(
+            version
+                .chars()
+                .next()
+                .is_some_and(|first| first.is_ascii_digit())
+        );
+    }
+
+    #[test]
+    fn a_digest_has_64_hex_digits() {
+        let path = std::env::temp_dir().join(format!("weft-sha-{}", std::process::id()));
+        fs::write(&path, b"weft").expect("write");
+        let digest = sha256(&path).expect("digest");
+        let _ = fs::remove_file(&path);
+        assert_eq!(digest.len(), 64, "{digest}");
+        assert!(digest.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn the_desktop_entry_points_at_the_binary() {
+        assert!(DESKTOP.contains("Exec=weft"));
+        assert!(DESKTOP.contains("Icon=weft"));
+    }
+}
