@@ -105,7 +105,14 @@ pub fn run() -> io::Result<()> {
 
         match receiver.recv_timeout(Duration::from_millis(50)) {
             Ok(Message::Input(bytes)) => {
-                app.handle_input(&bytes)?;
+                // Ctrl-Shift-F opens the search; while it is open every key
+                // goes to it, including a plain Ctrl-F, and none reach the
+                // shell, so the query can never run as a command.
+                if bytes.as_slice() == b"\x06" && app.search.is_none() {
+                    app.open_search();
+                } else {
+                    app.handle_input(&bytes)?;
+                }
                 dirty = true;
             }
             Ok(Message::Output { tab, pane, bytes }) => {
@@ -151,14 +158,25 @@ fn paint(app: &mut App) -> String {
     let layout = app.layout();
     let tab = &app.tabs[app.active_tab];
     let mut views = Vec::with_capacity(layout.panes.len());
+    let focused_search = app.search.as_ref();
     for (id, rect) in &layout.panes {
         if let Some(pane) = tab.panes.iter().find(|pane| pane.id == *id) {
+            // The search only marks the pane it was opened on.
+            let search = focused_search.filter(|_| *id == tab.focus);
+            let (matches, match_style) = render::matches(
+                search,
+                pane.terminal.grid.cols(),
+                pane.terminal.grid.rows(),
+                app.theme,
+            );
             views.push(PaneView {
                 grid: &pane.terminal.grid,
                 active: *id == tab.focus,
                 row: rect.y,
                 column: rect.x,
                 offset: pane.scroll,
+                matches,
+                match_style,
             });
         }
     }
@@ -191,6 +209,13 @@ fn paint(app: &mut App) -> String {
             app.theme,
             &mut frame,
         );
+    }
+    // Above the status line, so the user knows what the keys are doing.
+    if let Some(search) = &app.search {
+        let current = search
+            .current()
+            .map(|current| (current, search.hits().len()));
+        render::search_line(search.query(), current, app.theme, &mut frame);
     }
     app.poll_agent();
     if !app.agent_lines().is_empty() {
