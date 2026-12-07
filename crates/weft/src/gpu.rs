@@ -114,12 +114,14 @@ pub fn cell_runs_at(
     theme: &Theme,
     origin: (usize, usize),
     selection: Option<&Selection>,
+    offset: usize,
 ) -> Vec<Run> {
     let mut runs = Vec::new();
     for y in 0..grid.rows() {
+        let row = grid.view_row(y, offset);
         let mut x = 0usize;
         while x < grid.cols() {
-            let cell = grid.cell(x, y);
+            let cell = row[x];
             if cell.wide == Wide::Trailing {
                 x += 1;
                 continue;
@@ -131,7 +133,7 @@ pub fn cell_runs_at(
             let start = x;
             let mut text = String::new();
             while x < grid.cols() {
-                let cell = grid.cell(x, y);
+                let cell = row[x];
                 if cell.wide == Wide::Trailing || cell.attrs.hidden {
                     x += 1;
                     continue;
@@ -763,6 +765,22 @@ impl ApplicationHandler<UserEvent> for GpuState {
                 }
                 self.request_redraw();
             }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, rows) => rows * 3.0,
+                    winit::event::MouseScrollDelta::PixelDelta(at) => {
+                        at.y as f32 / self.line_height.max(1.0)
+                    }
+                };
+                let lines = lines as isize;
+                if lines != 0 {
+                    self.app.scroll_view(lines);
+                    // The rows under the pointer changed, so a selection start
+                    // would highlight text the user is no longer looking at.
+                    self.selection = None;
+                }
+                self.request_redraw();
+            }
             WindowEvent::CursorLeft { .. } => self.dragging = false,
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => {
@@ -819,6 +837,8 @@ impl GpuState {
     /// Drains the messages the reader threads queued. Returns whether anything
     /// changed, so the caller can skip a redraw.
     fn pump(&mut self) -> bool {
+        // A scroll key split across reads waits at most one pump.
+        let _ = self.app.flush_pending();
         let mut messages = Vec::new();
         match self.pending.lock() {
             Ok(mut pending) => messages.append(&mut pending),
@@ -1132,6 +1152,19 @@ impl GpuState {
             }
         }
 
+        if shift && matches!(event.logical_key, WKey::Named(NamedKey::PageUp)) {
+            self.app
+                .scroll_view(isize::try_from(self.app.dimensions.1).unwrap_or(0));
+            self.selection = None;
+            return;
+        }
+        if shift && matches!(event.logical_key, WKey::Named(NamedKey::PageDown)) {
+            self.app
+                .scroll_view(-isize::try_from(self.app.dimensions.1).unwrap_or(0));
+            self.selection = None;
+            return;
+        }
+
         // While a composition is open the keys belong to the IME; sending them
         // as well would duplicate the text the commit already delivers.
         if self.ime.owns_keys() {
@@ -1246,8 +1279,9 @@ impl GpuState {
                 theme,
                 (rect.x, rect.y + CHROME_HEIGHT),
                 selection.as_ref(),
+                pane.scroll,
             ));
-            if *id == tab.focus && pane.terminal.grid.cursor_visible {
+            if *id == tab.focus && pane.scroll == 0 && pane.terminal.grid.cursor_visible {
                 let position = pane.terminal.grid.cursor();
                 plan.cursor = Some((rect.x + position.x, CHROME_HEIGHT + rect.y + position.y));
             }
@@ -1729,7 +1763,7 @@ mod tests {
         let theme = theme::resolve("weft-dark");
         let mut terminal = Terminal::new(4, 2);
         terminal.feed(b"ab\r\ncd");
-        let runs = cell_runs_at(&terminal.grid, theme, (3, 5), None);
+        let runs = cell_runs_at(&terminal.grid, theme, (3, 5), None, 0);
         assert_eq!(runs.len(), 2);
         assert_eq!((runs[0].x, runs[0].y), (3, 5));
         assert_eq!((runs[1].x, runs[1].y), (3, 6));
@@ -1744,7 +1778,7 @@ mod tests {
         terminal.feed(b"abcd");
         let mut selection = Selection::new(0, 1, 0);
         selection.update(2, 0);
-        let runs = cell_runs_at(&terminal.grid, theme, (0, 0), Some(&selection));
+        let runs = cell_runs_at(&terminal.grid, theme, (0, 0), Some(&selection), 0);
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0].text, "a");
         assert_eq!(runs[0].bg, theme.background);
