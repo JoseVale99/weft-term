@@ -238,6 +238,20 @@ impl Grid {
         self.row(line - history)
     }
 
+    /// Text of row `y` of the viewport `offset` lines above the live screen.
+    ///
+    /// Trailing blanks are dropped, which is what a search or a copy wants:
+    /// the grid pads every line to its width.
+    pub fn view_line(&self, y: usize, offset: usize) -> String {
+        let mut line = String::with_capacity(self.cols);
+        for cell in self.view_row(y, offset) {
+            if cell.wide != Wide::Trailing {
+                line.push(cell.ch);
+            }
+        }
+        line.trim_end().to_owned()
+    }
+
     /// Cell at `(x, y)` of the viewport `offset` lines above the live screen.
     pub fn view_cell(&self, x: usize, y: usize, offset: usize) -> Cell {
         if y >= self.rows {
