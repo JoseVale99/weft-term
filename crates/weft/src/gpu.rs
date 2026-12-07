@@ -115,6 +115,7 @@ pub fn cell_runs_at(
     origin: (usize, usize),
     selection: Option<&Selection>,
     offset: usize,
+    covers: Option<&dyn Fn(usize, usize) -> bool>,
 ) -> Vec<Run> {
     let mut runs = Vec::new();
     for y in 0..grid.rows() {
@@ -126,8 +127,7 @@ pub fn cell_runs_at(
                 x += 1;
                 continue;
             }
-            let (fg, bg, bold, italic) =
-                style_of(&cell, theme, selection.is_some_and(|s| s.contains(x, y)));
+            let (fg, bg, bold, italic) = style_at(&cell, theme, selection, covers, (x, y));
             let underline = cell.attrs.underline;
             let strike = cell.attrs.strike;
             let start = x;
@@ -138,7 +138,7 @@ pub fn cell_runs_at(
                     x += 1;
                     continue;
                 }
-                let style = style_of(&cell, theme, selection.is_some_and(|s| s.contains(x, y)));
+                let style = style_at(&cell, theme, selection, covers, (x, y));
                 if style != (fg, bg, bold, italic)
                     || cell.attrs.underline != underline
                     || cell.attrs.strike != strike
@@ -169,6 +169,22 @@ pub fn cell_runs_at(
 type CellStyle = ((u8, u8, u8), (u8, u8, u8), bool, bool);
 
 /// Resolves the drawing colors and attributes of one grid cell.
+/// The colors of one cell: a search match wins over the cell's own colors, a
+/// selection over those, and the theme fills in whatever the program left
+/// unsaid.
+fn style_at(
+    cell: &Cell,
+    theme: &Theme,
+    selection: Option<&Selection>,
+    covers: Option<&dyn Fn(usize, usize) -> bool>,
+    (x, y): (usize, usize),
+) -> CellStyle {
+    if covers.is_some_and(|covers| covers(y, x)) {
+        return (theme.foreground, theme.background, false, false);
+    }
+    style_of(cell, theme, selection.is_some_and(|s| s.contains(x, y)))
+}
+
 fn style_of(cell: &Cell, theme: &Theme, selected: bool) -> CellStyle {
     let mut fg = color_of(cell.fg, true, theme);
     let mut bg = color_of(cell.bg, false, theme);
@@ -1142,6 +1158,7 @@ impl GpuState {
                 // cannot share the byte-level undo shortcut.
                 "z" => Some(app::Command::ToggleZoom),
                 "s" => Some(app::Command::ToggleSessions),
+                "f" => Some(app::Command::Find),
                 "r" => Some(app::Command::CycleTheme),
                 "q" => Some(app::Command::Quit),
                 _ => None,
@@ -1172,7 +1189,31 @@ impl GpuState {
         }
 
         let bytes = key_bytes(event, ctrl, alt);
-        if !bytes.is_empty() {
+        if bytes.is_empty() {
+            return;
+        }
+        // Ctrl-F opens the search while there is history to search, with or
+        // without Shift; otherwise it stays the shell's business (forward
+        // character in readline). The query is modal, so once it is open the
+        // bytes go through the same input path the TUI uses.
+        if ctrl
+            && !alt
+            && matches!(&event.logical_key, WKey::Character(text) if text.eq_ignore_ascii_case("f"))
+        {
+            match self.app.search {
+                Some(_) => {}
+                None if !shift => return,
+                None => {
+                    self.app.open_search();
+                    if self.app.search.is_none() {
+                        return;
+                    }
+                }
+            }
+        }
+        if self.app.search.is_some() {
+            let _ = self.app.handle_input(&bytes);
+        } else {
             let _ = self.app.write(&bytes);
         }
     }
@@ -1274,12 +1315,16 @@ impl GpuState {
                 continue;
             };
             let selection = self.selection.filter(|selection| selection.pane == *id);
+            let search = self.app.search.as_ref().filter(|_| *id == tab.focus);
+            let covers = |row: usize, column: usize| search.is_some_and(|s| s.covers(row, column));
+            let covers: &dyn Fn(usize, usize) -> bool = &covers;
             plan.runs.extend(cell_runs_at(
                 &pane.terminal.grid,
                 theme,
                 (rect.x, rect.y + CHROME_HEIGHT),
                 selection.as_ref(),
                 pane.scroll,
+                Some(covers),
             ));
             if *id == tab.focus && pane.scroll == 0 && pane.terminal.grid.cursor_visible {
                 let position = pane.terminal.grid.cursor();
@@ -1369,6 +1414,7 @@ impl GpuState {
                 });
             }
         }
+        plan.runs.extend(search_runs(&self.app));
         plan.runs.extend(status_runs(&self.app));
         renderer.draw(theme, &plan, cell);
         self.app.notice.clear();
@@ -1415,6 +1461,41 @@ fn tab_strip_runs(app: &App, width: usize) -> Vec<Run> {
         x += span;
     }
     runs
+}
+
+/// The search box: one row above the status line, the query followed by where
+/// the current match is and the keys that step through the rest.
+fn search_runs(app: &App) -> Vec<Run> {
+    let Some(search) = &app.search else {
+        return Vec::new();
+    };
+    let theme = app.theme;
+    let widest = app.dimensions.0.saturating_sub(2).max(20);
+    let body = match search.current() {
+        None => format!(" find: {}_  no match  Esc", search.query()),
+        Some(index) => format!(
+            " find: {}_  {}/{}  Enter next  Esc",
+            search.query(),
+            index + 1,
+            search.hits().len()
+        ),
+    };
+    let mut body: String = body.chars().take(widest).collect();
+    let used = body.chars().count();
+    if used < widest {
+        body.push_str(&" ".repeat(widest - used));
+    }
+    vec![Run {
+        x: 1,
+        y: CHROME_HEIGHT + app.dimensions.1,
+        text: body,
+        fg: theme.background,
+        bg: theme.foreground,
+        bold: true,
+        italic: false,
+        underline: false,
+        strike: false,
+    }]
 }
 
 /// The palette overlay: one full-width row per entry, the selection inverted.
@@ -1763,7 +1844,7 @@ mod tests {
         let theme = theme::resolve("weft-dark");
         let mut terminal = Terminal::new(4, 2);
         terminal.feed(b"ab\r\ncd");
-        let runs = cell_runs_at(&terminal.grid, theme, (3, 5), None, 0);
+        let runs = cell_runs_at(&terminal.grid, theme, (3, 5), None, 0, None);
         assert_eq!(runs.len(), 2);
         assert_eq!((runs[0].x, runs[0].y), (3, 5));
         assert_eq!((runs[1].x, runs[1].y), (3, 6));
@@ -1778,7 +1859,7 @@ mod tests {
         terminal.feed(b"abcd");
         let mut selection = Selection::new(0, 1, 0);
         selection.update(2, 0);
-        let runs = cell_runs_at(&terminal.grid, theme, (0, 0), Some(&selection), 0);
+        let runs = cell_runs_at(&terminal.grid, theme, (0, 0), Some(&selection), 0, None);
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0].text, "a");
         assert_eq!(runs[0].bg, theme.background);
