@@ -231,3 +231,38 @@ fn bracketed_paste_mode_is_tracked() {
 
 use serde as _;
 use serde_json as _;
+
+/// Text of one viewport row, the way the renderer walks it.
+fn view_text(terminal: &Terminal, y: usize, offset: usize) -> String {
+    let mut line = String::new();
+    let row = terminal.grid.view_row(y, offset);
+    for cell in row {
+        if cell.wide != Wide::Trailing {
+            line.push(cell.ch);
+        }
+    }
+    line.trim_end().to_owned()
+}
+
+#[test]
+fn the_viewport_scrolls_through_history() {
+    let mut terminal = term(5, 2);
+    terminal.feed(b"a\r\nb\r\nc");
+    assert_eq!(terminal.grid.history_len(), 1);
+    assert_eq!(view_text(&terminal, 0, 0), "b");
+    assert_eq!(view_text(&terminal, 0, 1), "a");
+    assert_eq!(view_text(&terminal, 1, 1), "b");
+
+    // Asking for more than there is stops at the oldest line.
+    assert_eq!(view_text(&terminal, 0, 99), "a");
+    assert_eq!(terminal.grid.view_cell(0, 0, 1).ch, 'a');
+}
+
+#[test]
+fn the_alternate_screen_has_no_history_to_scroll() {
+    let mut terminal = term(5, 2);
+    terminal.feed(b"a\r\nb\r\nc");
+    terminal.feed(b"\x1b[?1049h");
+    assert_eq!(terminal.grid.history_len(), 0);
+    assert_eq!(view_text(&terminal, 0, 3), "");
+}
