@@ -98,6 +98,24 @@ Los splits se anidan donde está el foco, así que filas y columnas se combinan
 en la misma pestaña. Un split que dejaría un panel con menos de 3 filas o 20
 columnas se rechaza. Al cerrar un panel, su hermano ocupa el hueco.
 
+## Scrollback
+
+El panel sigue la salida en vivo hasta que se sube por el historial. Mientras
+la vista está en el historial, la barra de estado lo dice (`history N/M`), el
+cursor de texto no se dibuja sobre líneas viejas y la salida nueva no mueve la
+vista de lo que se está leyendo.
+
+| Atajo | Acción |
+| --- | --- |
+| `Shift-PageUp` | Subir una pantalla |
+| `Shift-PageDown` | Bajar una pantalla |
+| Rueda del ratón | Subir o bajar (en la ventana GPU) |
+| `End` | Volver a la salida en vivo |
+
+`PageUp` y `PageDown` sin `Shift` pertenecen al shell, para que un programa
+interactivo los reciba. La pantalla alterna (editores, paginadores) no tiene
+historial: ahí las teclas de scroll siguen siendo del programa.
+
 ## Asistente
 
 Configura `[agent]` y exporta la clave en `OPENAI_API_KEY` (o `WEFT_API_KEY`)
