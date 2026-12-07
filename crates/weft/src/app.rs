@@ -199,6 +199,17 @@ impl Sidebar {
     }
 }
 
+/// A viewport move requested by the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scroll {
+    /// Show older output, `lines` rows at a time.
+    Up(usize),
+    /// Show newer output, back towards the live screen.
+    Down(usize),
+    /// Return to live output.
+    Live,
+}
+
 /// Events sent from the reader threads to the event loop.
 #[derive(Debug)]
 pub enum Message {
@@ -222,6 +233,8 @@ pub struct Pane {
     pub id: usize,
     pub session: Session,
     pub terminal: Terminal,
+    /// Lines scrolled above the live screen; zero follows the output.
+    pub scroll: usize,
 }
 
 /// A tab with one or more panes.
@@ -396,6 +409,8 @@ pub struct App {
     pub picker: Option<Picker>,
     /// Assistant side panel.
     pub agent: Option<Panel>,
+    /// Leading bytes of a scroll key that arrived split across reads.
+    pending: Vec<u8>,
     /// Local database shared with the session history.
     pub store: Option<weft_store::Store>,
     /// Placeholder form for the chosen workflow.
@@ -439,6 +454,7 @@ impl App {
             flow_input: None,
             agent: None,
             store: None,
+            pending: Vec::new(),
             shell: shell.to_owned(),
             next_tab: 1,
             next_pane: 1,
@@ -464,6 +480,84 @@ impl App {
         let tab = self.tab_mut();
         let focus = tab.focus;
         tab.pane_mut(focus)
+    }
+
+    /// Sends held key bytes to the shell when they never completed a sequence.
+    pub fn flush_pending(&mut self) -> io::Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let bytes = std::mem::take(&mut self.pending);
+        self.write(&bytes)
+    }
+
+    /// The scroll key `data` starts with, plus how many bytes it takes.
+    fn scroll_prefix(&self, data: &[u8]) -> Option<(Scroll, usize)> {
+        let page = self.dimensions.1.max(1);
+        let scrolled = self.scrolled() > 0;
+        let candidates: [(Scroll, &[u8]); 5] = [
+            (Scroll::Up(page), b"\x1b[5;2~"),
+            (Scroll::Down(page), b"\x1b[6;2~"),
+            (Scroll::Live, b"\x1b[F"),
+            (Scroll::Up(page), b"\x1b[5~"),
+            (Scroll::Down(page), b"\x1b[6~"),
+        ];
+        for (request, sequence) in candidates {
+            let conditional =
+                sequence == b"\x1b[5~" || sequence == b"\x1b[6~" || sequence == b"\x1b[F";
+            if conditional && !scrolled {
+                continue;
+            }
+            if data.starts_with(sequence) {
+                return Some((request, sequence.len()));
+            }
+        }
+        None
+    }
+
+    /// Whether `data` is the beginning of a scroll key that is still arriving.
+    ///
+    /// A lone escape is not held: the user pressing Escape needs it now. The
+    /// pending bytes are flushed by the front-end when no more arrive.
+    fn is_scroll_prefix(data: &[u8]) -> bool {
+        let sequences: [&[u8]; 5] = [
+            b"\x1b[5;2~",
+            b"\x1b[6;2~",
+            b"\x1b[F",
+            b"\x1b[5~",
+            b"\x1b[6~",
+        ];
+        data.len() >= 2
+            && sequences
+                .iter()
+                .any(|sequence| sequence.len() > data.len() && sequence.starts_with(data))
+    }
+
+    /// Scrolls the focused pane `lines` up (positive) or down (negative).
+    ///
+    /// The viewport is clamped to the history the pane keeps; the front-end
+    /// drops its selection because its rows no longer mean the same lines.
+    pub fn scroll_view(&mut self, lines: isize) {
+        let Some(pane) = self.focused_mut() else {
+            return;
+        };
+        let limit = pane.terminal.grid.history_len();
+        let next = pane.scroll.saturating_add_signed(lines).min(limit);
+        if next != pane.scroll {
+            pane.scroll = next;
+        }
+    }
+
+    /// Returns the focused pane to the live output.
+    pub fn scroll_live(&mut self) {
+        if let Some(pane) = self.focused_mut() {
+            pane.scroll = 0;
+        }
+    }
+
+    /// Whether the focused pane is showing history instead of live output.
+    pub fn scrolled(&self) -> usize {
+        self.focused().map_or(0, |pane| pane.scroll)
     }
 
     /// Pane rectangles and separators of the active tab.
@@ -656,8 +750,30 @@ impl App {
                 return Ok(());
             }
         }
-        if let Some(pane) = self.focused_mut() {
-            pane.session.write(bytes)?;
+        // A scroll key may arrive with typing before it, split across reads, or
+        // twice in one read; walk the chunk instead of matching it whole.
+        let mut data = std::mem::take(&mut self.pending);
+        data.extend_from_slice(bytes);
+        loop {
+            if let Some((request, length)) = self.scroll_prefix(&data) {
+                match request {
+                    Scroll::Up(lines) => self.scroll_view(isize::try_from(lines).unwrap_or(0)),
+                    Scroll::Down(lines) => {
+                        self.scroll_view(-isize::try_from(lines).unwrap_or(0));
+                    }
+                    Scroll::Live => self.scroll_live(),
+                }
+                data.drain(..length);
+                continue;
+            }
+            if Self::is_scroll_prefix(&data) {
+                self.pending = data;
+                return Ok(());
+            }
+            break;
+        }
+        if !data.is_empty() {
+            self.write(&data)?;
         }
         Ok(())
     }
@@ -675,9 +791,19 @@ impl App {
         if let Some(target) = self.tabs.iter_mut().find(|target| target.id == tab)
             && let Some(target) = target.pane_mut(pane)
         {
+            let before = target.terminal.grid.history_len();
             let responses = target.terminal.feed(bytes);
             if !responses.is_empty() {
                 target.session.write(&responses)?;
+            }
+            // New lines move the old ones up; growing the offset by the same
+            // amount keeps a scrolled view anchored to the text it was reading.
+            if target.scroll > 0 {
+                let grown = target.terminal.grid.history_len().saturating_sub(before);
+                target.scroll = target
+                    .scroll
+                    .saturating_add(grown)
+                    .min(target.terminal.grid.history_len());
             }
         }
         Ok(())
@@ -718,6 +844,9 @@ impl App {
         let area = self.area();
         for tab in &mut self.tabs {
             resize_tab(tab, area);
+            for pane in &mut tab.panes {
+                pane.scroll = pane.scroll.min(pane.terminal.grid.history_len());
+            }
         }
     }
 
@@ -1035,12 +1164,26 @@ impl App {
             })
             .collect();
         let blocks = focused.map_or(0, |pane| pane.terminal.blocks.len());
+        let scroll = focused.map_or(0, |pane| pane.scroll);
+        // While the viewport is in history the status says where, so the user
+        // can tell live output from an old screen.
+        let place = if scroll == 0 {
+            String::new()
+        } else {
+            format!(" | history {scroll}/{} (End)", self.scroll_limit())
+        };
         format!(
-            " {} | pane {}/{} | {cwd} | {state} | blocks {blocks} | F1",
+            " {} | pane {}/{} | {cwd} | {state} | blocks {blocks}{place} | F1",
             labels.join(" "),
             tab.focus_position() + 1,
             tab.tree.leaves().len(),
         )
+    }
+
+    /// Oldest line the focused viewport can reach.
+    pub fn scroll_limit(&self) -> usize {
+        self.focused()
+            .map_or(0, |pane| pane.terminal.grid.history_len())
     }
 
     /// Applies one palette command.
@@ -1305,6 +1448,7 @@ fn spawn_pane(
         id: pane,
         session,
         terminal: Terminal::new(cols, rows),
+        scroll: 0,
     })
 }
 
