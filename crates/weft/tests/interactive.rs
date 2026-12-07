@@ -444,3 +444,47 @@ fn a_killed_terminal_keeps_a_usable_database() {
     assert!(recovered.status.success(), "{recovered:?}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Resident memory of a process, in kilobytes, when the host can report it.
+fn resident_kb(pid: u32) -> Option<u64> {
+    if pid == 0 {
+        return None;
+    }
+    // `/proc` on Linux, `ps` elsewhere; both print kilobytes.
+    if let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        return status.lines().find_map(|line| {
+            line.strip_prefix("VmHWM:")
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|value| value.parse().ok())
+        });
+    }
+    let output = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+#[test]
+fn idle_interface_stays_under_the_memory_budget() {
+    let mut session =
+        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 120, 40).expect("start weft");
+    // One second is enough for the shell to print its prompt and for the
+    // front-end to paint it; the peak seen by then is what the profile quotes.
+    thread::sleep(Duration::from_millis(1_500));
+    let peak = resident_kb(session.pid());
+    session.kill();
+    let Some(kilobytes) = peak else {
+        eprintln!("memory: the host cannot report resident memory; skipped");
+        return;
+    };
+    let megabytes = kilobytes / 1024;
+    assert!(
+        megabytes < 120,
+        "idle interface used {megabytes} MB of resident memory"
+    );
+}

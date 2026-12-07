@@ -1,0 +1,35 @@
+# License and supply-chain policy for the release audit.
+#
+# `cargo xtask gate` runs `cargo deny check licenses bans sources` when the
+# tool is installed, so a dependency that changes its licence or pulls in a git
+# checkout fails before a release is tagged.
+
+[graph]
+all-features = true
+
+[licenses]
+# Permissive licences only; anything else needs an explicit decision here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "BSL-1.0",
+    "Unlicense",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

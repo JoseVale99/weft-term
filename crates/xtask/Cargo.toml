@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -12,7 +12,7 @@ name = "xtask"
 path = "src/main.rs"
 
 [dependencies]
-weft-term = { version = "0.0.0", path = "../weft-term" }
+weft-term = { version = "0.1.0", path = "../weft-term" }
 
 [lints]
 workspace = true

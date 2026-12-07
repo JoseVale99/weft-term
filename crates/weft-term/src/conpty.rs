@@ -90,6 +90,11 @@ impl Session {
 
     /// Terminates the child shell. Safe to call more than once: the first call
     /// releases the handle and later ones do nothing.
+    /// Identifier of the console client, or zero once it was reaped.
+    pub fn pid(&self) -> u32 {
+        self.process.map_or(0, crate::sys::Conpty::process_id)
+    }
+
     pub fn kill(&mut self) {
         if let Some(process) = self.process.take() {
             self.conpty.kill(process);

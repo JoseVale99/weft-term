@@ -168,21 +168,38 @@ estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
 - El agente recibe solo bloques recientes y la selección, con un presupuesto de
   tokens explícito y recorte determinista.
 
+## Empaquetado y release
+
+`cargo xtask package` produce los artefactos del host actual en `dist/`: el
+archivo portable `tar.gz` (binario, licencia, guía de usuario e integración del
+shell) más el instalador que las herramientas nativas permitan. En Linux es un
+`deb` con `dpkg-deb` y, si está `appimagetool`, un AppImage; en macOS un `dmg`
+con el binario universal `lipo`; en Windows un `msi` con WiX. Un artefacto que
+falta por falta de herramienta se avisa y se omite, y `--strict` lo convierte en
+error para el CI. Todos los artefactos entran en `SHA256SUMS`; con
+`WEFT_SIGNING_KEY` y `minisign` se firman. El flujo de `.github/workflows/`
+`release.yml` construye los tres hosts en cada tag `v*` y comprueba que el tag
+coincida con la versión del manifiesto.
+
+La auditoría de licencias y procedencia vive en `deny.toml` y la ejecuta
+`cargo xtask deny` dentro del gate cuando `cargo-deny` esta instalado (el CI lo
+instala).
+
 ## Estado implementado
 
-- `weft-store` guarda historial, sesiones, bloques y workflows en un unico
-  `weft.redb` con transacciones ACID: cada escritura es corta y atomica, asi
+- `weft-store` guarda historial, sesiones, bloques y workflows en un único
+  `weft.redb` con transacciones ACID: cada escritura es corta y atómica, asi
   que un proceso matado pierde como mucho la entrada en curso. El esquema lleva
-  version en la tabla `meta`; una migracion por version crea lo que falta y un
-  archivo escrito por una version mas nueva se rechaza en lugar de degradarse.
+  versión en la tabla `meta`; una migración por versión crea lo que falta y un
+  archivo escrito por una versión más nueva se rechaza en lugar de degradarse.
   Los ficheros de historial y sesiones de instalaciones anteriores se importan
-  una sola vez dentro de una transaccion y se dejan intactos. Los limites de
-  retencion (`[store] history_limit` y `session_limit`) se aplican al escribir y
+  una sola vez dentro de una transacción y se dejan intactos. Los límites de
+  retención (`[store] history_limit` y `session_limit`) se aplican al escribir y
   al abrir. Si un `SIGKILL` deja la base ilegible, el archivo y su diario se
   apartan con el sufijo `.broken-<ms>` y se empieza una base limpia; el test
   mata el binario repetidamente en momentos distintos del arranque. Al cerrar
   el block shell se guarda el directorio en `last-dir` y la siguiente apertura
-  empieza ahi.
+  empieza ahí.
 - `weft-agent` implementa conversación acotada, parser JSON estricto, petición
   OpenAI con streaming y lectura SSE, compuerta de aprobación, herramientas con
   sandbox de rutas y un ciclo acotado que devuelve los resultados al modelo. Su

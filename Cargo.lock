@@ -2677,7 +2677,7 @@ dependencies = [
 
 [[package]]
 name = "weft"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "copypasta",
  "glyphon",
@@ -2694,11 +2694,11 @@ dependencies = [
 
 [[package]]
 name = "weft-agent"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "weft-config"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -2707,14 +2707,14 @@ dependencies = [
 
 [[package]]
 name = "weft-store"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "redb",
 ]
 
 [[package]]
 name = "weft-term"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "serde",
@@ -3238,7 +3238,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "weft-term",
 ]
