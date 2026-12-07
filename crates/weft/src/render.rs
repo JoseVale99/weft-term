@@ -22,6 +22,8 @@ pub struct PaneView<'a> {
     pub row: usize,
     /// First column of the pane, zero-based.
     pub column: usize,
+    /// Lines scrolled above the live screen.
+    pub offset: usize,
 }
 
 /// Renders the panes of the active tab, separators between them and one status
@@ -47,7 +49,7 @@ pub fn split(
     let mut cursor = None;
     for view in views {
         write_rows(view, theme, out);
-        if view.active {
+        if view.active && view.offset == 0 {
             let position = view.grid.cursor();
             cursor = Some((
                 view.row + position.y + 1,
@@ -90,8 +92,8 @@ fn write_rows(view: &PaneView<'_>, theme: &Theme, out: &mut String) {
     for y in 0..view.grid.rows() {
         let _ = write!(out, "\x1b[{};{}H", view.row + y + 1, view.column + 1);
         let mut current = Style::default();
-        for x in 0..view.grid.cols() {
-            let cell = view.grid.cell(x, y);
+        let row = view.grid.view_row(y, view.offset);
+        for cell in row {
             if cell.wide == Wide::Trailing {
                 continue;
             }
