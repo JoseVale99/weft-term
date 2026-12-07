@@ -11,8 +11,11 @@ use weft_term::layout::{Orientation, Segment};
 
 use crate::theme::Theme;
 
+/// Foreground and background of a search match.
+pub type MatchStyle = ((u8, u8, u8), (u8, u8, u8));
+
 /// One pane in a split layout.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PaneView<'a> {
     /// Screen model of this pane.
     pub grid: &'a Grid,
@@ -24,6 +27,10 @@ pub struct PaneView<'a> {
     pub column: usize,
     /// Lines scrolled above the live screen.
     pub offset: usize,
+    /// Rows whose columns a search covers, painted inverted.
+    pub matches: Vec<Vec<usize>>,
+    /// Accent color for a match.
+    pub match_style: MatchStyle,
 }
 
 /// Renders the panes of the active tab, separators between them and one status
@@ -93,11 +100,16 @@ fn write_rows(view: &PaneView<'_>, theme: &Theme, out: &mut String) {
         let _ = write!(out, "\x1b[{};{}H", view.row + y + 1, view.column + 1);
         let mut current = Style::default();
         let row = view.grid.view_row(y, view.offset);
-        for cell in row {
+        let matches = view.matches.get(y).map_or(&[][..], Vec::as_slice);
+        for (x, cell) in row.iter().enumerate() {
             if cell.wide == Wide::Trailing {
                 continue;
             }
-            let style = Style::of(cell.fg, cell.bg, cell.attrs, theme);
+            let style = if matches.contains(&x) {
+                Style::accent(view.match_style)
+            } else {
+                Style::of(cell.fg, cell.bg, cell.attrs, theme)
+            };
             if style != current {
                 style.write_sgr(out);
                 current = style;
@@ -175,6 +187,16 @@ impl Style {
             fg: resolve_color(fg, true, theme),
             bg: resolve_color(bg, false, theme),
             attrs,
+        }
+    }
+
+    /// A search match: the given colors, losing any attribute the cell had so
+    /// every match looks the same.
+    fn accent((fg, bg): MatchStyle) -> Self {
+        Self {
+            fg: Color::Rgb(fg.0, fg.1, fg.2),
+            bg: Color::Rgb(bg.0, bg.1, bg.2),
+            attrs: Attrs::default(),
         }
     }
 
@@ -298,6 +320,50 @@ pub fn form(
         out,
         "\x1b[{};1H{normal}{border}\x1b[0m\x1b[?25l",
         lines.len() + 1
+    );
+}
+
+/// The cells a search covers, row by row, with the accent colors that mark
+/// them: the pane text over the background, so a match reads as a hole in
+/// the output instead of a second color that may clash with it.
+#[must_use]
+pub fn matches(
+    search: Option<&crate::search::Search>,
+    cols: usize,
+    rows: usize,
+    theme: &Theme,
+) -> (Vec<Vec<usize>>, MatchStyle) {
+    let accent = (theme.foreground, theme.background);
+    let Some(search) = search else {
+        return (Vec::new(), accent);
+    };
+    let covered = (0..rows)
+        .map(|row| {
+            (0..cols)
+                .filter(|column| search.covers(row, *column))
+                .collect()
+        })
+        .collect();
+    (covered, accent)
+}
+
+/// Paints the in-screen search on the row above the status line: the query,
+/// where the current match is, and the keys that step through the rest.
+///
+/// It goes last because the frame clears the screen under the panes and the
+/// overlay is only meaningful on top of them.
+pub fn search_line(query: &str, current: Option<(usize, usize)>, theme: &Theme, out: &mut String) {
+    let (fr, fg, fb) = theme.foreground;
+    let (br, bg, bb) = theme.background;
+    let text = match current {
+        None => format!(" find: {query}_  no match  Esc"),
+        Some((index, total)) => {
+            format!(" find: {query}_  {}/{total}  Enter next  Esc", index + 1)
+        }
+    };
+    let _ = write!(
+        out,
+        "\x1b[1;1H\x1b[0;38;2;{br};{bg};{bb};48;2;{fr};{fg};{fb}m{text}\x1b[0m\x1b[?25l"
     );
 }
 
