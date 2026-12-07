@@ -35,7 +35,29 @@ pub fn run() -> io::Result<()> {
     let dimensions = (cols, rows.saturating_sub(STATUS_HEIGHT).max(1));
 
     let (mut app, receiver) = App::new(&shell, dimensions, theme)?;
-    app.set_sessions(crate::load_sessions(64));
+    let store = weft_store::Store::open_default()
+        .map(|store| store.with_limits(config.store.history_limit, config.store.session_limit))
+        .ok();
+    if let Some(store) = &store {
+        app.set_sessions(
+            store
+                .recent_sessions(64)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| crate::app::SessionItem {
+                    when: entry.when,
+                    command: entry.command,
+                    exit_code: entry.exit_code,
+                })
+                .collect(),
+        );
+    }
+    if let Some(directory) = store.as_ref().and_then(weft_store::Store::last_directory)
+        && std::path::Path::new(&directory).is_dir()
+    {
+        let _ = std::env::set_current_dir(&directory);
+    }
+    app.set_store(store);
     app.set_flows(crate::load_flows());
     let sender = app.input_sender();
     let raw = crate::platform::enter_raw()?;

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `weft-term` | PTY, parser VT, grid, scrollback, bloques, sesión | UI, `winit`, `wgpu` |
 | `weft-config` | TOML, temas, workflows con parámetros, valores por defecto, validación | UI |
-| `weft-store` | Persistencia local: historial y sesiones en archivos atómicos (`redb` pendiente) | UI, `weft-term` |
+| `weft-store` | Persistencia local en `redb`: historial, sesiones, bloques, workflows y directorio de restauración | UI, `weft-term` |
 | `weft-agent` | Conversación, parser JSON, protocolo OpenAI/SSE, compuerta de aprobación | UI, `winit` |
 | `weft` | Ventana, render, layout, entrada, composición | — |
 | `xtask` | Tareas de build, test y paridad | — |
@@ -170,8 +170,19 @@ estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
 
 ## Estado implementado
 
-- `weft-store` persiste historial y sesiones con líneas escapadas y escritura
-  atómica. No usa base de datos todavía.
+- `weft-store` guarda historial, sesiones, bloques y workflows en un unico
+  `weft.redb` con transacciones ACID: cada escritura es corta y atomica, asi
+  que un proceso matado pierde como mucho la entrada en curso. El esquema lleva
+  version en la tabla `meta`; una migracion por version crea lo que falta y un
+  archivo escrito por una version mas nueva se rechaza en lugar de degradarse.
+  Los ficheros de historial y sesiones de instalaciones anteriores se importan
+  una sola vez dentro de una transaccion y se dejan intactos. Los limites de
+  retencion (`[store] history_limit` y `session_limit`) se aplican al escribir y
+  al abrir. Si un `SIGKILL` deja la base ilegible, el archivo y su diario se
+  apartan con el sufijo `.broken-<ms>` y se empieza una base limpia; el test
+  mata el binario repetidamente en momentos distintos del arranque. Al cerrar
+  el block shell se guarda el directorio en `last-dir` y la siguiente apertura
+  empieza ahi.
 - `weft-agent` implementa conversación acotada, parser JSON estricto, petición
   OpenAI con streaming y lectura SSE, compuerta de aprobación, herramientas con
   sandbox de rutas y un ciclo acotado que devuelve los resultados al modelo. Su

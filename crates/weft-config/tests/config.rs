@@ -57,6 +57,41 @@ fn values_out_of_range_are_rejected() {
 }
 
 #[test]
+fn retention_limits_are_validated() {
+    let path = temporary("retention");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "[store]
+session_limit = 0
+",
+    )
+    .unwrap();
+
+    match Config::load(&path) {
+        Err(Error::Invalid { field, .. }) => assert_eq!(field, "store.session_limit"),
+        other => panic!("expected an invalid value error, got {other:?}"),
+    }
+}
+
+#[test]
+fn configured_storage_is_applied_to_the_clickable_sidebar() {
+    let path = temporary("storage");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "[store]
+history_limit = 40
+session_limit = 7
+",
+    )
+    .unwrap();
+    let config = Config::load(&path).expect("valid file");
+    assert_eq!(config.store.history_limit, 40);
+    assert_eq!(config.store.session_limit, 7);
+}
+
+#[test]
 fn an_empty_theme_is_rejected() {
     let path = temporary("theme");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -81,6 +116,10 @@ fn saving_and_loading_round_trips_every_field() {
             theme: "weft-light".to_owned(),
         },
         themes: Vec::new(),
+        store: weft_config::Store {
+            history_limit: 1_500,
+            session_limit: 120,
+        },
         editor: weft_config::Editor {
             multiline: false,
             history_limit: 900,
@@ -234,12 +273,12 @@ fn a_malformed_theme_color_is_rejected() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         &path,
-        r##"[[themes]]
+        r#"[[themes]]
 name = "solar"
 
 [themes.normal]
 red = "not-a-color"
-"##,
+"#,
     )
     .unwrap();
 

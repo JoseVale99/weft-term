@@ -89,6 +89,51 @@ pub struct Config {
     pub workflows: Vec<Workflow>,
     /// User themes, defined with [terminal] plus a palette per group.
     pub themes: Vec<Theme>,
+    /// What the local database keeps.
+    pub store: Store,
+}
+
+impl Store {
+    /// Checks both limits are inside their accepted range.
+    ///
+    /// # Errors
+    /// The first invalid limit.
+    fn validate(&self) -> Result<(), Error> {
+        for (field, value) in [
+            ("store.history_limit", self.history_limit),
+            ("store.session_limit", self.session_limit),
+        ] {
+            if !(1..=1_000_000).contains(&value) {
+                return Err(Error::Invalid {
+                    field,
+                    reason: "must be between 1 and 1000000".to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Retention limits for the local database.
+///
+/// Older entries are dropped when a new one is written, so the database stays
+/// small without a background job or a compaction step in the interface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Store {
+    /// Commands kept for history and completion.
+    pub history_limit: usize,
+    /// Executed sessions kept for the sidebar.
+    pub session_limit: usize,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Self {
+            history_limit: 20_000,
+            session_limit: 2_000,
+        }
+    }
 }
 
 /// A theme file: `[terminal]` holds the background, the foreground and the
@@ -398,6 +443,7 @@ impl Config {
     /// # Errors
     /// The first invalid field found.
     pub fn validate(&self) -> Result<(), Error> {
+        self.store.validate()?;
         if !(100..=1_000_000).contains(&self.terminal.scrollback) {
             return Err(Error::Invalid {
                 field: "terminal.scrollback",
