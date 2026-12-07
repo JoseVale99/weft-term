@@ -16,6 +16,7 @@ use weft_term::{BlockState, Session, Terminal};
 
 use crate::keys::{Decoder, Key};
 use crate::panel::Panel;
+use crate::search::Search;
 use crate::theme::{self, Theme};
 
 /// A saved command offered by the workflow picker.
@@ -286,12 +287,13 @@ pub enum Command {
     ToggleZoom,
     ToggleSessions,
     Workflows,
+    Find,
     Agent,
     Quit,
 }
 
 /// Palette entries, in display order.
-pub const PALETTE: [(&str, Command); 17] = [
+pub const PALETTE: [(&str, Command); 18] = [
     ("New tab (Ctrl-Shift-T)", Command::NewTab),
     ("Next tab", Command::NextTab),
     ("Close tab (Ctrl-Shift-X)", Command::CloseTab),
@@ -307,6 +309,7 @@ pub const PALETTE: [(&str, Command); 17] = [
     ("Toggle zoom (Ctrl-Shift-Z)", Command::ToggleZoom),
     ("Toggle sessions (Ctrl-Shift-S)", Command::ToggleSessions),
     ("Workflows", Command::Workflows),
+    ("Find in scrollback (Ctrl-Shift-F)", Command::Find),
     ("Assistant (Ctrl-Shift-A)", Command::Agent),
     ("Quit weft (Ctrl-Shift-Q)", Command::Quit),
 ];
@@ -409,6 +412,8 @@ pub struct App {
     pub picker: Option<Picker>,
     /// Assistant side panel.
     pub agent: Option<Panel>,
+    /// In-screen search over the focused pane.
+    pub search: Option<Search>,
     /// Leading bytes of a scroll key that arrived split across reads.
     pending: Vec<u8>,
     /// Local database shared with the session history.
@@ -453,6 +458,7 @@ impl App {
             picker: None,
             flow_input: None,
             agent: None,
+            search: None,
             store: None,
             pending: Vec::new(),
             shell: shell.to_owned(),
@@ -616,6 +622,10 @@ impl App {
                 Some(PaletteEvent::Close) => self.palette = None,
                 Some(PaletteEvent::Moved) | None => {}
             }
+            return Ok(());
+        }
+        // The search overlay is a modal: its keys never reach the shell.
+        if self.search.is_some() && self.search_keys(bytes) {
             return Ok(());
         }
         if let Some(picker) = self.picker.as_mut() {
@@ -1180,6 +1190,96 @@ impl App {
         )
     }
 
+    /// Opens the in-screen search on the focused pane.
+    pub fn open_search(&mut self) {
+        let Some(pane) = self.focused() else {
+            return;
+        };
+        if pane.terminal.grid.history_len() == 0 {
+            self.notice = "nothing to search: the screen has not scrolled yet".to_owned();
+            return;
+        }
+        self.search = Some(Search::new());
+    }
+
+    /// The keys the search overlay owns, taken before anything reaches the
+    /// shell so the query never runs as a command.
+    ///
+    /// Returns true when the keys belonged to the search.
+    fn search_keys(&mut self, bytes: &[u8]) -> bool {
+        let Some(search) = self.search.as_mut() else {
+            return false;
+        };
+        match bytes {
+            b"\x1b" | b"\x03" => self.search = None,
+            // Enter steps when there is something to step; with no match at
+            // all the overlay has nothing to say, so the key keeps going.
+            b"\r" if search.hits().is_empty() => return false,
+            b"\r" => search.next(),
+            b"\x1b[A" => search.previous(),
+            b"\x1b[B" => search.next(),
+            b"\x7f" => {
+                search.backspace();
+            }
+            _ => {
+                let Ok(text) = std::str::from_utf8(bytes) else {
+                    return true;
+                };
+                if text.is_empty() || text.chars().any(char::is_control) {
+                    return true;
+                }
+                search.push(text);
+            }
+        }
+        self.refresh_search();
+        true
+    }
+
+    /// Rescans the focused pane and brings the current match on screen.
+    pub fn refresh_search(&mut self) {
+        let Some(query) = self.search.as_ref().map(|search| search.query().to_owned()) else {
+            return;
+        };
+        let (rows, history) = self
+            .focused()
+            .map(|pane| (pane.terminal.grid.rows(), pane.terminal.grid.history_len()))
+            .unwrap_or_default();
+        let mut hits = Vec::new();
+        if !query.is_empty()
+            && let Some(pane) = self.focused()
+        {
+            for row in 0..rows {
+                let line = pane.terminal.grid.view_line(row, 0);
+                let mut at = 0;
+                while let Some(found) = line[at..].find(query.as_str()) {
+                    let start = at + found;
+                    hits.push(crate::search::Hit {
+                        row,
+                        column: line[..start].chars().count(),
+                    });
+                    at = start + 1;
+                }
+            }
+        }
+        let height = self.dimensions.1;
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        search.set_hits(query, hits);
+        let Some(index) = search.current() else {
+            return;
+        };
+        // The match is a row of the live viewport; move it to the middle of the
+        // pane so the lines around it stay visible.
+        let row = search.hits()[index].row;
+        let above = rows.saturating_sub(row).min(history);
+        if above > 0
+            && let Some(pane) = self.focused_mut()
+        {
+            pane.scroll = above.saturating_sub(height / 2).max(1).min(above);
+        }
+    }
+
     /// Oldest line the focused viewport can reach.
     pub fn scroll_limit(&self) -> usize {
         self.focused()
@@ -1320,6 +1420,7 @@ impl App {
                     self.picker = Some(Picker::new(items));
                 }
             }
+            Command::Find => self.open_search(),
             Command::Quit => self.quit = true,
         }
         Ok(())
@@ -1619,6 +1720,55 @@ mod tests {
         let layout = tab_layout(&tab, area);
         assert_eq!(layout.panes, [(3, area)]);
         assert!(layout.separators.is_empty());
+    }
+
+    /// Feeds the pane output the way the PTY reader does.
+    fn feed_output(app: &mut App, text: &str) {
+        let (tab, pane) = (app.active_tab, app.tab().focus);
+        app.handle_output(tab, pane, text.as_bytes())
+            .expect("output");
+    }
+
+    #[test]
+    fn the_search_owns_its_keys_and_finds_the_scrolled_lines() {
+        let theme = crate::theme::resolve("weft-dark");
+        let (mut app, _receiver) = App::new("/bin/sh", (40, 6), theme).expect("shell");
+        // Without history there is nothing to search.
+        app.apply(Command::Find).expect("find");
+        assert!(app.search.is_none());
+        assert!(app.notice.contains("nothing to search"));
+
+        let lines: String = (0..40).map(|line| format!("line {line}\r\n")).collect();
+        feed_output(&mut app, &lines);
+        assert!(app.scroll_limit() > 0);
+
+        app.apply(Command::Find).expect("find");
+        assert!(app.search.is_some());
+        // The query is modal: typing never reaches the shell, and closing it
+        // gives the keys back.
+        for byte in b"line 7" {
+            app.handle_input(&[*byte]).expect("type");
+        }
+        let search = app.search.as_ref().expect("open");
+        assert_eq!(search.query(), "line 7");
+        // Type the rest of the line, leaving the closing entry of the list
+        // out of the way so the first match is unambiguous.
+        for byte in b"-done" {
+            app.handle_input(&[*byte]).expect("type");
+        }
+        feed_output(&mut app, "line 7-done\r\n");
+        app.refresh_search();
+        let search = app.search.as_ref().expect("open");
+        assert!(!search.hits().is_empty());
+        // The match is on screen: the pane scrolled into the history for it.
+        assert!(app.scrolled() > 0);
+        app.handle_input(b"\x1b[B").expect("next");
+        app.handle_input(b"\x1b").expect("escape");
+        assert!(app.search.is_none());
+
+        // Escape after typing left the query behind, not a command.
+        feed_output(&mut app, "ready\r\n");
+        assert!(app.search.is_none());
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod panel;
 mod platform;
 mod render;
 mod repl;
+mod search;
 mod selection;
 mod theme;
 
