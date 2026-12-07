@@ -116,6 +116,30 @@ vista de lo que se está leyendo.
 interactivo los reciba. La pantalla alterna (editores, paginadores) no tiene
 historial: ahí las teclas de scroll siguen siendo del programa.
 
+## Buscar en la pantalla
+
+`Ctrl-Shift-F` (o la entrada *Find in scrollback* de la paleta con `F1`) abre
+una búsqueda modal sobre el panel enfocado. Mientras está abierta, todo lo que
+se escribe es la aguja de búsqueda: nada llega al shell, así que una frase con
+espacios o con un `-` delante no se ejecuta por accidente. Cada coincidencia se
+marca con el color de texto del tema sobre el fondo, para que se vea incluso en
+la salida donde el programa ya usaba color.
+
+| Tecla | Acción |
+| --- | --- |
+| `Ctrl-Shift-F` | Abrir la búsqueda |
+| Texto | Buscar por el historial y la pantalla |
+| `Enter` o `Down` | Siguiente coincidencia |
+| `Up` | Coincidencia anterior |
+| `Backspace` | Borrar un carácter de la aguja |
+| `Esc` o `Ctrl-C` | Cerrar la búsqueda |
+| `Ctrl-F` | Abrir la búsqueda (solo en la ventana GPU) |
+
+La búsqueda solo recorre lo que el panel guarda: si la pantalla no ha subido
+todavía por el historial, la barra de estado avisa de que no hay nada que
+buscar. En la ventana GPU, `Ctrl-F` sin `Shift` sigue siendo la tecla del shell
+(`forward-char` en readline) salvo que la búsqueda ya esté abierta.
+
 ## Asistente
 
 Configura `[agent]` y exporta la clave en `OPENAI_API_KEY` (o `WEFT_API_KEY`)
