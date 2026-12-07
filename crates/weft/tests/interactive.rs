@@ -534,6 +534,78 @@ fn the_viewport_scrolls_back_and_returns_to_live_output() {
 }
 
 #[test]
+fn the_search_finds_scrolled_output_and_keeps_the_query_off_the_shell() {
+    // The search reads the viewport, so the pane has to be full enough to have
+    // history; the shell prints well past what fits on screen.
+    let mut session =
+        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
+    let mut master = session.try_clone_master().expect("clone master");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buffer = [0u8; 8192];
+        loop {
+            match master.read(&mut buffer) {
+                Ok(0) | Err(_) => return,
+                Ok(count) => {
+                    if sender.send(buffer[..count].to_vec()).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    let mut output = String::new();
+    collect(&receiver, &mut output, Duration::from_secs(3));
+
+    session
+        .write(b"seq 1 200; echo list-done\r")
+        .expect("write seq");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline && !output.contains("list-done") {
+        collect(&receiver, &mut output, Duration::from_millis(200));
+    }
+    assert!(output.contains("list-done"), "seq output missing");
+    thread::sleep(Duration::from_millis(700));
+    while receiver.try_recv().is_ok() {}
+
+    // Ctrl-Shift-F opens the search only when the pane has history, so retry
+    // until the engine has taken the lines the shell printed.
+    let mut painted = String::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !painted.contains("find:") {
+        painted.clear();
+        session.write(b"\x06").expect("write ctrl-f");
+        collect(&receiver, &mut painted, Duration::from_millis(700));
+    }
+    assert!(
+        painted.contains("find:"),
+        "the search never opened; terminal said:
+{painted}"
+    );
+
+    // The query goes to the search, never to the shell: a number here would
+    // be an argument of `seq` if it had reached the prompt.
+    session.write(b"199").expect("write query");
+    let mut typed = String::new();
+    collect(&receiver, &mut typed, Duration::from_millis(900));
+    assert!(
+        typed.contains("find: 199"),
+        "the query was not the search:\n{typed}"
+    );
+    assert!(
+        typed.contains("1/1") || typed.contains("1/2") || typed.contains("2/2"),
+        "the match counter is missing:\n{typed}"
+    );
+    assert!(
+        !typed.contains("seq: "),
+        "the query reached the shell:\n{typed}"
+    );
+
+    session.write(b"exit\r").expect("write exit");
+    session.kill();
+}
+
+#[test]
 fn idle_interface_stays_under_the_memory_budget() {
     let mut session =
         Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 120, 40).expect("start weft");
