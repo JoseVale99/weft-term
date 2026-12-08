@@ -502,6 +502,98 @@ mod tests {
     }
 
     #[test]
+    fn usage_streaming_is_an_opt_in_for_compatible_endpoints() {
+        assert!(
+            json::parse(&request().body())
+                .unwrap()
+                .get("stream_options")
+                .is_none()
+        );
+        let body = json::parse(&request().body_with_usage()).unwrap();
+        assert_eq!(
+            body.get("stream_options")
+                .unwrap()
+                .get("include_usage")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn usage_only_chunks_keep_counts_without_adding_repeated_snapshots() {
+        let mut parser = StreamParser::new();
+        let snapshot = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120,\"prompt_tokens_details\":{\"cached_tokens\":75}}}\n";
+        for _ in 0..2 {
+            assert!(parser.push(snapshot).unwrap().is_empty());
+        }
+        assert_eq!(parser.push("data: [DONE]\n").unwrap(), [Event::Done]);
+        assert_eq!(
+            parser.usage(),
+            Some(TokenUsage {
+                input_tokens: Some(100),
+                output_tokens: Some(20),
+                cached_input_tokens: Some(75),
+                total_tokens: Some(120),
+            })
+        );
+    }
+
+    #[test]
+    fn absent_or_null_usage_remains_unknown() {
+        let mut parser = StreamParser::new();
+        assert!(
+            parser
+                .push("data: {\"choices\":[],\"usage\":null}\n")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(parser.usage(), None);
+        assert_eq!(
+            parser
+                .push("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n")
+                .unwrap(),
+            [Event::Text("hello".to_owned())]
+        );
+        assert_eq!(parser.usage(), None);
+    }
+
+    #[test]
+    fn usage_keeps_unknown_fields_and_rejects_invalid_counts() {
+        let mut parser = StreamParser::new();
+        parser.push("data: {\"usage\":{\"prompt_tokens\":-1,\"completion_tokens\":2.5,\"total_tokens\":9007199254740992}}\n").unwrap();
+        assert_eq!(parser.usage(), None);
+        parser
+            .push("data: {\"usage\":{\"completion_tokens\":0}}\n")
+            .unwrap();
+        assert_eq!(
+            parser.usage(),
+            Some(TokenUsage {
+                output_tokens: Some(0),
+                ..TokenUsage::default()
+            })
+        );
+        parser.push("data: {\"usage\":null}\n").unwrap();
+        assert_eq!(parser.usage().unwrap().output_tokens, Some(0));
+        parser
+            .push("data: {\"usage\":{\"prompt_tokens\":9}}\n")
+            .unwrap();
+        assert_eq!(parser.usage().unwrap().input_tokens, Some(9));
+        assert_eq!(parser.usage().unwrap().output_tokens, Some(0));
+    }
+
+    #[test]
+    fn usage_split_across_reads_and_finished_without_newline_is_captured() {
+        let mut parser = StreamParser::new();
+        parser
+            .push("data: {\"choices\":[],\"usage\":{\"prompt_")
+            .unwrap();
+        parser.push("tokens\":42}}").unwrap();
+        assert_eq!(parser.usage(), None);
+        assert!(parser.finish().unwrap().is_empty());
+        assert_eq!(parser.usage().unwrap().input_tokens, Some(42));
+    }
+
+    #[test]
     fn invalid_providers_are_rejected() {
         let conversation = Conversation::new("system", 10);
         let provider = Provider {
