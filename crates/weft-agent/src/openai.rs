@@ -173,6 +173,18 @@ impl Request {
 
     /// Compact JSON body, with streaming enabled.
     pub fn body(&self) -> String {
+        self.body_with_options(false)
+    }
+
+    /// Streaming body requesting the provider's final usage snapshot.
+    ///
+    /// Enable this for endpoints supporting `stream_options.include_usage`.
+    /// [`Self::body`] keeps compatibility with endpoints without that option.
+    pub fn body_with_usage(&self) -> String {
+        self.body_with_options(true)
+    }
+
+    fn body_with_options(&self, include_usage: bool) -> String {
         let messages = self
             .conversation
             .messages()
@@ -187,7 +199,7 @@ impl Request {
                 ])
             })
             .collect();
-        Value::Object(vec![
+        let mut body = vec![
             (
                 "model".to_owned(),
                 Value::String(self.provider.model.clone()),
@@ -195,8 +207,65 @@ impl Request {
             ("messages".to_owned(), Value::Array(messages)),
             ("tools".to_owned(), tools_value()),
             ("stream".to_owned(), Value::Bool(true)),
-        ])
-        .to_json()
+        ];
+        if include_usage {
+            body.push((
+                "stream_options".to_owned(),
+                Value::Object(vec![("include_usage".to_owned(), Value::Bool(true))]),
+            ));
+        }
+        Value::Object(body).to_json()
+    }
+}
+
+/// Provider-reported token counts for one completion request.
+///
+/// Missing fields remain unknown. Cached input is a subset of input tokens.
+/// Snapshots replace known counts instead of adding them across stream chunks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenUsage {
+    /// Input tokens, including cached input when the provider includes it.
+    pub input_tokens: Option<u64>,
+    /// Generated output tokens.
+    pub output_tokens: Option<u64>,
+    /// Input tokens served from the provider's cache.
+    pub cached_input_tokens: Option<u64>,
+    /// Total tokens reported by the provider, without local estimation.
+    pub total_tokens: Option<u64>,
+}
+
+impl TokenUsage {
+    fn from_value(value: &Value) -> Option<Self> {
+        let usage = Self {
+            input_tokens: token_count(value.get("prompt_tokens")),
+            output_tokens: token_count(value.get("completion_tokens")),
+            cached_input_tokens: token_count(
+                value
+                    .get("prompt_tokens_details")
+                    .and_then(|details| details.get("cached_tokens")),
+            ),
+            total_tokens: token_count(value.get("total_tokens")),
+        };
+        (usage != Self::default()).then_some(usage)
+    }
+
+    fn update(&mut self, snapshot: Self) {
+        self.input_tokens = snapshot.input_tokens.or(self.input_tokens);
+        self.output_tokens = snapshot.output_tokens.or(self.output_tokens);
+        self.cached_input_tokens = snapshot.cached_input_tokens.or(self.cached_input_tokens);
+        self.total_tokens = snapshot.total_tokens.or(self.total_tokens);
+    }
+}
+
+fn token_count(value: Option<&Value>) -> Option<u64> {
+    let count = value?.as_f64()?;
+    // The JSON reader stores numbers as f64, so only exact non-negative integers
+    // up to its consecutive-integer limit can be preserved as token counts.
+    if count.is_finite() && (0.0..2f64.powi(53)).contains(&count) && count.fract() == 0.0 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Some(count as u64)
+    } else {
+        None
     }
 }
 
@@ -216,6 +285,7 @@ pub enum Event {
 pub struct StreamParser {
     buffer: String,
     calls: Vec<ToolCall>,
+    usage: Option<TokenUsage>,
 }
 
 /// Clamps a JSON tool-call index to a usable slot, or zero.
@@ -239,6 +309,14 @@ impl StreamParser {
     /// Creates an empty parser.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Latest provider-reported token counts for this response.
+    ///
+    /// Callers retain this snapshot per request, including tool-loop requests.
+    /// `None` means the provider has supplied no usable token counts.
+    pub fn usage(&self) -> Option<TokenUsage> {
+        self.usage
     }
 
     /// Feeds a chunk and returns every event completed by it.
@@ -281,6 +359,11 @@ impl StreamParser {
             return Ok(());
         }
         let value = json::parse(data)?;
+        if let Some(snapshot) = value.get("usage").and_then(TokenUsage::from_value) {
+            self.usage
+                .get_or_insert_with(TokenUsage::default)
+                .update(snapshot);
+        }
         let Some(delta) = value
             .get("choices")
             .and_then(|choices| choices.index(0))
