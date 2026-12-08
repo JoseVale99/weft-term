@@ -74,8 +74,58 @@ pub const LIGHT: Theme = Theme {
     ],
 };
 
+/// Deep green workspace with warm text and restrained blue highlights.
+pub const FOREST: Theme = Theme {
+    name: "weft-forest",
+    foreground: (0xda, 0xe7, 0xdf),
+    background: (0x10, 0x1c, 0x19),
+    palette: [
+        (0x20, 0x32, 0x2b),
+        (0xee, 0x91, 0x88),
+        (0x98, 0xcc, 0x9e),
+        (0xde, 0xc2, 0x87),
+        (0x89, 0xbc, 0xe3),
+        (0xc8, 0xa4, 0xd9),
+        (0x82, 0xcf, 0xbc),
+        (0xda, 0xe7, 0xdf),
+        (0x85, 0xa3, 0x93),
+        (0xff, 0xaf, 0xa5),
+        (0xb8, 0xe5, 0xb6),
+        (0xf3, 0xdc, 0xa7),
+        (0xac, 0xd8, 0xf3),
+        (0xe0, 0xc3, 0xec),
+        (0xa4, 0xe8, 0xd7),
+        (0xf2, 0xf7, 0xef),
+    ],
+};
+
+/// Dark navy workspace with high-contrast text and cool accents.
+pub const MIDNIGHT: Theme = Theme {
+    name: "weft-midnight",
+    foreground: (0xe7, 0xed, 0xf9),
+    background: (0x0b, 0x0f, 0x1e),
+    palette: [
+        (0x19, 0x24, 0x3b),
+        (0xf0, 0x98, 0xa3),
+        (0x9a, 0xd3, 0xae),
+        (0xec, 0xcd, 0x91),
+        (0x93, 0xb9, 0xf8),
+        (0xc3, 0xaa, 0xf1),
+        (0x85, 0xd4, 0xdf),
+        (0xd5, 0xdf, 0xf2),
+        (0x88, 0x9b, 0xbe),
+        (0xff, 0xb2, 0xbc),
+        (0xb9, 0xed, 0xca),
+        (0xff, 0xe3, 0xb0),
+        (0xb8, 0xd4, 0xff),
+        (0xdf, 0xcc, 0xff),
+        (0xac, 0xed, 0xf1),
+        (0xff, 0xff, 0xff),
+    ],
+};
+
 /// Every theme the binary knows, in the order shown to the user.
-pub const BUILTIN: [&Theme; 2] = [&DARK, &LIGHT];
+pub const BUILTIN: [&Theme; 4] = [&DARK, &LIGHT, &FOREST, &MIDNIGHT];
 
 /// Resolves the active theme, preferring a user-defined one with that name.
 ///
@@ -134,6 +184,8 @@ fn custom(source: &weft_config::Theme) -> Option<&'static Theme> {
 pub fn resolve(name: &str) -> &'static Theme {
     match name.trim().to_ascii_lowercase().as_str() {
         "weft-light" | "light" => &LIGHT,
+        "weft-forest" | "forest" => &FOREST,
+        "weft-midnight" | "midnight" => &MIDNIGHT,
         _ => &DARK,
     }
 }
@@ -152,6 +204,9 @@ mod tests {
         assert_eq!(resolve("weft-light").name, "weft-light");
         assert_eq!(resolve(" Light ").name, "weft-light");
         assert_eq!(resolve("weft-dark").name, "weft-dark");
+        assert_eq!(resolve(" Forest ").name, "weft-forest");
+        assert_eq!(resolve("weft-midnight").name, "weft-midnight");
+        assert_eq!(resolve("MIDNIGHT").name, "weft-midnight");
         assert_eq!(resolve("nope").name, "weft-dark");
     }
 
@@ -173,6 +228,44 @@ mod tests {
         };
         assert!(contrast(DARK.foreground, DARK.background) > 100.0);
         assert!(contrast(LIGHT.foreground, LIGHT.background) > 100.0);
+    }
+
+    #[test]
+    fn workspace_themes_keep_text_and_active_tabs_readable() {
+        let luminance = |color: Rgb| {
+            let channel = |value: u8| {
+                let value = f64::from(value) / 255.0;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(color.0) + 0.7152 * channel(color.1) + 0.0722 * channel(color.2)
+        };
+        let contrast = |foreground: Rgb, background: Rgb| {
+            let first = luminance(foreground);
+            let second = luminance(background);
+            (first.max(second) + 0.05) / (first.min(second) + 0.05)
+        };
+        for theme in [&FOREST, &MIDNIGHT] {
+            assert!(
+                contrast(theme.foreground, theme.background) >= 7.0,
+                "{}",
+                theme.name
+            );
+            assert!(
+                contrast(theme.palette[4], theme.palette[0]) >= 4.5,
+                "{}",
+                theme.name
+            );
+            assert!(
+                contrast(theme.palette[8], theme.background) >= 4.5,
+                "{}",
+                theme.name
+            );
+            assert_eq!(resolve(theme.name).name, theme.name);
+        }
     }
 }
 

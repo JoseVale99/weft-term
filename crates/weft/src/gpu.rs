@@ -28,6 +28,7 @@ use winit::window::{Window, WindowId};
 use weft_term::grid::{Cell, Color, Grid, Wide};
 use weft_term::layout::Orientation;
 
+mod appearance;
 mod fps;
 mod ime;
 mod shaping;
@@ -270,8 +271,10 @@ struct FramePlan {
 struct GpuState {
     window: Option<std::sync::Arc<Window>>,
     app: App,
+    appearance: Option<appearance::Appearance>,
     renderer: Option<GpuRenderer>,
     font_size: f32,
+    base_font_size: f32,
     line_height: f32,
     cell_width: f32,
     surface: (u32, u32),
@@ -712,6 +715,12 @@ fn measure_cell(font_system: &mut glyphon::FontSystem, font_size: f32, line_heig
 }
 
 impl ApplicationHandler<UserEvent> for GpuState {
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: winit::event::StartCause) {
+        if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) {
+            self.pump();
+            self.request_redraw();
+        }
+    }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -725,8 +734,8 @@ impl ApplicationHandler<UserEvent> for GpuState {
         window.set_ime_allowed(true);
         let size = window.inner_size();
         let scale = window.scale_factor() as f32;
-        self.font_size = 15.0 * scale;
-        self.line_height = 22.0 * scale;
+        self.font_size = self.base_font_size * scale;
+        self.line_height = (self.base_font_size + 7.0) * scale;
         let renderer = GpuRenderer::new(
             &window,
             (size.width, size.height),
@@ -747,8 +756,8 @@ impl ApplicationHandler<UserEvent> for GpuState {
                 self.request_redraw();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.font_size = 15.0 * scale_factor as f32;
-                self.line_height = 22.0 * scale_factor as f32;
+                self.font_size = self.base_font_size * scale_factor as f32;
+                self.line_height = (self.base_font_size + 7.0) * scale_factor as f32;
                 if let Some(renderer) = &mut self.renderer {
                     renderer.font_size = self.font_size;
                     renderer.cell_width =
@@ -772,7 +781,23 @@ impl ApplicationHandler<UserEvent> for GpuState {
                 match event {
                     winit::event::Ime::Commit(text) => {
                         if let ime::Action::Commit(text) = self.ime.commit(&text) {
-                            let _ = self.app.write(text.as_bytes());
+                            if self.appearance.is_some()
+                                || self.app.palette.is_some()
+                                || self.app.picker.is_some()
+                            {
+                                // Navigation overlays own focus and accept no composed text.
+                            } else if self.app.flow_input.is_some() {
+                                self.app.flow_push(&text);
+                            } else if let Some(search) = self.app.search.as_mut() {
+                                search.push(&text);
+                                self.app.refresh_search();
+                            } else if let Some(panel) = self.app.agent.as_mut() {
+                                if !panel.is_busy() {
+                                    panel.push(&text);
+                                }
+                            } else {
+                                let _ = self.app.write(text.as_bytes());
+                            }
                         }
                     }
                     winit::event::Ime::Preedit(text, _) => {
@@ -844,6 +869,16 @@ impl ApplicationHandler<UserEvent> for GpuState {
         if self.app.quit {
             event_loop.exit();
         }
+        let busy = self
+            .app
+            .agent
+            .as_ref()
+            .is_some_and(crate::panel::Panel::is_busy);
+        event_loop.set_control_flow(if busy {
+            ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(33))
+        } else {
+            ControlFlow::Wait
+        });
     }
 }
 
@@ -873,6 +908,7 @@ impl GpuState {
     /// Drains the messages the reader threads queued. Returns whether anything
     /// changed, so the caller can skip a redraw.
     fn pump(&mut self) -> bool {
+        self.app.poll_agent();
         // A scroll key split across reads waits at most one pump.
         let _ = self.app.flush_pending();
         let mut messages = Vec::new();
@@ -918,6 +954,47 @@ impl GpuState {
     }
 
     fn pointer_pressed(&mut self) {
+        if self.appearance.is_some() {
+            let row = ((self.pointer.1 - f64::from(MARGIN)) / f64::from(self.line_height)).floor();
+            let column =
+                ((self.pointer.0 - f64::from(MARGIN)) / f64::from(self.cell_width)).floor();
+            let mut preview = self.appearance.take().expect("appearance is open");
+            let compact = appearance_compact(&self.app);
+            let top_row = if compact { 0 } else { CHROME_HEIGHT };
+            let action_row = top_row + if compact { 4 } else { 11 };
+            let theme_row = top_row + if compact { 2 } else { 3 };
+            let font_row = theme_row + 1;
+            if column >= 2.0 && row == action_row as f64 {
+                if column < 11.0 {
+                    match preview.save(&self.config_path) {
+                        Ok(()) => {
+                            self.app.notice = "appearance saved".to_owned();
+                            return;
+                        }
+                        Err(error) => self.app.notice = format!("appearance: {error}"),
+                    }
+                } else if column < 23.0 {
+                    self.app.theme = preview.original_theme;
+                    self.set_font_size(preview.original_size);
+                    return;
+                }
+            } else if row == theme_row as f64 || row == font_row as f64 {
+                let field = usize::from(row == font_row as f64);
+                let line = &preview.lines()[field + 2];
+                let left = line.find('<').map(|at| at + 2);
+                let right = line.rfind('>').map(|at| at + 2);
+                if left.is_some_and(|at| column == at as f64)
+                    || right.is_some_and(|at| column == at as f64)
+                {
+                    preview.row = field;
+                    preview.adjust(right.is_some_and(|at| column == at as f64));
+                    self.app.theme = preview.theme();
+                    self.set_font_size(f32::from(preview.font_size));
+                }
+            }
+            self.appearance = Some(preview);
+            return;
+        }
         let top = f64::from(MARGIN);
         let toolbar_row = ((self.pointer.1 - top) / f64::from(self.line_height)).floor();
         let toolbar_column = ((self.pointer.0 - top) / f64::from(self.cell_width)).floor();
@@ -927,7 +1004,14 @@ impl GpuState {
             && toolbar_column >= 0.0
         {
             if let Some(command) = toolbar_action(toolbar_column as usize, self.app.dimensions.0) {
-                let _ = self.app.apply(command);
+                if command == app::Command::CycleTheme {
+                    self.appearance = Some(appearance::Appearance::new(
+                        self.app.theme,
+                        self.base_font_size,
+                    ));
+                } else {
+                    let _ = self.app.apply(command);
+                }
             }
             return;
         }
@@ -951,7 +1035,12 @@ impl GpuState {
             if column < PALETTE_COLUMN || screen_row < PALETTE_ROW + 1 {
                 return;
             }
-            let index = screen_row - PALETTE_ROW - 1;
+            let (start, count) = palette_range(&self.app);
+            let offset = screen_row - PALETTE_ROW - 1;
+            if offset >= count {
+                return;
+            }
+            let index = start + offset;
             if index >= PALETTE.len() {
                 return;
             }
@@ -1008,6 +1097,26 @@ impl GpuState {
         self.selection = Some(selection);
     }
 
+    fn set_font_size(&mut self, size: f32) {
+        self.base_font_size = size.clamp(8.0, 48.0);
+        let scale = self
+            .window
+            .as_ref()
+            .map_or(1.0, |window| window.scale_factor() as f32);
+        self.font_size = self.base_font_size * scale;
+        self.line_height = (self.base_font_size + 7.0) * scale;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.font_size = self.font_size;
+            renderer.cell_width =
+                measure_cell(&mut renderer.font_system, self.font_size, self.line_height);
+            self.cell_width = renderer.cell_width;
+        }
+        let (width, height) = self.surface;
+        self.apply_size(width, height);
+        self.selection = None;
+        self.request_redraw();
+    }
+
     fn on_key(&mut self, event: &winit::event::KeyEvent) {
         if event.state != ElementState::Pressed {
             return;
@@ -1015,6 +1124,58 @@ impl GpuState {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if self.appearance.is_some() {
+            let mut preview = self.appearance.take().expect("appearance is open");
+            match &event.logical_key {
+                WKey::Named(NamedKey::Escape) => {
+                    self.app.theme = preview.original_theme;
+                    self.set_font_size(preview.original_size);
+                    return;
+                }
+                WKey::Named(NamedKey::Enter) => match preview.save(&self.config_path) {
+                    Ok(()) => {
+                        self.app.notice = "appearance saved".to_owned();
+                        return;
+                    }
+                    Err(error) => self.app.notice = format!("appearance: {error}"),
+                },
+                WKey::Named(NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::Tab) => {
+                    preview.row = 1 - preview.row;
+                }
+                WKey::Named(NamedKey::ArrowLeft) => preview.adjust(false),
+                WKey::Named(NamedKey::ArrowRight) => preview.adjust(true),
+                _ => {}
+            }
+            self.app.theme = preview.theme();
+            self.set_font_size(f32::from(preview.font_size));
+            self.appearance = Some(preview);
+            return;
+        }
+        if ctrl && matches!(&event.logical_key, WKey::Character(text) if text.as_str() == ",") {
+            self.appearance = Some(appearance::Appearance::new(
+                self.app.theme,
+                self.base_font_size,
+            ));
+            return;
+        }
+        if ctrl
+            && !alt
+            && let WKey::Character(text) = &event.logical_key
+        {
+            let size = match text.as_str() {
+                "+" | "=" => Some(self.base_font_size + 1.0),
+                "-" => Some(self.base_font_size - 1.0),
+                "0" => Some(
+                    weft_config::Config::load(&self.config_path)
+                        .map_or(15.0, |config| f32::from(config.terminal.font_size)),
+                ),
+                _ => None,
+            };
+            if let Some(size) = size {
+                self.set_font_size(size);
+                return;
+            }
+        }
 
         if let Some(palette) = self.app.palette.as_mut() {
             match &event.logical_key {
@@ -1312,6 +1473,9 @@ impl GpuState {
 
     /// Reloads the theme when the configuration file changed on disk.
     fn reload_config(&mut self) {
+        if self.appearance.is_some() {
+            return;
+        }
         let stamp = std::fs::metadata(&self.config_path)
             .and_then(|metadata| metadata.modified())
             .ok();
@@ -1322,7 +1486,8 @@ impl GpuState {
         match weft_config::Config::load(&self.config_path) {
             Ok(config) => {
                 self.app.theme = theme::resolve_config(&config);
-                self.app.notice = "theme reloaded".to_owned();
+                self.set_font_size(f32::from(config.terminal.font_size));
+                self.app.notice = "appearance reloaded".to_owned();
             }
             Err(error) => self.app.notice = format!("config: {error}"),
         }
@@ -1463,6 +1628,43 @@ impl GpuState {
         }
         plan.runs.extend(search_runs(&self.app));
         plan.runs.extend(status_runs(&self.app));
+        if let Some(preview) = &self.appearance {
+            plan.runs.clear();
+            plan.lines.clear();
+            plan.panels.clear();
+            plan.cursor = None;
+            plan.preedit = None;
+            let compact = appearance_compact(&self.app);
+            let lines = appearance_lines(preview, compact);
+            let top_row = if compact { 0 } else { CHROME_HEIGHT };
+            let room = self.app.dimensions.0.saturating_sub(4).max(1);
+            let width = lines
+                .iter()
+                .map(|line| line.chars().count())
+                .max()
+                .unwrap_or(1)
+                .min(room);
+            draw_panel(
+                &mut plan,
+                cell,
+                (1, top_row),
+                (width + 2, lines.len() + 2),
+                theme,
+            );
+            for (index, line) in lines.iter().enumerate() {
+                plan.runs.push(Run {
+                    x: 2,
+                    y: top_row + 1 + index,
+                    text: line.chars().take(width).collect(),
+                    fg: theme.foreground,
+                    bg: theme.palette[0],
+                    bold: index == 0,
+                    italic: false,
+                    underline: false,
+                    strike: false,
+                });
+            }
+        }
         renderer.draw(theme, &plan, cell);
         self.app.notice.clear();
     }
@@ -1478,14 +1680,31 @@ enum UserEvent {
 fn tab_at_column(app: &App, column: usize) -> Option<usize> {
     tab_strip_runs(app, app.dimensions.0)
         .iter()
-        .position(|run| column >= run.x && column < run.x + run.text.chars().count())
+        .position(|run| column >= run.x && column < run.x + label_width(&run.text))
+        .map(|offset| tab_strip_start(app, app.dimensions.0) + offset)
+}
+
+fn appearance_compact(app: &App) -> bool {
+    app.dimensions.1 + CHROME_HEIGHT + STATUS_LINES < CHROME_HEIGHT + 13
+}
+
+fn appearance_lines(preview: &appearance::Appearance, compact: bool) -> Vec<String> {
+    let lines = preview.lines();
+    if compact {
+        [0, 2, 3, 10]
+            .into_iter()
+            .map(|index| lines[index].clone())
+            .collect()
+    } else {
+        lines
+    }
 }
 
 const TOOLBAR: [(&str, app::Command); 5] = [
     (" + Tab ", app::Command::NewTab),
     (" Split ", app::Command::SplitRight),
     (" History ", app::Command::ToggleSessions),
-    (" Theme ", app::Command::CycleTheme),
+    (" Appearance ", app::Command::CycleTheme),
     (" Assistant ", app::Command::Agent),
 ];
 
@@ -1538,16 +1757,54 @@ fn toolbar_runs(app: &App) -> Vec<Run> {
     runs
 }
 
+fn label_width(text: &str) -> usize {
+    text.chars().map(weft_term::grid::char_width).sum()
+}
+
+fn tab_label(tab: &app::Tab, room: usize) -> String {
+    let prefix = if tab.pinned { " * " } else { " " };
+    let mut label = prefix.to_owned();
+    let mut used = label_width(prefix);
+    for ch in tab.title.chars().filter(|ch| !ch.is_control()) {
+        let advance = weft_term::grid::char_width(ch);
+        if used + advance + 2 > room {
+            break;
+        }
+        label.push(ch);
+        used += advance;
+    }
+    label.push_str("  ");
+    label
+}
+
+fn tab_strip_start(app: &App, width: usize) -> usize {
+    let mut start = 0;
+    let mut used = 1;
+    for (index, tab) in app.tabs.iter().enumerate().take(app.active_tab + 1) {
+        let span = label_width(&tab_label(tab, width.saturating_sub(1).min(28)));
+        if used + span > width {
+            start = index;
+            used = 1;
+        }
+        used += span;
+    }
+    start
+}
+
 /// The tab strip across the top: ` 1:zsh 2:bash `, active tab inverted.
 fn tab_strip_runs(app: &App, width: usize) -> Vec<Run> {
     let theme = app.theme;
     let mut runs = Vec::new();
     let mut x = 1usize;
-    for (index, tab) in app.tabs.iter().enumerate() {
-        let title: String = tab.title.chars().take(24).collect();
-        let label = format!(" {}{}  ", if tab.pinned { "* " } else { "" }, title);
+    for (index, tab) in app
+        .tabs
+        .iter()
+        .enumerate()
+        .skip(tab_strip_start(app, width))
+    {
+        let label = tab_label(tab, width.saturating_sub(1).min(28));
         let active = index == app.active_tab;
-        let span = label.chars().count();
+        let span = label_width(&label);
         if x + span > width {
             break;
         }
@@ -1623,12 +1880,14 @@ fn palette_runs(app: &App) -> Vec<Run> {
         .max()
         .unwrap_or(12);
     let mut runs = Vec::with_capacity(labels.len());
-    for (index, label) in labels.iter().enumerate() {
+    let (start, count) = palette_range(app);
+    for (offset, label) in labels.iter().skip(start).take(count).enumerate() {
+        let index = start + offset;
         let selected = index == open.selected();
         let marker = if selected { ">" } else { " " };
         runs.push(Run {
             x: PALETTE_COLUMN,
-            y: PALETTE_ROW + 1 + index,
+            y: PALETTE_ROW + 1 + offset,
             text: format!(" {marker} {label:<widest$} "),
             fg: if selected {
                 theme.background
@@ -1696,6 +1955,16 @@ fn sidebar_runs(app: &App, cell: (f32, f32)) -> Vec<Run> {
     runs
 }
 
+fn palette_range(app: &App) -> (usize, usize) {
+    let height = app.dimensions.1 + CHROME_HEIGHT + STATUS_LINES;
+    let count = height
+        .saturating_sub(PALETTE_ROW + 2)
+        .max(1)
+        .min(PALETTE.len());
+    let selected = app.palette.as_ref().map_or(0, app::Palette::selected);
+    (selected.saturating_sub(count - 1), count)
+}
+
 /// Box that surrounds the palette, in cells.
 fn palette_box(app: &App) -> Option<PaletteBox> {
     app.palette.as_ref()?;
@@ -1708,7 +1977,7 @@ fn palette_box(app: &App) -> Option<PaletteBox> {
         column: PALETTE_COLUMN - 1,
         row: PALETTE_ROW,
         width: widest + 6,
-        height: PALETTE.len() + 2,
+        height: palette_range(app).1 + 2,
     })
 }
 
@@ -1749,9 +2018,9 @@ fn draw_panel(
 /// Lines and selected row of whichever overlay is open.
 fn overlay_parts(app: &App) -> Option<(Vec<String>, Option<usize>)> {
     if app.picker.is_some() {
-        let mut lines = vec![" workflows".to_owned()];
+        let mut lines = vec![format!(" {}", app.picker_title())];
         lines.extend(app.picker_labels());
-        lines.push(" Up/Down choose | Enter run | Esc close".to_owned());
+        lines.push(" Up/Down choose | Enter open | Esc close".to_owned());
         return Some((lines, Some(app.picker_selected() + 1)));
     }
     if app.flow_input.is_some() {
@@ -1941,10 +2210,12 @@ pub fn run(show_fps: bool) -> io::Result<()> {
     let mut state = GpuState {
         window: None,
         app,
+        appearance: None,
         pending,
         renderer: None,
-        font_size: 15.0,
-        line_height: 22.0,
+        font_size: f32::from(config.terminal.font_size),
+        base_font_size: f32::from(config.terminal.font_size),
+        line_height: f32::from(config.terminal.font_size) + 7.0,
         cell_width: 9.0,
         surface: (900, 560),
         modifiers: ModifiersState::default(),
@@ -1969,6 +2240,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn toolbar_actions_match_the_visible_buttons() {
+        assert_eq!(toolbar_action(0, 80), None);
+        assert_eq!(toolbar_action(8, 80), Some(app::Command::NewTab));
+        assert_eq!(toolbar_action(15, 80), None);
+        assert_eq!(toolbar_action(16, 80), Some(app::Command::SplitRight));
+        assert_eq!(toolbar_action(8, 10), None);
+    }
+
+    #[test]
     fn tab_hits_follow_labels_and_ignore_clipped_tabs() {
         let (mut app, _receiver) = App::new_with_layout(
             &crate::platform::default_shell(),
@@ -1985,6 +2265,16 @@ mod tests {
         assert_eq!(tab_at_column(&app, runs[1].x), Some(1));
         app.resize((runs[1].x, 24));
         assert_eq!(tab_at_column(&app, runs[1].x), None);
+        app.resize((80, 8));
+        let mut palette = app::Palette::new();
+        palette.select(PALETTE.len() - 1);
+        app.palette = Some(palette);
+        let (start, count) = palette_range(&app);
+        assert_eq!(start + count, PALETTE.len());
+        let rows = palette_runs(&app);
+        assert_eq!(rows.len(), count);
+        assert!(rows.last().expect("last action").text.contains("Quit"));
+        assert!(rows.last().expect("last row").y < 8 + CHROME_HEIGHT + STATUS_LINES);
     }
     use weft_term::vt::Terminal;
 
