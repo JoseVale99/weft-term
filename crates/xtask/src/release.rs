@@ -417,6 +417,8 @@ fn sha256(path: &Path) -> io::Result<String> {
     })?;
     let text = String::from_utf8_lossy(&output.stdout);
     let digest = text.split_whitespace().next().unwrap_or_default();
+    // GNU sha256sum prefixes the line with a backslash when it escapes the filename.
+    let digest = digest.strip_prefix('\\').unwrap_or(digest);
     if digest.len() != 64 {
         return Err(io::Error::other(format!("no sha256 tool: {text}")));
     }
@@ -522,13 +524,18 @@ mod tests {
     }
 
     #[test]
-    fn a_digest_has_64_hex_digits() {
+    fn a_digest_matches_even_when_the_path_contains_backslashes() {
         let path = std::env::temp_dir().join(format!("weft-sha-{}", std::process::id()));
+        // On Unix, put a backslash in the filename to exercise GNU escaping too.
+        #[cfg(unix)]
+        let path = path.with_extension("back\\slash");
         fs::write(&path, b"weft").expect("write");
-        let digest = sha256(&path).expect("digest");
+        let digest = sha256(&path);
         let _ = fs::remove_file(&path);
-        assert_eq!(digest.len(), 64, "{digest}");
-        assert!(digest.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            digest.expect("digest"),
+            "e627e2237f44543d8b79e2772a7cc79f6c8d0ea2854eef84f69fbef586339c91"
+        );
     }
 
     #[test]
