@@ -245,6 +245,7 @@ pub struct Pane {
 pub struct Tab {
     pub id: usize,
     pub title: String,
+    pub pinned: bool,
     pub panes: Vec<Pane>,
     pub focus: usize,
     pub tree: SplitTree,
@@ -276,6 +277,7 @@ impl Tab {
 pub enum Command {
     NewTab,
     NextTab,
+    TogglePinTab,
     CloseTab,
     SplitDown,
     SplitRight,
@@ -295,7 +297,7 @@ pub enum Command {
 }
 
 /// Palette entries, in display order.
-pub const PALETTE: [(&str, Command); 18] = [
+pub const PALETTE: [(&str, Command); 19] = [
     ("New tab (Ctrl-Shift-T)", Command::NewTab),
     ("Next tab", Command::NextTab),
     ("Close tab (Ctrl-Shift-X)", Command::CloseTab),
@@ -313,6 +315,7 @@ pub const PALETTE: [(&str, Command); 18] = [
     ("Workflows", Command::Workflows),
     ("Find in scrollback (Ctrl-Shift-F)", Command::Find),
     ("Assistant (Ctrl-Shift-A)", Command::Agent),
+    ("Pin / unpin tab", Command::TogglePinTab),
     ("Quit weft (Ctrl-Shift-Q)", Command::Quit),
 ];
 
@@ -452,6 +455,7 @@ impl App {
             None => vec![Tab {
                 id: 0,
                 title: shell_title(shell),
+                pinned: false,
                 panes: vec![spawn_pane(
                     0,
                     0,
@@ -617,7 +621,14 @@ impl App {
         self.tabs
             .iter()
             .enumerate()
-            .map(|(index, tab)| format!("{}:{}", index + 1, tab.title))
+            .map(|(index, tab)| {
+                format!(
+                    "{}:{}{}",
+                    index + 1,
+                    if tab.pinned { "[pin] " } else { "" },
+                    tab.title
+                )
+            })
             .collect()
     }
 
@@ -988,6 +999,7 @@ impl App {
                         1 => None,
                         _ => Some(tab.tree.encode()),
                     },
+                    pinned: tab.pinned,
                     zoomed: tab.zoomed,
                 }
             })
@@ -1409,6 +1421,7 @@ impl App {
                         self.tabs.push(Tab {
                             id: self.next_tab,
                             title: shell_title(&self.shell),
+                            pinned: false,
                             panes: vec![pane],
                             focus: pane_id,
                             tree: SplitTree::new(pane_id),
@@ -1421,6 +1434,17 @@ impl App {
                     }
                     Err(error) => self.notice = format!("could not open tab: {error}"),
                 }
+            }
+            Command::TogglePinTab => {
+                let id = self.tab().id;
+                self.tab_mut().pinned = !self.tab().pinned;
+                self.tabs.sort_by_key(|tab| !tab.pinned);
+                self.active_tab = self
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.id == id)
+                    .expect("the focused tab survives reordering");
+                self.save_layout();
             }
             Command::NextTab => {
                 if !self.tabs.is_empty() {
@@ -1678,6 +1702,7 @@ fn spawn_layout(
         tabs.push(Tab {
             id: tabs.len(),
             title: shell_title(shell),
+            pinned: entry.pinned,
             panes,
             focus,
             tree,
@@ -1903,6 +1928,7 @@ mod tests {
         let tab = Tab {
             id: 0,
             title: "zsh".to_owned(),
+            pinned: false,
             panes: Vec::new(),
             focus: 3,
             tree,
@@ -1931,11 +1957,13 @@ mod tests {
         let layout = SavedLayout {
             tabs: vec![
                 LayoutPane {
+                    pinned: false,
                     cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
                     layout: Some(tree.encode()),
                     zoomed: false,
                 },
                 LayoutPane {
+                    pinned: false,
                     cwd: None,
                     layout: None,
                     zoomed: true,
@@ -1972,10 +2000,50 @@ mod tests {
     }
 
     #[test]
+    fn pinning_moves_the_tab_without_changing_focus_and_survives_restart() {
+        let (mut app, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            crate::theme::resolve("weft-dark"),
+            None,
+        )
+        .expect("shell");
+        app.apply(Command::NewTab).expect("new tab");
+        let focused = app.tab().id;
+        app.apply(Command::TogglePinTab).expect("pin");
+        assert_eq!(app.active_tab, 0);
+        assert_eq!(app.tab().id, focused);
+        assert!(app.tab_labels()[0].contains("[pin]"));
+        let saved = app.capture_layout();
+        let decoded = SavedLayout::decode(&saved.encode()).expect("decode");
+        let (mut restored, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            crate::theme::resolve("weft-dark"),
+            Some(decoded),
+        )
+        .expect("restore");
+        assert!(restored.tabs[0].pinned);
+        restored.apply(Command::TogglePinTab).expect("unpin");
+        assert!(!restored.tab().pinned);
+        assert!(!restored.capture_layout().tabs[0].pinned);
+    }
+
+    #[test]
+    fn layouts_from_before_pinning_still_open() {
+        let layout = SavedLayout::decode(
+            r#"{"tabs":[{"cwd":null,"layout":null,"zoomed":false}],"focus":0,"sidebar":false}"#,
+        )
+        .expect("legacy layout");
+        assert!(!layout.tabs[0].pinned);
+    }
+
+    #[test]
     fn a_saved_layout_without_panes_falls_back_to_one_tab() {
         let theme = crate::theme::resolve("weft-dark");
         let saved = SavedLayout {
             tabs: vec![LayoutPane {
+                pinned: false,
                 cwd: None,
                 layout: Some("not a layout".to_owned()),
                 zoomed: false,

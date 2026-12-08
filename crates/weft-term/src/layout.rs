@@ -288,6 +288,9 @@ impl WindowLayout {
 /// panes are drawn, only where each shell was and how the tab was split.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LayoutPane {
+    /// Whether the tab stays at the beginning of the tab strip.
+    #[serde(default)]
+    pub pinned: bool,
     /// Directory the shell starts in, when the tab had already left the one the
     /// terminal opened in.
     pub cwd: Option<String>,
