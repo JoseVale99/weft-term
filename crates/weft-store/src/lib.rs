@@ -291,6 +291,19 @@ impl Store {
         )
     }
 
+    /// Saves the window layout that the next run opens with.
+    ///
+    /// The record itself belongs to `weft-term`, which owns its encoding; the
+    /// store only keeps the bytes.
+    pub fn save_layout(&self, record: &str) -> io::Result<()> {
+        db::save(&self.database, db::LAYOUT, "window", record)
+    }
+
+    /// The layout of the previous run, if one was saved.
+    pub fn layout(&self) -> io::Result<Option<String>> {
+        db::get(&self.database, db::LAYOUT, "window")
+    }
+
     /// Every saved workflow, ordered by name.
     pub fn workflows(&self) -> io::Result<Vec<WorkflowRecord>> {
         let records = db::all(&self.database, db::WORKFLOWS)?;
@@ -467,6 +480,38 @@ fn decode(field: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_window_leaves_the_database_where_it_is() {
+        let (store, root) = store("second-window");
+        store.append_history("kept").expect("write");
+        // redb allows one writer at a time: the second window has to run
+        // without a store, and the first one's file must stay untouched.
+        let error = Store::open(&root).expect_err("second open");
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+        assert!(root.join("weft.redb").exists());
+        let set_aside = fs::read_dir(&root)
+            .expect("dir")
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains(".broken"));
+        assert!(!set_aside, "the database of the first window was set aside");
+        assert_eq!(store.load_history(10).expect("read"), ["kept".to_owned()]);
+        drop(store);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_window_layout_survives_a_restart() {
+        let (store, root) = store("layout");
+        assert!(store.layout().expect("read").is_none());
+        store.save_layout("{\"focus\":1}").expect("save");
+        drop(store);
+        let reopened = Store::open(&root).expect("reopen");
+        assert_eq!(
+            reopened.layout().expect("read").as_deref(),
+            Some("{\"focus\":1}")
+        );
+    }
 
     fn store(name: &str) -> (Store, PathBuf) {
         let root = env::temp_dir().join(format!("weft-store-{}-{name}", std::process::id()));

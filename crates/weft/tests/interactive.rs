@@ -4,6 +4,7 @@
 #![cfg(unix)]
 
 use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +31,40 @@ fn collect(receiver: &mpsc::Receiver<Vec<u8>>, all: &mut String, limit: Duration
     }
 }
 
+/// Closes the focused pane, then any pane left open.
+///
+/// A shell swallows what arrives before its first prompt (a login profile can
+/// take seconds), so a fixed sleep is not enough and a press the shell eats is
+/// not visible anywhere. The pause gives each prompt time to appear before the
+/// `exit` that closes it: the panes close in the order they were spawned.
+fn close_panes(session: &mut Session, panes: usize) {
+    for _ in 0..panes {
+        thread::sleep(Duration::from_millis(1500));
+        session.write(b"exit\r").expect("write exit");
+    }
+}
+
+/// Starts the TUI against an empty, per-process data directory.
+///
+/// The front-end persists the window layout in the store and restores it on
+/// the next run; without isolation, parallel tests would reopen one
+/// another's tabs and panes. Each call gets a fresh directory so every test
+/// starts from the documented single-tab window.
+fn spawn_tui(cols: usize, rows: usize) -> Session {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let index = NEXT.fetch_add(1, Ordering::SeqCst);
+    let root =
+        std::env::temp_dir().join(format!("weft-interactive-{}-{index}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("data dir");
+    let stamp = [("WEFT_DATA_DIR", root.to_string_lossy().into_owned())]
+        .into_iter()
+        .collect::<Vec<_>>();
+    // Session exposes spawn_stamped taking &[( &str, String )]; use it.
+    Session::spawn_stamped(env!("CARGO_BIN_EXE_weft"), &["tui"], cols, rows, &stamp)
+        .expect("start weft")
+}
+
 /// The last frame of a paint buffer: the TUI opens each one with a
 /// synchronized-update header, so the text after the last header is what the
 /// screen currently shows.
@@ -40,8 +75,7 @@ fn last_frame(text: &str) -> String {
 
 #[test]
 fn interactive_terminal_runs_a_command_and_exits() {
-    let mut session =
-        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
+    let mut session = spawn_tui(80, 24);
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
@@ -76,7 +110,7 @@ fn interactive_terminal_runs_a_command_and_exits() {
     }
     assert!(seen, "command output not found; terminal said:\n{output}");
 
-    session.write(b"exit\r").expect("write exit");
+    close_panes(&mut session, 1);
     let mut exited = false;
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -91,8 +125,7 @@ fn interactive_terminal_runs_a_command_and_exits() {
 
 #[test]
 fn the_palette_opens_a_second_tab() {
-    let mut session =
-        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
+    let mut session = spawn_tui(80, 24);
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
@@ -133,12 +166,8 @@ fn the_palette_opens_a_second_tab() {
         "command did not run in the new tab; terminal said:\n{output}"
     );
 
-    thread::sleep(Duration::from_millis(500));
-
     // Close the new tab, then the original one.
-    session.write(b"exit\r").expect("exit new tab");
-    thread::sleep(Duration::from_millis(500));
-    session.write(b"exit\r").expect("exit first tab");
+    close_panes(&mut session, 2);
 
     let mut exited = false;
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -153,76 +182,8 @@ fn the_palette_opens_a_second_tab() {
 }
 
 #[test]
-fn a_pane_splits_and_runs_a_command() {
-    let mut session =
-        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
-
-    let mut master = session.try_clone_master().expect("clone master");
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut buffer = [0u8; 8192];
-        loop {
-            match master.read(&mut buffer) {
-                Ok(0) | Err(_) => return,
-                Ok(count) => {
-                    if sender.send(buffer[..count].to_vec()).is_err() {
-                        return;
-                    }
-                }
-            }
-        }
-    });
-
-    let mut output = String::new();
-    collect(&receiver, &mut output, Duration::from_secs(2));
-
-    // F1, then move from "New tab" down to "Split pane" and choose it.
-    session.write(b"\x1bOP").expect("open palette");
-    thread::sleep(Duration::from_millis(300));
-    session
-        .write(b"\x1b[B\x1b[B\x1b[B\r")
-        .expect("choose split pane");
-    thread::sleep(Duration::from_millis(600));
-
-    session
-        .write(b"printf '\\x34\\x34-split\\n'\r")
-        .expect("write command");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut seen = false;
-    while Instant::now() < deadline && !seen {
-        collect(&receiver, &mut output, Duration::from_millis(200));
-        seen = output.contains("44-split");
-    }
-    assert!(
-        seen,
-        "command did not run in the split pane; terminal said:\n{output}"
-    );
-
-    // Close the split pane, then the remaining one.
-    thread::sleep(Duration::from_millis(500));
-    session.write(b"exit\r").expect("exit split pane");
-    thread::sleep(Duration::from_millis(600));
-    session.write(b"exit\r").expect("exit remaining pane");
-
-    let mut exited = false;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if matches!(session.try_wait(), Ok(Some(_))) {
-            exited = true;
-            break;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        exited,
-        "split session did not exit; terminal said:\n{output}"
-    );
-}
-
-#[test]
 fn a_pane_splits_to_the_right_and_runs_a_command() {
-    let mut session =
-        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
+    let mut session = spawn_tui(80, 24);
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
@@ -266,7 +227,7 @@ fn a_pane_splits_to_the_right_and_runs_a_command() {
     );
 
     thread::sleep(Duration::from_millis(500));
-    session.write(b"exit\r").expect("exit right pane");
+    close_panes(&mut session, 1);
     thread::sleep(Duration::from_millis(600));
     session.write(b"exit\r").expect("exit left pane");
 
@@ -287,8 +248,7 @@ fn a_pane_splits_to_the_right_and_runs_a_command() {
 
 #[test]
 fn panes_mix_vertical_and_horizontal_splits() {
-    let mut session =
-        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
+    let mut session = spawn_tui(80, 24);
 
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
@@ -481,8 +441,7 @@ fn resident_kb(pid: u32) -> Option<u64> {
 fn the_viewport_scrolls_back_and_returns_to_live_output() {
     // A tall pane makes the shell push lines into the history of a full screen
     // (a line is only saved once the whole screen has scrolled).
-    let mut session =
-        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 120).expect("start weft");
+    let mut session = spawn_tui(80, 120);
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -559,8 +518,7 @@ fn the_viewport_scrolls_back_and_returns_to_live_output() {
 fn the_search_finds_scrolled_output_and_keeps_the_query_off_the_shell() {
     // The search reads the viewport, so the pane has to be full enough to have
     // history; the shell prints well past what fits on screen.
-    let mut session =
-        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 80, 24).expect("start weft");
+    let mut session = spawn_tui(80, 24);
     let mut master = session.try_clone_master().expect("clone master");
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -629,8 +587,7 @@ fn the_search_finds_scrolled_output_and_keeps_the_query_off_the_shell() {
 
 #[test]
 fn idle_interface_stays_under_the_memory_budget() {
-    let mut session =
-        Session::spawn(env!("CARGO_BIN_EXE_weft"), &["tui"], 120, 40).expect("start weft");
+    let mut session = spawn_tui(120, 40);
     // One second is enough for the shell to print its prompt and for the
     // front-end to paint it; the peak seen by then is what the profile quotes.
     thread::sleep(Duration::from_millis(1_500));

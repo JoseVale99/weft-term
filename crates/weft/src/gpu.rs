@@ -1766,10 +1766,24 @@ pub fn run(show_fps: bool) -> io::Result<()> {
         .clone()
         .filter(|shell| !shell.trim().is_empty())
         .unwrap_or_else(crate::platform::default_shell);
-    let (mut app, receiver) = App::new(&shell, (80, 22), theme)?;
+
     let store = weft_store::Store::open_default()
         .map(|store| store.with_limits(config.store.history_limit, config.store.session_limit))
         .ok();
+    // The previous run left a layout and a directory; both are hints, so a
+    // store that cannot be read only costs the user a fresh window.
+    let saved = store
+        .as_ref()
+        .and_then(|store| store.layout().ok())
+        .flatten()
+        .and_then(|record| weft_term::layout::WindowLayout::decode(&record));
+    let (mut app, receiver) = match App::new_with_layout(&shell, (80, 22), theme, saved) {
+        Ok(opened) => opened,
+        Err(error) => {
+            eprintln!("weft: could not start the shell: {error}");
+            App::new(&shell, (80, 22), theme)?
+        }
+    };
     if let Some(store) = &store {
         app.set_sessions(
             store
@@ -1790,6 +1804,10 @@ pub fn run(show_fps: bool) -> io::Result<()> {
         let _ = std::env::set_current_dir(&directory);
     }
     app.set_store(store);
+    if let Some(focus) = app.saved_focus() {
+        app.focus_saved_tab(focus);
+    }
+    app.restore_sidebar();
     app.set_flows(crate::load_flows());
     let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let event_loop = EventLoop::<UserEvent>::with_user_event()

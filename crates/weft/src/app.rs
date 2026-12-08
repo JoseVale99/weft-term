@@ -11,7 +11,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use weft_term::layout::{Layout, Orientation, Rect, SplitTree};
+use weft_term::layout::{
+    Layout, LayoutPane, Orientation, Rect, SplitTree, WindowLayout as SavedLayout,
+};
 use weft_term::{BlockState, Session, Terminal};
 
 use crate::keys::{Decoder, Key};
@@ -433,17 +435,43 @@ impl App {
         dimensions: (usize, usize),
         theme: &'static Theme,
     ) -> io::Result<(Self, Receiver<Message>)> {
+        Self::new_with_layout(shell, dimensions, theme, None)
+    }
+
+    /// Opens the terminal with the layout of the previous run, or with a
+    /// single tab when there is none.
+    pub fn new_with_layout(
+        shell: &str,
+        dimensions: (usize, usize),
+        theme: &'static Theme,
+        layout: Option<SavedLayout>,
+    ) -> io::Result<(Self, Receiver<Message>)> {
         let (sender, receiver) = mpsc::channel();
-        let pane = spawn_pane(0, 0, shell, dimensions.0, dimensions.1, &sender)?;
-        let focus = pane.id;
-        let tabs = vec![Tab {
-            id: 0,
-            title: shell_title(shell),
-            panes: vec![pane],
-            focus,
-            tree: SplitTree::new(focus),
-            zoomed: false,
-        }];
+        let tabs = match layout {
+            Some(layout) => spawn_layout(shell, dimensions, &sender, layout)?,
+            None => vec![Tab {
+                id: 0,
+                title: shell_title(shell),
+                panes: vec![spawn_pane(
+                    0,
+                    0,
+                    shell,
+                    dimensions.0,
+                    dimensions.1,
+                    &sender,
+                )?],
+                focus: 0,
+                tree: SplitTree::new(0),
+                zoomed: false,
+            }],
+        };
+        let next_tab = tabs.len();
+        let next_pane = tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter())
+            .map(|pane| pane.id + 1)
+            .max()
+            .unwrap_or(1);
         let app = Self {
             tabs,
             active_tab: 0,
@@ -462,8 +490,8 @@ impl App {
             store: None,
             pending: Vec::new(),
             shell: shell.to_owned(),
-            next_tab: 1,
-            next_pane: 1,
+            next_tab,
+            next_pane,
             sender,
         };
         Ok((app, receiver))
@@ -902,6 +930,83 @@ impl App {
         self.store = store;
     }
 
+    /// Focuses a tab the saved layout named, if it still exists.
+    pub fn focus_saved_tab(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.active_tab = index;
+        }
+    }
+
+    /// The tab the saved layout says was focused, when this window is still the
+    /// one it was saved for.
+    pub fn saved_focus(&self) -> Option<usize> {
+        self.store
+            .as_ref()
+            .and_then(|store| store.layout().ok())
+            .flatten()
+            .and_then(|record| SavedLayout::decode(&record))
+            .map(|layout| layout.focus)
+    }
+
+    /// Reopens the sessions sidebar when the previous run left it open and
+    /// there is something to show there.
+    pub fn restore_sidebar(&mut self) {
+        let open = self
+            .store
+            .as_ref()
+            .and_then(|store| store.layout().ok())
+            .flatten()
+            .and_then(|record| SavedLayout::decode(&record))
+            .is_some_and(|layout| layout.sidebar);
+        if open && self.sidebar.is_none() && !self.sessions.is_empty() {
+            self.sidebar = Some(Sidebar::new(self.sessions.clone()));
+            let area = self.area();
+            for tab in &mut self.tabs {
+                resize_tab(tab, area);
+            }
+        }
+    }
+
+    /// Everything the next start needs to rebuild the window: one entry per
+    /// tab with its split tree and its directory, plus what was focused.
+    fn capture_layout(&self) -> SavedLayout {
+        // The directory is only worth saving when it is not the one the next
+        // start gets anyway.
+        let current = std::env::current_dir().ok();
+        let here = current.as_deref().and_then(Path::to_str);
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let directory = tab
+                    .panes
+                    .first()
+                    .and_then(|pane| shell_directory(&pane.terminal));
+                LayoutPane {
+                    cwd: directory.filter(|directory| Some(directory.as_str()) != here),
+                    layout: match tab.tree.leaves().len() {
+                        1 => None,
+                        _ => Some(tab.tree.encode()),
+                    },
+                    zoomed: tab.zoomed,
+                }
+            })
+            .collect();
+        SavedLayout {
+            tabs,
+            focus: self.active_tab,
+            sidebar: self.sidebar.is_some(),
+        }
+    }
+
+    /// Saves the window layout. A store that cannot write it is not worth
+    /// interrupting the user: the layout is a convenience, not their output.
+    pub fn save_layout(&self) {
+        if let Some(store) = &self.store {
+            let _ = store.save_layout(&self.capture_layout().encode());
+        }
+    }
+
     /// Visible scrollback of the focused pane, as plain text.
     pub fn scrollback_text(&self) -> String {
         let Some(pane) = self.focused() else {
@@ -1312,6 +1417,7 @@ impl App {
                         self.active_tab = self.tabs.len() - 1;
                         self.next_tab += 1;
                         self.next_pane += 1;
+                        self.save_layout();
                     }
                     Err(error) => self.notice = format!("could not open tab: {error}"),
                 }
@@ -1320,12 +1426,15 @@ impl App {
                 if !self.tabs.is_empty() {
                     self.active_tab = (self.active_tab + 1) % self.tabs.len();
                 }
+                self.save_layout();
             }
             Command::CloseTab => {
                 let id = self.tabs[self.active_tab].id;
                 if remove_tab(&mut self.tabs, id, &mut self.active_tab) {
                     self.quit = true;
+                    return Ok(());
                 }
+                self.save_layout();
             }
             Command::SplitDown | Command::SplitRight => {
                 let orientation = if matches!(command, Command::SplitDown) {
@@ -1351,6 +1460,7 @@ impl App {
                     if remove_tab(&mut self.tabs, tab_id, &mut self.active_tab) {
                         self.quit = true;
                     }
+                    self.save_layout();
                     return Ok(());
                 }
                 let area = self.area();
@@ -1361,6 +1471,7 @@ impl App {
                 tab.panes.retain(|found| found.id != pane);
                 tab.focus = next;
                 resize_tab(tab, area);
+                self.save_layout();
             }
             Command::GrowPane | Command::ShrinkPane => {
                 let delta = if matches!(command, Command::GrowPane) {
@@ -1372,6 +1483,7 @@ impl App {
                 let tab = self.tab_mut();
                 if tab.tree.resize(tab.focus, delta) {
                     resize_tab(tab, area);
+                    self.save_layout();
                 } else {
                     self.notice = "no split to resize".to_owned();
                 }
@@ -1401,6 +1513,7 @@ impl App {
                 } else {
                     self.sidebar = Some(Sidebar::new(self.sessions.clone()));
                 }
+                self.save_layout();
                 let area = self.area();
                 for tab in &mut self.tabs {
                     resize_tab(tab, area);
@@ -1410,6 +1523,7 @@ impl App {
                 self.tab_mut().zoomed = !self.tab().zoomed;
                 let area = self.area();
                 resize_tab(self.tab_mut(), area);
+                self.save_layout();
             }
             Command::Agent => self.toggle_agent(),
             Command::Workflows => {
@@ -1469,6 +1583,7 @@ impl App {
         self.next_pane += 1;
         let area = self.area();
         resize_tab(self.tab_mut(), area);
+        self.save_layout();
         Ok(())
     }
 
@@ -1510,6 +1625,71 @@ fn session_stamp() -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis());
     format!("{}-{stamp}", std::process::id())
+}
+
+/// Spawns the shells of a saved layout, one per pane of its split trees.
+///
+/// Panes whose shell will not start are dropped from the tree instead of the
+/// whole layout failing: a terminal that opens is worth more than a perfect
+/// one. Returns a single tab when nothing at all could be restored.
+fn spawn_layout(
+    shell: &str,
+    dimensions: (usize, usize),
+    sender: &Sender<Message>,
+    saved: SavedLayout,
+) -> io::Result<Vec<Tab>> {
+    let mut tabs = Vec::new();
+    for (index, entry) in saved.tabs.iter().enumerate() {
+        let tree = entry.layout.as_deref().and_then(SplitTree::decode);
+        let directory = entry.cwd.as_deref().map(Path::new);
+        let leaves = tree.as_ref().map(SplitTree::leaves).unwrap_or_default();
+        let ids = if leaves.is_empty() { vec![0] } else { leaves };
+        let mut panes = Vec::new();
+        for id in ids {
+            let Ok(mut pane) = spawn_pane(id, index, shell, dimensions.0, dimensions.1, sender)
+            else {
+                continue;
+            };
+            if let Some(directory) = directory {
+                let command = format!("cd -- {}\r", shell_quote(&directory.to_string_lossy()));
+                let _ = pane.session.write(command.as_bytes());
+            }
+            panes.push(pane);
+        }
+        let Some(first) = panes.first() else {
+            continue;
+        };
+        let focus = first.id;
+        let tree = match tree {
+            Some(tree) => {
+                let mut kept = tree.clone();
+                for id in tree.leaves() {
+                    if !panes.iter().any(|pane| pane.id == id) {
+                        kept.remove(id);
+                    }
+                }
+                if !kept.contains(focus) {
+                    kept = SplitTree::new(focus);
+                }
+                kept
+            }
+            None => SplitTree::new(focus),
+        };
+        tabs.push(Tab {
+            id: tabs.len(),
+            title: shell_title(shell),
+            panes,
+            focus,
+            tree,
+            zoomed: entry.zoomed,
+        });
+    }
+    if tabs.is_empty() {
+        return Err(io::Error::other(
+            "no shell could be started for the saved layout",
+        ));
+    }
+    Ok(tabs)
 }
 
 fn spawn_pane(
@@ -1635,6 +1815,17 @@ fn remove_pane(
     false
 }
 
+/// The directory the shell reported with OSC 7, if it reported one.
+fn shell_directory(terminal: &Terminal) -> Option<String> {
+    let cwd = terminal.blocks.current().map(|block| &block.cwd);
+    cwd.filter(|cwd| !cwd.is_empty()).cloned()
+}
+
+/// Quotes a path the way a POSIX shell reads it back as one word.
+fn shell_quote(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
 fn shell_title(shell: &str) -> String {
     Path::new(shell)
         .file_name()
@@ -1723,6 +1914,81 @@ mod tests {
     }
 
     /// Feeds the pane output the way the PTY reader does.
+    /// A store under the temporary directory, removed every time so two runs
+    /// never see each other's layouts.
+    fn store(name: &str) -> (weft_store::Store, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("weft-layout-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        (weft_store::Store::open(&root).expect("store"), root)
+    }
+
+    #[test]
+    fn the_saved_layout_opens_the_same_tabs_on_the_next_run() {
+        let theme = crate::theme::resolve("weft-dark");
+        let (saved, root) = store("roundtrip");
+        let mut tree = SplitTree::new(1);
+        tree.split(1, 2, Orientation::SideBySide);
+        let layout = SavedLayout {
+            tabs: vec![
+                LayoutPane {
+                    cwd: Some("/tmp".to_owned()),
+                    layout: Some(tree.encode()),
+                    zoomed: false,
+                },
+                LayoutPane {
+                    cwd: None,
+                    layout: None,
+                    zoomed: true,
+                },
+            ],
+            focus: 1,
+            sidebar: false,
+        };
+        saved.save_layout(&layout.encode()).expect("save");
+        drop(saved);
+
+        let reopened = weft_store::Store::open(&root).expect("reopen");
+        let read = reopened
+            .layout()
+            .expect("read")
+            .and_then(|record| SavedLayout::decode(&record));
+        let (mut app, _receiver) =
+            App::new_with_layout("/bin/sh", (80, 24), theme, read).expect("shell");
+        app.set_store(Some(reopened));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.saved_focus(), Some(1));
+        app.focus_saved_tab(1);
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tabs[0].tree.leaves(), [1, 2]);
+        assert!(app.tabs[0].tree.contains(app.tabs[0].focus));
+        assert!(app.tabs[1].zoomed);
+        // The split survived, so the next save keeps the same shape.
+        let recaptured = app.capture_layout();
+        assert_eq!(recaptured.tabs.len(), 2);
+        assert_eq!(recaptured.focus, 1);
+        assert!(recaptured.tabs[0].layout.is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_saved_layout_without_panes_falls_back_to_one_tab() {
+        let theme = crate::theme::resolve("weft-dark");
+        let saved = SavedLayout {
+            tabs: vec![LayoutPane {
+                cwd: None,
+                layout: Some("not a layout".to_owned()),
+                zoomed: false,
+            }],
+            focus: 0,
+            sidebar: false,
+        };
+        let (app, _receiver) =
+            App::new_with_layout("/bin/sh", (80, 24), theme, Some(saved)).expect("shell");
+        // Unreadable data is not allowed to lose the terminal: one tab at least.
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].tree.leaves().len(), 1);
+    }
+
     fn feed_output(app: &mut App, text: &str) {
         let (tab, pane) = (app.active_tab, app.tab().focus);
         app.handle_output(tab, pane, text.as_bytes())

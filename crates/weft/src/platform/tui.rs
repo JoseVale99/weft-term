@@ -34,10 +34,23 @@ pub fn run() -> io::Result<()> {
     let (cols, rows) = crate::platform::window_size().unwrap_or((80, 24));
     let dimensions = (cols, rows.saturating_sub(STATUS_HEIGHT).max(1));
 
-    let (mut app, receiver) = App::new(&shell, dimensions, theme)?;
     let store = weft_store::Store::open_default()
         .map(|store| store.with_limits(config.store.history_limit, config.store.session_limit))
         .ok();
+    // The previous run left a layout and a directory; both are hints, so a
+    // store that cannot be read only costs the user a fresh window.
+    let saved = store
+        .as_ref()
+        .and_then(|store| store.layout().ok())
+        .flatten()
+        .and_then(|record| weft_term::layout::WindowLayout::decode(&record));
+    let (mut app, receiver) = match App::new_with_layout(&shell, dimensions, theme, saved) {
+        Ok(opened) => opened,
+        Err(error) => {
+            eprintln!("weft: could not start the shell: {error}");
+            App::new(&shell, dimensions, theme)?
+        }
+    };
     if let Some(store) = &store {
         app.set_sessions(
             store
@@ -58,6 +71,10 @@ pub fn run() -> io::Result<()> {
         let _ = std::env::set_current_dir(&directory);
     }
     app.set_store(store);
+    if let Some(focus) = app.saved_focus() {
+        app.focus_saved_tab(focus);
+    }
+    app.restore_sidebar();
     app.set_flows(crate::load_flows());
     let sender = app.input_sender();
     let raw = crate::platform::enter_raw()?;
@@ -140,7 +157,6 @@ pub fn run() -> io::Result<()> {
             }
             Err(RecvTimeoutError::Disconnected) => break,
         }
-
         if app.quit {
             break;
         }
