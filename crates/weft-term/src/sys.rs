@@ -515,6 +515,7 @@ mod windows_glue {
             &mut self,
             command_line: &[u16],
             environment: &[u16],
+            directory: Option<&[u16]>,
         ) -> io::Result<StdHandle> {
             let mut list_size = 0usize;
             // SAFETY: a NULL list only asks for the required size.
@@ -607,7 +608,7 @@ mod windows_glue {
                     0,
                     creation_flags,
                     environment_ptr,
-                    std::ptr::null(),
+                    directory.map_or(std::ptr::null(), |path| path.as_ptr()),
                     &startup.info,
                     &mut information,
                 )
