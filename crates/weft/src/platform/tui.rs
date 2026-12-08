@@ -248,9 +248,11 @@ fn paint(app: &mut App) -> String {
             .iter()
             .map(|(label, _)| *label)
             .collect();
+        let count = app.dimensions.1.saturating_sub(2).max(1).min(items.len());
+        let start = open.selected().saturating_sub(count - 1);
         render::palette(
-            &items,
-            open.selected(),
+            &items[start..start + count],
+            open.selected() - start,
             app.theme,
             app.dimensions.0,
             &mut frame,
@@ -258,10 +260,10 @@ fn paint(app: &mut App) -> String {
     }
     if app.picker.is_some() {
         render::overlay(
-            "workflows",
+            app.picker_title(),
             &app.picker_labels(),
             app.picker_selected(),
-            "Up/Down choose | Enter run | Esc close",
+            "Up/Down choose | Enter open | Esc close",
             app.theme,
             app.dimensions.0,
             &mut frame,

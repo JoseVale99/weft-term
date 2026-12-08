@@ -11,6 +11,14 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use crate::agent::ChatEvent;
+use weft_agent::TokenUsage;
+
+#[derive(Debug)]
+struct RequestUsage {
+    provider: String,
+    model: String,
+    usage: Option<TokenUsage>,
+}
 
 /// One panel entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +44,7 @@ pub struct Panel {
     receiver: Option<Receiver<ChatEvent>>,
     cancel: Arc<AtomicBool>,
     last_prompt: Option<String>,
+    requests: Vec<RequestUsage>,
 }
 
 impl Default for Panel {
@@ -48,6 +57,7 @@ impl Default for Panel {
             receiver: None,
             cancel: Arc::new(AtomicBool::new(false)),
             last_prompt: None,
+            requests: Vec::new(),
         }
     }
 }
@@ -178,6 +188,18 @@ impl Panel {
 
     fn apply(&mut self, event: ChatEvent) {
         match event {
+            ChatEvent::RequestStarted { provider, model } => {
+                self.requests.push(RequestUsage {
+                    provider,
+                    model,
+                    usage: None,
+                });
+            }
+            ChatEvent::Usage(usage) => {
+                if let Some(request) = self.requests.last_mut() {
+                    request.usage = Some(usage);
+                }
+            }
             ChatEvent::Text(chunk) => {
                 if let Some(Entry::Agent(text)) = self.entries.last_mut() {
                     text.push_str(&chunk);
@@ -215,6 +237,8 @@ impl Panel {
 
     /// Cancels the turn in flight.
     pub fn cancel(&mut self) {
+        // Keep request starts and usage already delivered before detaching.
+        self.poll();
         self.cancel.store(true, Ordering::Relaxed);
         if self.busy {
             self.busy = false;
@@ -321,6 +345,20 @@ impl Panel {
         if !self.notice.is_empty() {
             lines.push(format!("weft: {}", self.notice));
         }
+        if let Some(last) = self.requests.last() {
+            lines.push(format!(
+                "{} / {} | requests {}",
+                last.provider,
+                last.model,
+                self.requests.len()
+            ));
+            lines.push(format!(
+                "tokens in {} | out {} | cached {}",
+                self.token_total(|usage| usage.input_tokens),
+                self.token_total(|usage| usage.output_tokens),
+                self.token_total(|usage| usage.cached_input_tokens),
+            ));
+        }
         let hint = if self.proposal().is_some() {
             "[y] run [n] reject"
         } else {
@@ -328,6 +366,24 @@ impl Panel {
         };
         lines.push(format!("weft> {}{hint}", self.input));
         lines
+    }
+
+    fn token_total(&self, count: impl Fn(TokenUsage) -> Option<u64>) -> String {
+        let mut total = 0u64;
+        let mut reported = 0;
+        for request in &self.requests {
+            if let Some(tokens) = request.usage.and_then(&count) {
+                total = total.saturating_add(tokens);
+                reported += 1;
+            }
+        }
+        if reported == self.requests.len() {
+            total.to_string()
+        } else if reported == 0 {
+            "unknown".to_owned()
+        } else {
+            format!("{total} known + unknown")
+        }
     }
 }
 
@@ -373,5 +429,84 @@ mod tests {
                 .last()
                 .is_some_and(|line| line.starts_with("weft> hola"))
         );
+    }
+
+    #[test]
+    fn usage_replaces_snapshots_and_totals_each_tool_or_retry_request_once() {
+        let mut panel = Panel::new();
+        let start = ChatEvent::RequestStarted {
+            provider: "openai".to_owned(),
+            model: "model".to_owned(),
+        };
+        let usage = TokenUsage {
+            input_tokens: Some(100),
+            output_tokens: Some(20),
+            cached_input_tokens: Some(60),
+            total_tokens: Some(120),
+        };
+        panel.apply(start.clone());
+        panel.apply(ChatEvent::Usage(usage));
+        panel.apply(ChatEvent::Usage(usage));
+        assert_eq!(panel.token_total(|usage| usage.input_tokens), "100");
+        panel.apply(ChatEvent::Done);
+        panel.apply(start);
+        panel.apply(ChatEvent::Usage(TokenUsage {
+            input_tokens: Some(50),
+            output_tokens: Some(10),
+            ..TokenUsage::default()
+        }));
+        assert_eq!(panel.requests.len(), 2);
+        assert_eq!(panel.token_total(|usage| usage.input_tokens), "150");
+        assert_eq!(panel.token_total(|usage| usage.output_tokens), "30");
+        assert_eq!(
+            panel.token_total(|usage| usage.cached_input_tokens),
+            "60 known + unknown"
+        );
+        assert!(panel.lines().iter().any(|line| line.contains("requests 2")));
+    }
+
+    #[test]
+    fn failed_and_cancelled_requests_keep_unknown_usage() {
+        let mut panel = Panel::new();
+        for reason in ["network failed", "cancelled"] {
+            panel.apply(ChatEvent::RequestStarted {
+                provider: "custom".to_owned(),
+                model: "local".to_owned(),
+            });
+            panel.apply(ChatEvent::Failed(reason.to_owned()));
+        }
+        assert_eq!(panel.requests.len(), 2);
+        assert_eq!(panel.token_total(|usage| usage.input_tokens), "unknown");
+        assert!(
+            panel
+                .lines()
+                .iter()
+                .any(|line| line.contains("tokens in unknown"))
+        );
+        assert!(panel.lines().last().unwrap().starts_with("weft>"));
+    }
+
+    #[test]
+    fn cancelling_keeps_usage_already_queued_by_the_worker() {
+        let mut panel = Panel::new();
+        let (sender, receiver) = mpsc::channel();
+        panel.receiver = Some(receiver);
+        panel.busy = true;
+        sender
+            .send(ChatEvent::RequestStarted {
+                provider: "openai".to_owned(),
+                model: "model".to_owned(),
+            })
+            .unwrap();
+        sender
+            .send(ChatEvent::Usage(TokenUsage {
+                input_tokens: Some(8),
+                ..TokenUsage::default()
+            }))
+            .unwrap();
+        panel.cancel();
+        assert!(!panel.is_busy());
+        assert_eq!(panel.requests.len(), 1);
+        assert_eq!(panel.token_total(|usage| usage.input_tokens), "8");
     }
 }
