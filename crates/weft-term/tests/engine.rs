@@ -184,7 +184,7 @@ fn pty_session_runs_a_real_process() {
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
-    use weft_term::pty::Session;
+    use weft_term::Session;
 
     let mut session =
         Session::spawn("sh", &["-c", "printf 'pty-ok\\n'"], 80, 24).expect("spawn pty session");
@@ -214,7 +214,7 @@ fn pty_session_runs_a_real_process() {
 #[cfg(unix)]
 #[test]
 fn pty_resize_does_not_fail() {
-    use weft_term::pty::Session;
+    use weft_term::Session;
     let session = Session::spawn("sh", &["-c", "sleep 0.1"], 80, 24).expect("spawn");
     session.resize(100, 40).expect("resize");
 }
