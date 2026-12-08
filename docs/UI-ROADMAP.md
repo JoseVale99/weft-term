@@ -88,10 +88,11 @@ render sigue respondiendo bajo salida intensa.
 
 ### 2. Pestañas para trabajo diario
 
-- [ ] Nombre manual con prioridad sobre el título del shell.
+- [x] Nombre manual con prioridad sobre el título del shell.
 - [ ] Renombrado inline, menú contextual y botón visible para crear pestaña.
 - [x] Fijar y desfijar desde la paleta, indicador visible y persistencia.
-- [ ] Reordenar con teclado y arrastre conservando el foco.
+- [x] Reordenar con teclado conservando el foco.
+- [ ] Reordenar mediante arrastre.
 - [ ] Color por pestaña y reapertura de la última cerrada.
 - [ ] Pestañas fijadas al principio y protegidas de cerrar las demás.
 
@@ -193,7 +194,26 @@ Primera entrega: fijación desde la paleta compartida por GPU y TUI, orden con
 las fijadas al principio, foco conservado, indicador `[pin]` y restauración
 del estado. Tests de comportamiento cubren fijar, desfijar, restaurar y leer
 layouts anteriores. El gate completo pasó en Linux con Bash. Pendiente la
-verificación visual en las tres plataformas. Renombrar pestañas sigue pendiente.
+verificación visual en las tres plataformas. Los nombres personalizados se incorporaron en la tercera entrega.
+
+### Tercera entrega funcional
+
+- Barra GPU con accesos a nueva pestaña, división, historial, apariencia y asistente.
+- Renombrado, orden por teclado y persistencia de títulos manuales. La tira
+  mantiene visible la pestaña activa y la paleta desplaza las acciones en ventanas bajas.
+- Espacios con nombre en redb, abrir en nuevas pestañas conservando las actuales.
+  Directorio nativo y foco por panel, compatibilidad con datos anteriores.
+- Apariencia con cuatro temas propios, tamaño de fuente 8–48, vista previa,
+  guardar y cancelar con teclado o ratón, y zoom temporal Ctrl +/-/0.
+- Respuestas IA incrementales y uso informado por solicitud en la conversación,
+  incluyendo tokens entrada/salida/caché, proveedor y modelo. Datos ausentes
+  visibles. Cancelación durante espera de red. Costes y agregación persistente
+  por proyecto/período siguen pendientes.
+
+Pendiente para cierre completo: navegación vertical y explorador, bloques con
+acciones gráficas, arrastre y reapertura de pestañas, edición completa de temas,
+fuentes y atajos, página persistente de consumo, accesibilidad de los controles
+GPU y certificación visual, de rendimiento y de paquetes en las tres plataformas.
 
 ## Referencias
 

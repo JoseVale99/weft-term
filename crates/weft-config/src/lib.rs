@@ -26,6 +26,8 @@ pub struct Terminal {
     pub scrollback: usize,
     /// Name of the theme to use.
     pub theme: String,
+    /// Terminal font size in logical pixels, before display scaling.
+    pub font_size: u16,
 }
 
 impl Default for Terminal {
@@ -34,6 +36,7 @@ impl Default for Terminal {
             shell: None,
             scrollback: 10_000,
             theme: "weft-dark".to_owned(),
+            font_size: 15,
         }
     }
 }
@@ -443,6 +446,12 @@ impl Config {
     /// # Errors
     /// The first invalid field found.
     pub fn validate(&self) -> Result<(), Error> {
+        if !(8..=48).contains(&self.terminal.font_size) {
+            return Err(Error::Invalid {
+                field: "terminal.font_size",
+                reason: "must be between 8 and 48 logical pixels".to_owned(),
+            });
+        }
         self.store.validate()?;
         if !(100..=1_000_000).contains(&self.terminal.scrollback) {
             return Err(Error::Invalid {

@@ -17,6 +17,7 @@ fn a_missing_file_yields_the_defaults() {
     let config = Config::load(&path).expect("missing file is not an error");
     assert_eq!(config, Config::default());
     assert_eq!(config.terminal.scrollback, 10_000);
+    assert_eq!(config.terminal.font_size, 15);
     assert!(!config.agent.auto_approve);
 }
 
@@ -29,6 +30,7 @@ fn partial_sections_fall_back_to_defaults() {
     let config = Config::load(&path).expect("partial file must load");
     assert_eq!(config.terminal.scrollback, 500);
     assert_eq!(config.terminal.theme, "weft-dark");
+    assert_eq!(config.terminal.font_size, 15);
     assert_eq!(config.editor.history_limit, 5_000);
 }
 
@@ -53,6 +55,39 @@ fn values_out_of_range_are_rejected() {
     match Config::load(&path) {
         Err(Error::Invalid { field, .. }) => assert_eq!(field, "terminal.scrollback"),
         other => panic!("expected an invalid value error, got {other:?}"),
+    }
+}
+
+#[test]
+fn font_sizes_outside_the_supported_range_are_rejected() {
+    let path = temporary("font-range");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for font_size in [0, 7, 49, u16::MAX] {
+        std::fs::write(&path, format!("[terminal]\nfont_size = {font_size}\n")).unwrap();
+        assert!(matches!(
+            Config::load(&path),
+            Err(Error::Invalid {
+                field: "terminal.font_size",
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn supported_font_sizes_survive_saving_and_loading() {
+    let path = temporary("font-roundtrip");
+    for font_size in [8, 22, 48] {
+        let mut config = Config::default();
+        config.terminal.font_size = font_size;
+        config.save(&path).expect("save font size");
+        assert_eq!(
+            Config::load(&path)
+                .expect("load font size")
+                .terminal
+                .font_size,
+            font_size
+        );
     }
 }
 
@@ -114,6 +149,7 @@ fn saving_and_loading_round_trips_every_field() {
             shell: Some("/bin/zsh".to_owned()),
             scrollback: 42_000,
             theme: "weft-light".to_owned(),
+            font_size: 18,
         },
         themes: Vec::new(),
         store: weft_config::Store {

@@ -57,8 +57,25 @@ comandos ejecutados en orden y estrecha los paneles; las flechas mueven la
 selección y Enter inserta el comando en el editor sin ejecutarlo.
 
 `Pin / unpin tab` en la paleta fija o desfija la pestaña activa. Las fijadas
-aparecen al principio con `[pin]`, conservan el foco al moverse y recuperan su
+aparecen al principio con un indicador, conservan el foco al moverse y recuperan su
 fijación al reiniciar. Se pueden cerrar explícitamente desde la paleta.
+
+`Rename tab` abre el nombre editable. Enter guarda y Esc cancela. Un nombre
+vacío recupera el título automático del shell. El nombre elegido se conserva
+al reiniciar y tiene prioridad sobre los cambios de título del shell.
+`Move tab left` y `Move tab right` reordenan dentro del grupo fijado o sin fijar.
+
+`Save workspace` guarda la distribución actual con un nombre. `Open workspace`
+ofrece los espacios guardados y abre sus pestañas junto a las actuales.
+Recupera sus títulos, fijación y divisiones. Al restaurar se abren shells nuevos.
+
+En la ventana GPU, la barra superior ofrece nueva pestaña, división, historial,
+apariencia y asistente. Haz clic en una pestaña para enfocarla. `Ctrl` con `+`
+o `-` ajusta el zoom y `Ctrl-0` recupera el tamaño configurado.
+`Ctrl-,` abre apariencia: flechas arriba/abajo seleccionan el campo y
+izquierda/derecha cambian el valor. Enter guarda, Esc cancela la vista previa.
+Los controles también responden al ratón. El tamaño de fuente configurado
+se guarda en `[terminal] font_size` y admite de 8 a 48 píxeles lógicos.
 
 ## Editor de entrada
 
