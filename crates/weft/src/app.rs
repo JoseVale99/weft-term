@@ -1494,7 +1494,9 @@ impl App {
                     placeholders: vec!["Name".to_owned()],
                 });
                 input.values[0] = clean_tab_title(&self.tab().title);
-                input.purpose = InputPurpose::RenameTab { tab_id: self.tab().id };
+                input.purpose = InputPurpose::RenameTab {
+                    tab_id: self.tab().id,
+                };
                 self.flow_input = Some(input);
             }
             Command::MoveTabLeft | Command::MoveTabRight => {
@@ -1778,8 +1780,17 @@ fn spawn_layout(
         };
         tabs.push(Tab {
             id: tabs.len(),
-            title: entry.custom_title.as_deref().map(clean_tab_title).filter(|s| !s.is_empty()).unwrap_or_else(|| shell_title(shell)),
-            custom_title: entry.custom_title.as_deref().map(clean_tab_title).filter(|s| !s.is_empty()),
+            title: entry
+                .custom_title
+                .as_deref()
+                .map(clean_tab_title)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| shell_title(shell)),
+            custom_title: entry
+                .custom_title
+                .as_deref()
+                .map(clean_tab_title)
+                .filter(|s| !s.is_empty()),
             pinned: entry.pinned,
             panes,
             focus,
@@ -1927,6 +1938,16 @@ fn shell_directory(terminal: &Terminal) -> Option<String> {
 /// Quotes a path the way a POSIX shell reads it back as one word.
 fn shell_quote(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
+}
+
+fn clean_tab_title(title: &str) -> String {
+    title
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 fn shell_title(shell: &str) -> String {
