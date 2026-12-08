@@ -6,7 +6,7 @@
 
 use std::env;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
 
@@ -15,7 +15,8 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 
 use weft_agent::{
-    Conversation, Event, Guard, Proposal, Provider, Request, Role, StreamParser, ToolCall, parse,
+    Conversation, Event, Guard, Proposal, Provider, Request, Role, StreamParser, TokenUsage,
+    ToolCall, parse,
 };
 use weft_config::{Agent, Config};
 
@@ -102,10 +103,10 @@ fn chat(agent: &Agent, prompt: &str, ca_file: Option<&str>) -> io::Result<()> {
     for _ in 0..4 {
         let request =
             Request::new(provider.clone(), conversation.clone()).map_err(io::Error::other)?;
-        let events = send(&request, api_key().as_deref(), ca_file)?;
+        let completion = send(&request, api_key().as_deref(), ca_file)?;
         let mut text = String::new();
         let mut calls = Vec::new();
-        for event in events {
+        for event in completion.events {
             match event {
                 Event::Text(chunk) => {
                     print!("{chunk}");
@@ -145,6 +146,15 @@ fn chat(agent: &Agent, prompt: &str, ca_file: Option<&str>) -> io::Result<()> {
 /// One step of a streamed agent turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatEvent {
+    /// A completion request is starting, including retries and tool rounds.
+    RequestStarted {
+        /// Configured provider name.
+        provider: String,
+        /// Requested model name.
+        model: String,
+    },
+    /// Provider-reported usage snapshot for the last started request.
+    Usage(TokenUsage),
     /// A piece of assistant text.
     Text(String),
     /// A read-only tool finished; the name and its output.
@@ -207,23 +217,35 @@ pub fn chat_stream(
                 return Ok(());
             }
         };
-        let events = match send(&request, Some(&key), ca_file) {
-            Ok(events) => events,
-            Err(error) => {
-                sink(ChatEvent::Failed(error.to_string()));
-                return Ok(());
-            }
-        };
+        sink(ChatEvent::RequestStarted {
+            provider: agent
+                .provider
+                .clone()
+                .unwrap_or_else(|| "openai".to_owned()),
+            model: provider.model.clone(),
+        });
         let mut text = String::new();
         let mut calls = Vec::new();
-        for event in events {
-            match event {
+        let result = send_stream(
+            &request,
+            Some(&key),
+            ca_file,
+            cancel,
+            &mut |event| match event {
                 Event::Text(chunk) => {
                     text.push_str(&chunk);
                     sink(ChatEvent::Text(chunk));
                 }
                 Event::ToolCall(call) => calls.push(call),
-                Event::Done => break,
+                Event::Done => {}
+            },
+        );
+        match result {
+            Ok(Some(usage)) => sink(ChatEvent::Usage(usage)),
+            Ok(None) => {}
+            Err(error) => {
+                sink(ChatEvent::Failed(error.to_string()));
+                return Ok(());
             }
         }
         if !text.is_empty() {
@@ -449,13 +471,36 @@ trait ReadWrite: Read + Write {}
 impl ReadWrite for TcpStream {}
 impl ReadWrite for rustls::StreamOwned<rustls::ClientConnection, TcpStream> {}
 
-fn send(request: &Request, key: Option<&str>, ca_file: Option<&str>) -> io::Result<Vec<Event>> {
+struct Completion {
+    events: Vec<Event>,
+}
+
+fn send(request: &Request, key: Option<&str>, ca_file: Option<&str>) -> io::Result<Completion> {
+    let mut events = Vec::new();
+    send_stream(
+        request,
+        key,
+        ca_file,
+        &std::sync::atomic::AtomicBool::new(false),
+        &mut |event| events.push(event),
+    )?;
+    Ok(Completion { events })
+}
+
+fn send_stream(
+    request: &Request,
+    key: Option<&str>,
+    ca_file: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
+    sink: &mut dyn FnMut(Event),
+) -> io::Result<Option<TokenUsage>> {
+    check_cancel(cancel)?;
     let endpoint = Endpoint::parse(&request.endpoint())?;
     let mut stream: Box<dyn ReadWrite> = match endpoint.scheme {
         Scheme::Https => Box::new(connect_tls(&endpoint, ca_file)?),
-        Scheme::Http => Box::new(TcpStream::connect((endpoint.host.as_str(), endpoint.port))?),
+        Scheme::Http => Box::new(connect_tcp(&endpoint)?),
     };
-    let body = request.body();
+    let body = request_body(request);
     let mut head = format!(
         "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nAccept: text/event-stream\r\n",
         endpoint.path,
@@ -466,41 +511,277 @@ fn send(request: &Request, key: Option<&str>, ca_file: Option<&str>) -> io::Resu
         head.push_str(&format!("Authorization: Bearer {key}\r\n"));
     }
     head.push_str("\r\n");
-
     stream.write_all(head.as_bytes())?;
     stream.write_all(body.as_bytes())?;
     stream.flush()?;
-
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw)?;
-    let (head, body) = split_headers(&raw)?;
+    let guarded = CancellableReader {
+        stream,
+        cancel,
+        last_read: std::time::Instant::now(),
+    };
+    let mut reader = io::BufReader::new(guarded);
+    let head = read_response_headers(&mut reader)?;
     let status = head
         .lines()
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())
         .unwrap_or(0);
-    let body = if head
-        .to_ascii_lowercase()
-        .contains("transfer-encoding: chunked")
-    {
-        dechunk(body)?
-    } else {
-        body.to_vec()
-    };
+    let mut body = HttpBody::new(reader, &head)?;
     if status != 200 {
-        let message = String::from_utf8_lossy(&body);
+        let mut message = Vec::new();
+        body.by_ref().take(8192).read_to_end(&mut message)?;
         return Err(io::Error::other(format!(
             "provider returned HTTP {status}: {}",
-            message.trim()
+            String::from_utf8_lossy(&message).trim()
         )));
     }
-
-    let text = String::from_utf8_lossy(&body);
     let mut parser = StreamParser::new();
-    let mut events = parser.push(&text).map_err(io::Error::other)?;
-    events.extend(parser.finish().map_err(io::Error::other)?);
-    Ok(events)
+    let mut line = Vec::new();
+    let mut bytes = [0; 8192];
+    loop {
+        check_cancel(cancel)?;
+        let count = body.read(&mut bytes)?;
+        if count == 0 {
+            break;
+        }
+        for byte in &bytes[..count] {
+            line.push(*byte);
+            if line.len() > 8 * 1024 * 1024 {
+                return Err(io::Error::other("provider SSE line exceeds 8 MiB"));
+            }
+            if *byte == b'\n' {
+                let text = std::str::from_utf8(&line).map_err(io::Error::other)?;
+                for event in parser.push(text).map_err(io::Error::other)? {
+                    sink(event);
+                }
+                line.clear();
+            }
+        }
+    }
+    if !line.is_empty() {
+        let text = std::str::from_utf8(&line).map_err(io::Error::other)?;
+        for event in parser.push(text).map_err(io::Error::other)? {
+            sink(event);
+        }
+    }
+    for event in parser.finish().map_err(io::Error::other)? {
+        sink(event);
+    }
+    Ok(parser.usage())
+}
+
+fn check_cancel(cancel: &std::sync::atomic::AtomicBool) -> io::Result<()> {
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        Err(io::Error::other("cancelled"))
+    } else {
+        Ok(())
+    }
+}
+
+struct CancellableReader<'a> {
+    stream: Box<dyn ReadWrite>,
+    cancel: &'a std::sync::atomic::AtomicBool,
+    last_read: std::time::Instant,
+}
+
+impl Read for CancellableReader<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        loop {
+            check_cancel(self.cancel)?;
+            match self.stream.read(bytes) {
+                Ok(count) => {
+                    self.last_read = std::time::Instant::now();
+                    return Ok(count);
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    if self.last_read.elapsed() >= std::time::Duration::from_secs(30) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "provider inactive for 30 seconds",
+                        ));
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+fn connect_tcp(endpoint: &Endpoint) -> io::Result<TcpStream> {
+    use std::net::ToSocketAddrs;
+    let mut failure = io::Error::other("provider address did not resolve");
+    for address in (endpoint.host.as_str(), endpoint.port).to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, std::time::Duration::from_secs(10)) {
+            Ok(tcp) => {
+                tcp.set_read_timeout(Some(std::time::Duration::from_millis(250)))?;
+                tcp.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
+                return Ok(tcp);
+            }
+            Err(error) => failure = error,
+        }
+    }
+    Err(failure)
+}
+
+fn read_response_headers(reader: &mut impl io::BufRead) -> io::Result<String> {
+    let mut raw = Vec::new();
+    while !raw.ends_with(b"\r\n\r\n") {
+        if raw.len() >= 64 * 1024 {
+            return Err(io::Error::other("HTTP headers exceed 64 KiB"));
+        }
+        let remaining = (64 * 1024 - raw.len()) as u64;
+        if reader
+            .by_ref()
+            .take(remaining)
+            .read_until(b'\n', &mut raw)?
+            == 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated HTTP headers",
+            ));
+        }
+    }
+    Ok(split_headers(&raw)?.0.to_owned())
+}
+
+enum BodyFraming {
+    Eof,
+    Length(u64),
+    Chunked { remaining: u64, ended: bool },
+}
+
+struct HttpBody<R> {
+    reader: R,
+    framing: BodyFraming,
+}
+
+impl<R: io::BufRead> HttpBody<R> {
+    fn new(reader: R, head: &str) -> io::Result<Self> {
+        let mut length = None;
+        let mut chunked = false;
+        for line in head.lines().skip(1) {
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    let parsed = value.trim().parse::<u64>().map_err(io::Error::other)?;
+                    if length.is_some_and(|prior| prior != parsed) {
+                        return Err(io::Error::other("conflicting content lengths"));
+                    }
+                    length = Some(parsed);
+                }
+                if name.eq_ignore_ascii_case("transfer-encoding") {
+                    if !value.trim().eq_ignore_ascii_case("chunked") {
+                        return Err(io::Error::other("unsupported transfer encoding"));
+                    }
+                    chunked = true;
+                }
+            }
+        }
+        let framing = if chunked {
+            BodyFraming::Chunked {
+                remaining: 0,
+                ended: false,
+            }
+        } else {
+            length.map_or(BodyFraming::Eof, BodyFraming::Length)
+        };
+        Ok(Self { reader, framing })
+    }
+}
+
+impl<R: io::BufRead> Read for HttpBody<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        let remaining = match &mut self.framing {
+            BodyFraming::Eof => return self.reader.read(bytes),
+            BodyFraming::Length(remaining) => remaining,
+            BodyFraming::Chunked { remaining, ended } => {
+                if *ended {
+                    return Ok(0);
+                }
+                if *remaining == 0 {
+                    let mut line = Vec::new();
+                    self.reader
+                        .by_ref()
+                        .take(8192)
+                        .read_until(b'\n', &mut line)?;
+                    if !line.ends_with(b"\r\n") {
+                        return Err(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "truncated chunk size",
+                        ));
+                    }
+                    let text = std::str::from_utf8(&line).map_err(io::Error::other)?;
+                    *remaining =
+                        u64::from_str_radix(text.trim().split(';').next().unwrap_or_default(), 16)
+                            .map_err(io::Error::other)?;
+                    if *remaining == 0 {
+                        // Consume bounded optional trailers through their empty final line.
+                        let mut total = 0;
+                        loop {
+                            line.clear();
+                            self.reader
+                                .by_ref()
+                                .take(8192)
+                                .read_until(b'\n', &mut line)?;
+                            total += line.len();
+                            if !line.ends_with(b"\r\n") || total > 64 * 1024 {
+                                return Err(io::Error::other("malformed chunk trailers"));
+                            }
+                            if line == b"\r\n" {
+                                break;
+                            }
+                        }
+                        *ended = true;
+                        return Ok(0);
+                    }
+                }
+                remaining
+            }
+        };
+        if *remaining == 0 {
+            return Ok(0);
+        }
+        let limit = usize::try_from(*remaining)
+            .unwrap_or(usize::MAX)
+            .min(bytes.len());
+        let count = self.reader.read(&mut bytes[..limit])?;
+        if count == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated HTTP body",
+            ));
+        }
+        *remaining -= count as u64;
+        if matches!(self.framing, BodyFraming::Chunked { remaining: 0, .. }) {
+            let mut end = [0; 2];
+            self.reader.read_exact(&mut end)?;
+            if end != *b"\r\n" {
+                return Err(io::Error::other("malformed chunk terminator"));
+            }
+        }
+        Ok(count)
+    }
+}
+
+fn request_body(request: &Request) -> String {
+    if Endpoint::parse(&request.endpoint())
+        .is_ok_and(|endpoint| endpoint.scheme == Scheme::Https && endpoint.host == "api.openai.com")
+    {
+        request.body_with_usage()
+    } else {
+        request.body()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -581,7 +862,7 @@ fn connect_tls(
         .map_err(|error| io::Error::other(format!("invalid server name: {error}")))?;
     let connection = rustls::ClientConnection::new(Arc::new(config), name)
         .map_err(|error| io::Error::other(format!("cannot start TLS: {error}")))?;
-    let tcp = TcpStream::connect((endpoint.host.as_str(), endpoint.port))?;
+    let tcp = connect_tcp(endpoint)?;
     Ok(rustls::StreamOwned::new(connection, tcp))
 }
 
@@ -598,28 +879,15 @@ fn split_headers(raw: &[u8]) -> io::Result<(&str, &[u8])> {
     Ok((head, &raw[index + marker.len()..]))
 }
 
+#[cfg(test)]
 fn dechunk(body: &[u8]) -> io::Result<Vec<u8>> {
-    let mut rest = body;
-    let mut out = Vec::new();
-    loop {
-        let Some(end) = rest.windows(2).position(|window| window == b"\r\n") else {
-            return Err(io::Error::other("malformed chunked body"));
-        };
-        let size_text = std::str::from_utf8(&rest[..end])
-            .map_err(|_| io::Error::other("malformed chunk size"))?;
-        let size_text = size_text.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_text, 16)
-            .map_err(|_| io::Error::other("malformed chunk size"))?;
-        rest = &rest[end + 2..];
-        if size == 0 {
-            return Ok(out);
-        }
-        if rest.len() < size {
-            return Err(io::Error::other("truncated chunk"));
-        }
-        out.extend_from_slice(&rest[..size]);
-        rest = rest.get(size + 2..).unwrap_or(&[]);
-    }
+    let mut decoded = HttpBody::new(
+        io::Cursor::new(body),
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked",
+    )?;
+    let mut bytes = Vec::new();
+    decoded.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 #[cfg(all(test, unix))]
@@ -724,6 +992,183 @@ mod tls_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_test_request(stream: &mut TcpStream) {
+        let mut reader = io::BufReader::new(stream);
+        let head = read_response_headers(&mut reader).unwrap();
+        HttpBody::new(reader, &head)
+            .unwrap()
+            .read_to_end(&mut Vec::new())
+            .unwrap();
+    }
+
+    #[test]
+    fn first_text_is_delivered_before_the_server_sends_the_rest() {
+        for framing in ["length", "chunked", "eof"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let (acknowledge, received) = std::sync::mpsc::channel();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                read_test_request(&mut stream);
+                let first = "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n";
+                let rest = "data: {\"choices\":[{\"delta\":{\"content\":\"🙂\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n";
+                let header = match framing {
+                    "length" => format!("Content-Length: {}\r\n", first.len() + rest.len()),
+                    "chunked" => "Transfer-Encoding: chunked\r\n".to_owned(),
+                    _ => String::new(),
+                };
+                write!(stream, "HTTP/1.1 200 OK\r\n{header}\r\n").unwrap();
+                if framing == "chunked" {
+                    write!(stream, "{:x}\r\n", first.len()).unwrap();
+                }
+                stream.write_all(first.as_bytes()).unwrap();
+                if framing == "chunked" {
+                    stream.write_all(b"\r\n").unwrap();
+                }
+                stream.flush().unwrap();
+                received
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .expect("consumer receives first text before rest");
+                if framing == "chunked" {
+                    write!(stream, "{:x}\r\n", rest.len()).unwrap();
+                }
+                // Byte writes exercise UTF-8 and HTTP framing split across reads.
+                for byte in rest.as_bytes() {
+                    stream.write_all(&[*byte]).unwrap();
+                }
+                if framing == "chunked" {
+                    stream.write_all(b"\r\n0\r\nX-Trailer: ok\r\n\r\n").unwrap();
+                }
+            });
+            let mut conversation = Conversation::new("system", 4);
+            conversation.push(Role::User, "hello");
+            let request = Request::new(
+                Provider {
+                    base_url: format!("http://{address}/v1"),
+                    model: "model".to_owned(),
+                },
+                conversation,
+            )
+            .unwrap();
+            let mut events = Vec::new();
+            let usage = send_stream(
+                &request,
+                None,
+                None,
+                &std::sync::atomic::AtomicBool::new(false),
+                &mut |event| {
+                    if event == Event::Text("first".to_owned()) {
+                        acknowledge.send(()).unwrap();
+                    }
+                    events.push(event);
+                },
+            )
+            .expect("stream");
+            server.join().unwrap();
+            assert_eq!(
+                events,
+                [
+                    Event::Text("first".to_owned()),
+                    Event::Text("🙂".to_owned()),
+                    Event::Done
+                ]
+            );
+            assert_eq!(usage.unwrap().input_tokens, Some(12));
+        }
+    }
+
+    #[test]
+    fn incremental_http_body_rejects_truncation_and_bad_chunk_terminators() {
+        for (head, bytes) in [
+            ("HTTP/1.1 200 OK\r\nContent-Length: 5", &b"abc"[..]),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked",
+                &b"5\r\nabc"[..],
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked",
+                &b"3\r\nabcXX0\r\n\r\n"[..],
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked",
+                &b"0\r\n"[..],
+            ),
+        ] {
+            let mut body = HttpBody::new(io::Cursor::new(bytes), head).unwrap();
+            assert!(body.read_to_end(&mut Vec::new()).is_err());
+        }
+    }
+
+    #[test]
+    fn cancellation_interrupts_an_idle_provider_after_partial_text() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_test_request(&mut stream);
+            stream.write_all(b"HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n").unwrap();
+            stream.flush().unwrap();
+            stopped
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("client cancels while connection stays open");
+        });
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let (seen, observed) = std::sync::mpsc::channel();
+        let canceller = std::thread::spawn(move || {
+            observed
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let mut conversation = Conversation::new("system", 4);
+        conversation.push(Role::User, "hello");
+        let request = Request::new(
+            Provider {
+                base_url: format!("http://{address}/v1"),
+                model: "model".to_owned(),
+            },
+            conversation,
+        )
+        .unwrap();
+        let error = send_stream(&request, None, None, &cancel, &mut |event| {
+            if let Event::Text(_) = event {
+                seen.send(()).unwrap();
+            }
+        })
+        .expect_err("cancelled");
+        assert_eq!(error.to_string(), "cancelled");
+        stop.send(()).unwrap();
+        canceller.join().unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn usage_is_requested_only_from_the_known_openai_endpoint() {
+        let mut conversation = Conversation::new("system", 4);
+        conversation.push(Role::User, "hello");
+        for (base_url, expected) in [
+            ("https://api.openai.com/v1", true),
+            ("https://gateway.test/v1", false),
+            ("http://localhost:11434/v1", false),
+        ] {
+            let request = Request::new(
+                Provider {
+                    base_url: base_url.to_owned(),
+                    model: "model".to_owned(),
+                },
+                conversation.clone(),
+            )
+            .unwrap();
+            let body = parse(&request_body(&request)).unwrap();
+            assert_eq!(body.get("stream_options").is_some(), expected, "{base_url}");
+        }
+    }
 
     #[test]
     fn plain_endpoints_keep_host_port_and_path() {
