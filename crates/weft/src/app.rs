@@ -48,11 +48,22 @@ impl Flow {
 pub struct Picker {
     items: Vec<String>,
     selected: usize,
+    purpose: PickerPurpose,
+}
+
+#[derive(Debug)]
+enum PickerPurpose {
+    Workflow,
+    Workspace,
 }
 
 impl Picker {
     pub fn new(items: Vec<String>) -> Self {
-        Self { items, selected: 0 }
+        Self {
+            items,
+            selected: 0,
+            purpose: PickerPurpose::Workflow,
+        }
     }
 
     pub fn items(&self) -> &[String] {
@@ -91,6 +102,7 @@ pub struct FlowInput {
 enum InputPurpose {
     Workflow,
     RenameTab { tab_id: usize },
+    SaveWorkspace,
 }
 
 impl FlowInput {
@@ -251,6 +263,8 @@ pub struct Pane {
     pub id: usize,
     pub session: Session,
     pub terminal: Terminal,
+    /// Initial directory used when the shell has not reported OSC 7 yet.
+    pub directory: Option<String>,
     /// Lines scrolled above the live screen; zero follows the output.
     pub scroll: usize,
 }
@@ -297,6 +311,8 @@ pub enum Command {
     RenameTab,
     MoveTabLeft,
     MoveTabRight,
+    SaveWorkspace,
+    OpenWorkspace,
     CloseTab,
     SplitDown,
     SplitRight,
@@ -316,7 +332,7 @@ pub enum Command {
 }
 
 /// Palette entries, in display order.
-pub const PALETTE: [(&str, Command); 22] = [
+pub const PALETTE: [(&str, Command); 24] = [
     ("New tab (Ctrl-Shift-T)", Command::NewTab),
     ("Next tab", Command::NextTab),
     ("Close tab (Ctrl-Shift-X)", Command::CloseTab),
@@ -338,6 +354,8 @@ pub const PALETTE: [(&str, Command); 22] = [
     ("Rename tab", Command::RenameTab),
     ("Move tab left", Command::MoveTabLeft),
     ("Move tab right", Command::MoveTabRight),
+    ("Save workspace", Command::SaveWorkspace),
+    ("Open workspace", Command::OpenWorkspace),
     ("Quit weft (Ctrl-Shift-Q)", Command::Quit),
 ];
 
@@ -472,8 +490,9 @@ impl App {
         layout: Option<SavedLayout>,
     ) -> io::Result<(Self, Receiver<Message>)> {
         let (sender, receiver) = mpsc::channel();
+        let missing_directories = layout.as_ref().is_some_and(layout_has_missing_directories);
         let tabs = match layout {
-            Some(layout) => spawn_layout(shell, dimensions, &sender, layout)?,
+            Some(layout) => spawn_layout(shell, dimensions, &sender, layout, 0)?,
             None => vec![Tab {
                 id: 0,
                 title: shell_title(shell),
@@ -492,7 +511,7 @@ impl App {
                 zoomed: false,
             }],
         };
-        let next_tab = tabs.len();
+        let next_tab = tabs.iter().map(|tab| tab.id + 1).max().unwrap_or(1);
         let next_pane = tabs
             .iter()
             .flat_map(|tab| tab.panes.iter())
@@ -505,7 +524,11 @@ impl App {
             dimensions,
             theme,
             palette: None,
-            notice: String::new(),
+            notice: if missing_directories {
+                "saved directories are unavailable; using the current directory".to_owned()
+            } else {
+                String::new()
+            },
             quit: false,
             sessions: Vec::new(),
             sidebar: None,
@@ -1020,6 +1043,16 @@ impl App {
                     .first()
                     .and_then(|pane| shell_directory(&pane.terminal));
                 LayoutPane {
+                    pane_cwds: tab
+                        .panes
+                        .iter()
+                        .filter_map(|pane| {
+                            shell_directory(&pane.terminal)
+                                .or_else(|| pane.directory.clone())
+                                .map(|directory| (pane.id, directory))
+                        })
+                        .collect(),
+                    focused_pane: Some(tab.focus),
                     custom_title: tab.custom_title.clone(),
                     cwd: directory.filter(|directory| Some(directory.as_str()) != here),
                     layout: match tab.tree.leaves().len() {
@@ -1110,6 +1143,9 @@ impl App {
         let Some(picker) = &self.picker else {
             return Vec::new();
         };
+        if matches!(picker.purpose, PickerPurpose::Workspace) {
+            return picker.items().to_vec();
+        }
         picker
             .items()
             .iter()
@@ -1126,6 +1162,18 @@ impl App {
 
     pub fn picker_selected(&self) -> usize {
         self.picker.as_ref().map_or(0, Picker::selected)
+    }
+
+    pub fn picker_title(&self) -> &'static str {
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| matches!(picker.purpose, PickerPurpose::Workspace))
+        {
+            "Open workspace"
+        } else {
+            "Workflows"
+        }
     }
 
     pub fn picker_up(&mut self) {
@@ -1148,6 +1196,13 @@ impl App {
         let Some(name) = picker.choose().map(str::to_owned) else {
             return Ok(());
         };
+        if matches!(picker.purpose, PickerPurpose::Workspace) {
+            if let Err(error) = self.open_workspace(&name) {
+                self.notice = format!("workspace: {error}");
+                self.picker = Some(picker);
+            }
+            return Ok(());
+        }
         let Some(flow) = self.flows.iter().find(|flow| flow.name == name).cloned() else {
             self.notice = format!("workflow `{name}` disappeared");
             return Ok(());
@@ -1163,6 +1218,66 @@ impl App {
     /// Cancels the workflow form.
     pub fn flow_cancel(&mut self) {
         self.flow_input = None;
+    }
+
+    /// Opens saved tabs alongside the running tabs, using fresh PTY routing ids.
+    fn open_workspace(&mut self, name: &str) -> io::Result<()> {
+        let store = self
+            .store
+            .as_ref()
+            .ok_or_else(|| io::Error::other("storage is unavailable"))?;
+        let record = store
+            .workspaces()?
+            .into_iter()
+            .find(|(saved, _)| saved == name)
+            .map(|(_, record)| record)
+            .ok_or_else(|| io::Error::other("workspace disappeared"))?;
+        let saved = SavedLayout::decode(&record)
+            .ok_or_else(|| io::Error::other("workspace layout is unreadable"))?;
+        let first_tab = self.next_tab;
+        // Reserve ids even if starting a shell fails: queued events still own them.
+        self.next_tab += saved.tabs.len();
+        let focused_id = first_tab.checked_add(saved.focus);
+        let sidebar = saved.sidebar;
+        let missing_directories = layout_has_missing_directories(&saved);
+        let tabs = spawn_layout(&self.shell, self.dimensions, &self.sender, saved, first_tab)?;
+        let focused_id = tabs
+            .iter()
+            .find(|tab| Some(tab.id) == focused_id)
+            .unwrap_or(&tabs[0])
+            .id;
+        self.next_pane = tabs
+            .iter()
+            .flat_map(|tab| &tab.panes)
+            .map(|pane| pane.id + 1)
+            .max()
+            .unwrap_or(self.next_pane)
+            .max(self.next_pane);
+        self.tabs.extend(tabs);
+        self.tabs.sort_by_key(|tab| !tab.pinned);
+        self.active_tab = self
+            .tabs
+            .iter()
+            .position(|tab| tab.id == focused_id)
+            .expect("opened tab remains after sorting");
+        self.sidebar = if sidebar && !self.sessions.is_empty() {
+            Some(Sidebar::new(self.sessions.clone()))
+        } else {
+            None
+        };
+        self.search = None;
+        self.pending.clear();
+        let area = self.area();
+        for tab in &mut self.tabs {
+            resize_tab(tab, area);
+        }
+        self.save_layout();
+        self.notice = if missing_directories {
+            format!("workspace `{name}` opened; unavailable directories use the current directory")
+        } else {
+            format!("workspace `{name}` opened in new tabs")
+        };
+        Ok(())
     }
 
     /// Drops one character from the active placeholder.
@@ -1192,18 +1307,19 @@ impl App {
         let Some(input) = &self.flow_input else {
             return Vec::new();
         };
-        let renaming = matches!(input.purpose, InputPurpose::RenameTab { .. });
-        let mut lines = vec![if renaming {
-            " Rename tab (empty restores shell title)".to_owned()
-        } else {
-            format!(" workflow: {}", input.name())
+        let mut lines = vec![match input.purpose {
+            InputPurpose::RenameTab { .. } => " Rename tab (empty restores shell title)".to_owned(),
+            InputPurpose::SaveWorkspace => {
+                " Save workspace (existing name replaces its layout)".to_owned()
+            }
+            InputPurpose::Workflow => format!(" workflow: {}", input.name()),
         }];
         for (index, name) in input.placeholders().iter().enumerate() {
             let mark = if index == input.field() { ">" } else { " " };
             let value = input.values().get(index).map_or("", String::as_str);
             lines.push(format!("{mark} {name}: {value}"));
         }
-        lines.push(if renaming {
+        lines.push(if !matches!(input.purpose, InputPurpose::Workflow) {
             " Enter save | Esc cancel".to_owned()
         } else {
             " Tab next | Enter run | Esc cancel".to_owned()
@@ -1216,6 +1332,32 @@ impl App {
         let Some(input) = self.flow_input.take() else {
             return Ok(());
         };
+        if matches!(input.purpose, InputPurpose::SaveWorkspace) {
+            let name = input.values[0].trim();
+            let result = if name.is_empty()
+                || name.chars().count() > 64
+                || input.values[0].chars().any(char::is_control)
+            {
+                Err("use a name of 1 to 64 characters without control characters".to_owned())
+            } else {
+                self.store
+                    .as_ref()
+                    .ok_or_else(|| "storage is unavailable".to_owned())
+                    .and_then(|store| {
+                        store
+                            .save_workspace(name, &self.capture_layout().encode())
+                            .map_err(|error| error.to_string())
+                    })
+            };
+            match result {
+                Ok(()) => self.notice = format!("workspace `{name}` saved"),
+                Err(error) => {
+                    self.notice = format!("workspace: {error}");
+                    self.flow_input = Some(input);
+                }
+            }
+            return Ok(());
+        }
         if let InputPurpose::RenameTab { tab_id } = input.purpose {
             let title = clean_tab_title(&input.values[0]);
             if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
@@ -1486,6 +1628,26 @@ impl App {
                     Err(error) => self.notice = format!("could not open tab: {error}"),
                 }
             }
+            Command::SaveWorkspace => {
+                let mut input = FlowInput::new(Flow {
+                    name: "Save workspace".to_owned(),
+                    description: String::new(),
+                    command: String::new(),
+                    placeholders: vec!["Name".to_owned()],
+                });
+                input.purpose = InputPurpose::SaveWorkspace;
+                self.flow_input = Some(input);
+            }
+            Command::OpenWorkspace => match self.store.as_ref().map(|store| store.workspaces()) {
+                Some(Ok(items)) if !items.is_empty() => {
+                    let mut picker = Picker::new(items.into_iter().map(|(name, _)| name).collect());
+                    picker.purpose = PickerPurpose::Workspace;
+                    self.picker = Some(picker);
+                }
+                Some(Ok(_)) => self.notice = "no saved workspaces".to_owned(),
+                Some(Err(error)) => self.notice = format!("workspace: {error}"),
+                None => self.notice = "workspace: storage is unavailable".to_owned(),
+            },
             Command::RenameTab => {
                 let mut input = FlowInput::new(Flow {
                     name: "Rename tab".to_owned(),
@@ -1592,11 +1754,11 @@ impl App {
                 }
             }
             Command::CycleTheme => {
-                self.theme = if self.theme.name == theme::LIGHT.name {
-                    &theme::DARK
-                } else {
-                    &theme::LIGHT
-                };
+                let current = theme::BUILTIN
+                    .iter()
+                    .position(|theme| theme.name == self.theme.name);
+                let next = current.map_or(0, |index| (index + 1) % theme::BUILTIN.len());
+                self.theme = theme::BUILTIN[next];
             }
             Command::ClearScreen => {
                 if let Some(pane) = self.focused_mut() {
@@ -1735,34 +1897,61 @@ fn session_stamp() -> String {
 /// Panes whose shell will not start are dropped from the tree instead of the
 /// whole layout failing: a terminal that opens is worth more than a perfect
 /// one. Returns a single tab when nothing at all could be restored.
+fn layout_has_missing_directories(layout: &SavedLayout) -> bool {
+    layout.tabs.iter().any(|tab| {
+        if tab.pane_cwds.is_empty() {
+            tab.cwd
+                .as_ref()
+                .is_some_and(|directory| !Path::new(directory).is_dir())
+        } else {
+            tab.pane_cwds
+                .values()
+                .any(|directory| !Path::new(directory).is_dir())
+        }
+    })
+}
+
 fn spawn_layout(
     shell: &str,
     dimensions: (usize, usize),
     sender: &Sender<Message>,
     saved: SavedLayout,
+    first_tab: usize,
 ) -> io::Result<Vec<Tab>> {
     let mut tabs = Vec::new();
     for (index, entry) in saved.tabs.iter().enumerate() {
+        let tab_id = first_tab + index;
         let tree = entry.layout.as_deref().and_then(SplitTree::decode);
-        let directory = entry.cwd.as_deref().map(Path::new);
         let leaves = tree.as_ref().map(SplitTree::leaves).unwrap_or_default();
         let ids = if leaves.is_empty() { vec![0] } else { leaves };
         let mut panes = Vec::new();
         for id in ids {
-            let Ok(mut pane) = spawn_pane(id, index, shell, dimensions.0, dimensions.1, sender)
-            else {
+            let directory = entry
+                .pane_cwds
+                .get(&id)
+                .or(entry.cwd.as_ref())
+                .map(Path::new)
+                .filter(|directory| directory.is_dir());
+            let Ok(pane) = spawn_pane_in(
+                id,
+                tab_id,
+                shell,
+                dimensions.0,
+                dimensions.1,
+                sender,
+                directory,
+            ) else {
                 continue;
             };
-            if let Some(directory) = directory {
-                let command = format!("cd -- {}\r", shell_quote(&directory.to_string_lossy()));
-                let _ = pane.session.write(command.as_bytes());
-            }
             panes.push(pane);
         }
         let Some(first) = panes.first() else {
             continue;
         };
-        let focus = first.id;
+        let focus = entry
+            .focused_pane
+            .filter(|id| panes.iter().any(|pane| pane.id == *id))
+            .unwrap_or(first.id);
         let tree = match tree {
             Some(tree) => {
                 let mut kept = tree.clone();
@@ -1778,19 +1967,15 @@ fn spawn_layout(
             }
             None => SplitTree::new(focus),
         };
+        let custom_title = entry
+            .custom_title
+            .as_deref()
+            .map(clean_tab_title)
+            .filter(|title| !title.is_empty());
         tabs.push(Tab {
-            id: tabs.len(),
-            title: entry
-                .custom_title
-                .as_deref()
-                .map(clean_tab_title)
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| shell_title(shell)),
-            custom_title: entry
-                .custom_title
-                .as_deref()
-                .map(clean_tab_title)
-                .filter(|s| !s.is_empty()),
+            id: tab_id,
+            title: custom_title.clone().unwrap_or_else(|| shell_title(shell)),
+            custom_title,
             pinned: entry.pinned,
             panes,
             focus,
@@ -1814,8 +1999,20 @@ fn spawn_pane(
     rows: usize,
     sender: &Sender<Message>,
 ) -> io::Result<Pane> {
+    spawn_pane_in(pane, tab, shell, cols, rows, sender, None)
+}
+
+fn spawn_pane_in(
+    pane: usize,
+    tab: usize,
+    shell: &str,
+    cols: usize,
+    rows: usize,
+    sender: &Sender<Message>,
+    directory: Option<&Path>,
+) -> io::Result<Pane> {
     let stamp = [("WEFT_SESSION", session_stamp())];
-    let session = Session::spawn_stamped(shell, &[], cols, rows, &stamp)?;
+    let session = Session::spawn_stamped_in(shell, &[], cols, rows, &stamp, directory)?;
     let mut master = session.try_clone_master()?;
     let output_sender = sender.clone();
     thread::spawn(move || {
@@ -1843,6 +2040,10 @@ fn spawn_pane(
         id: pane,
         session,
         terminal: Terminal::new(cols, rows),
+        directory: directory
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::current_dir().ok())
+            .map(|path| path.to_string_lossy().into_owned()),
         scroll: 0,
     })
 }
@@ -1933,11 +2134,6 @@ fn remove_pane(
 fn shell_directory(terminal: &Terminal) -> Option<String> {
     let cwd = terminal.blocks.current().map(|block| &block.cwd);
     cwd.filter(|cwd| !cwd.is_empty()).cloned()
-}
-
-/// Quotes a path the way a POSIX shell reads it back as one word.
-fn shell_quote(path: &str) -> String {
-    format!("'{}'", path.replace('\'', "'\\''"))
 }
 
 fn clean_tab_title(title: &str) -> String {
@@ -2057,6 +2253,8 @@ mod tests {
         let layout = SavedLayout {
             tabs: vec![
                 LayoutPane {
+                    pane_cwds: Default::default(),
+                    focused_pane: None,
                     custom_title: None,
                     pinned: false,
                     cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
@@ -2064,6 +2262,8 @@ mod tests {
                     zoomed: false,
                 },
                 LayoutPane {
+                    pane_cwds: Default::default(),
+                    focused_pane: None,
                     custom_title: None,
                     pinned: false,
                     cwd: None,
@@ -2138,6 +2338,259 @@ mod tests {
         )
         .expect("legacy layout");
         assert!(!layout.tabs[0].pinned);
+        assert_eq!(layout.tabs[0].custom_title, None);
+        assert_eq!(layout.tabs[0].focused_pane, None);
+        assert!(layout.tabs[0].pane_cwds.is_empty());
+    }
+
+    fn rename_tab(app: &mut App, title: &str) {
+        app.apply(Command::RenameTab).expect("rename");
+        let length = app.flow_input.as_ref().expect("form").values()[0]
+            .chars()
+            .count();
+        for _ in 0..length {
+            app.flow_backspace();
+        }
+        app.flow_push(title);
+        app.submit_flow().expect("save title");
+    }
+
+    #[test]
+    fn a_manual_tab_name_survives_shell_titles_and_restart() {
+        let shell = crate::platform::default_shell();
+        let (mut app, _receiver) =
+            App::new_with_layout(&shell, (80, 24), crate::theme::resolve("weft-dark"), None)
+                .expect("shell");
+        rename_tab(&mut app, "Backend 日本語");
+        feed_output(&mut app, "\x1b]0;new shell title\x07");
+        app.sync_titles();
+        assert_eq!(app.tab().title, "Backend 日本語");
+        let layout = SavedLayout::decode(&app.capture_layout().encode()).expect("decode");
+        let (restored, _receiver) = App::new_with_layout(
+            &shell,
+            (80, 24),
+            crate::theme::resolve("weft-dark"),
+            Some(layout),
+        )
+        .expect("restore");
+        assert_eq!(restored.tab().title, "Backend 日本語");
+        assert_eq!(
+            restored.tab().custom_title.as_deref(),
+            Some("Backend 日本語")
+        );
+        rename_tab(&mut app, "");
+        assert_eq!(app.tab().custom_title, None);
+        assert_eq!(app.tab().title, "new shell title");
+        feed_output(&mut app, "\x1b]0;next title\x07");
+        app.sync_titles();
+        assert_eq!(app.tab().title, "next title");
+    }
+
+    #[test]
+    fn renaming_can_be_cancelled_and_bounds_unicode_input() {
+        let (mut app, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            crate::theme::resolve("weft-dark"),
+            None,
+        )
+        .expect("shell");
+        let original = app.tab().title.clone();
+        app.apply(Command::RenameTab).expect("rename");
+        app.flow_push(" changed");
+        app.handle_input(b"\x1b").expect("cancel");
+        assert_eq!(app.tab().title, original);
+        assert!(app.flow_input.is_none());
+        rename_tab(&mut app, &format!("\n{}\x1b", "界".repeat(100)));
+        assert_eq!(app.tab().title, "界".repeat(64));
+        assert_eq!(app.tab().title.chars().count(), 64);
+    }
+
+    #[test]
+    fn moving_tabs_preserves_focus_and_pinned_group_boundaries() {
+        let (mut app, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            crate::theme::resolve("weft-dark"),
+            None,
+        )
+        .expect("shell");
+        app.apply(Command::TogglePinTab).expect("pin first");
+        app.apply(Command::NewTab).expect("second");
+        app.apply(Command::NewTab).expect("third");
+        let third = app.tab().id;
+        app.apply(Command::MoveTabLeft).expect("move left");
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tab().id, third);
+        app.apply(Command::MoveTabLeft).expect("pinned boundary");
+        assert_eq!(app.active_tab, 1);
+        app.apply(Command::MoveTabRight).expect("move right");
+        assert_eq!(app.active_tab, 2);
+        assert_eq!(app.tab().id, third);
+        app.apply(Command::MoveTabRight).expect("right boundary");
+        assert_eq!(app.active_tab, 2);
+        let saved = app.capture_layout();
+        assert_eq!(saved.focus, 2);
+        assert!(saved.tabs[0].pinned);
+        assert!(saved.tabs[1..].iter().all(|tab| !tab.pinned));
+    }
+
+    #[test]
+    fn a_named_workspace_reopens_its_tabs_without_reusing_running_session_ids() {
+        let (store, root) = store("workspace-roundtrip");
+        let shell = crate::platform::default_shell();
+        let (mut app, _receiver) =
+            App::new_with_layout(&shell, (80, 24), crate::theme::resolve("weft-dark"), None)
+                .expect("shell");
+        app.set_store(Some(store));
+        rename_tab(&mut app, "API");
+        app.apply(Command::TogglePinTab).expect("pin");
+        app.apply(Command::NewTab).expect("new");
+        rename_tab(&mut app, "Tests");
+        app.apply(Command::SplitRight).expect("split");
+        app.apply(Command::SaveWorkspace).expect("save form");
+        app.flow_push("Backend");
+        app.submit_flow().expect("save");
+        assert!(app.notice.contains("saved"));
+        drop(app);
+        let (mut app, _receiver) =
+            App::new_with_layout(&shell, (80, 24), crate::theme::resolve("weft-dark"), None)
+                .expect("shell");
+        app.set_store(Some(weft_store::Store::open(&root).expect("reopen store")));
+        let original_id = app.tab().id;
+        app.apply(Command::OpenWorkspace).expect("open picker");
+        assert_eq!(app.picker_title(), "Open workspace");
+        assert_eq!(app.picker_labels(), ["Backend"]);
+        app.confirm_picker().expect("open");
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(app.tab().title, "Tests");
+        assert_eq!(app.tab().tree.leaves().len(), 2);
+        assert!(app.tabs[0].pinned);
+        assert_eq!(app.tabs[0].title, "API");
+        assert_ne!(app.tab().id, original_id);
+        assert!(app.tabs.iter().any(|tab| tab.id == original_id));
+        let focused = app.tab().id;
+        app.open_workspace("Backend").expect("open again");
+        assert_eq!(app.tabs.len(), 5);
+        assert_ne!(app.tab().id, focused);
+        assert_eq!(
+            app.tabs
+                .iter()
+                .map(|tab| tab.id)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            5
+        );
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn invalid_workspace_names_and_storage_errors_keep_the_form_open() {
+        let (mut app, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            crate::theme::resolve("weft-dark"),
+            None,
+        )
+        .expect("shell");
+        app.apply(Command::SaveWorkspace).expect("save form");
+        app.submit_flow().expect("empty name");
+        assert!(app.flow_input.is_some());
+        assert!(app.notice.contains("1 to 64"));
+        app.flow_push("Backend\n");
+        app.submit_flow().expect("invalid name");
+        assert!(app.flow_input.is_some());
+        assert!(app.notice.contains("control"));
+        app.flow_backspace();
+        app.submit_flow().expect("storage missing");
+        assert_eq!(app.flow_input.as_ref().expect("form").values(), ["Backend"]);
+        assert!(app.notice.contains("storage is unavailable"));
+        app.flow_cancel();
+        app.apply(Command::OpenWorkspace)
+            .expect("open without store");
+        assert!(app.picker.is_none());
+    }
+
+    #[test]
+    fn each_restored_pane_keeps_its_directory_and_focused_leaf() {
+        let directory = std::env::temp_dir().join(format!("weft pane dirs {}", std::process::id()));
+        let first = directory.join("API ' 日本語");
+        let second = directory.join("Tests");
+        std::fs::create_dir_all(&first).expect("first directory");
+        std::fs::create_dir_all(&second).expect("second directory");
+        let mut tree = SplitTree::new(10);
+        tree.split(10, 20, Orientation::SideBySide);
+        let layout = SavedLayout {
+            tabs: vec![LayoutPane {
+                pane_cwds: [
+                    (10, first.to_string_lossy().into_owned()),
+                    (20, second.to_string_lossy().into_owned()),
+                ]
+                .into(),
+                focused_pane: Some(20),
+                custom_title: None,
+                pinned: false,
+                cwd: None,
+                layout: Some(tree.encode()),
+                zoomed: false,
+            }],
+            focus: 0,
+            sidebar: false,
+        };
+        let encoded = layout.encode();
+        let (app, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            crate::theme::resolve("weft-dark"),
+            SavedLayout::decode(&encoded),
+        )
+        .expect("restore");
+        assert_eq!(app.tab().focus, 20);
+        assert_eq!(app.tab().panes[0].directory.as_deref(), first.to_str());
+        assert_eq!(app.tab().panes[1].directory.as_deref(), second.to_str());
+        let captured = app.capture_layout();
+        assert_eq!(captured.tabs[0].pane_cwds, layout.tabs[0].pane_cwds);
+        assert_eq!(captured.tabs[0].focused_pane, Some(20));
+        drop(app);
+        std::fs::remove_dir_all(directory).expect("cleanup");
+    }
+
+    #[test]
+    fn an_unavailable_saved_directory_falls_back_with_a_notice() {
+        let layout = SavedLayout {
+            tabs: vec![LayoutPane {
+                pane_cwds: Default::default(),
+                focused_pane: Some(999),
+                custom_title: None,
+                pinned: false,
+                cwd: Some(
+                    std::env::temp_dir()
+                        .join("weft missing directory for restore")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                layout: None,
+                zoomed: false,
+            }],
+            focus: 0,
+            sidebar: false,
+        };
+        let (app, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            crate::theme::resolve("weft-dark"),
+            Some(layout),
+        )
+        .expect("fallback");
+        assert!(app.notice.contains("unavailable"));
+        assert!(app.tab().tree.contains(app.tab().focus));
+        assert_eq!(
+            app.tab().panes[0].directory,
+            std::env::current_dir()
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned())
+        );
     }
 
     #[test]
@@ -2145,6 +2598,8 @@ mod tests {
         let theme = crate::theme::resolve("weft-dark");
         let saved = SavedLayout {
             tabs: vec![LayoutPane {
+                pane_cwds: Default::default(),
+                focused_pane: None,
                 custom_title: None,
                 pinned: false,
                 cwd: None,
