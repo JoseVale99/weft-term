@@ -304,6 +304,28 @@ impl Store {
         db::get(&self.database, db::LAYOUT, "window")
     }
 
+    /// Saves a named workspace, replacing its previous opaque layout snapshot.
+    ///
+    /// Names are trimmed, contain 1–80 characters and cannot contain controls.
+    pub fn save_workspace(&self, name: &str, record: &str) -> io::Result<()> {
+        db::save(
+            &self.database,
+            db::WORKSPACES,
+            workspace_name(name)?,
+            record,
+        )
+    }
+
+    /// Every saved workspace as `(name, layout)` pairs, ordered by name.
+    pub fn workspaces(&self) -> io::Result<Vec<(String, String)>> {
+        db::all(&self.database, db::WORKSPACES)
+    }
+
+    /// Deletes a named workspace. An already missing name succeeds.
+    pub fn delete_workspace(&self, name: &str) -> io::Result<()> {
+        db::delete_workspace(&self.database, workspace_name(name)?)
+    }
+
     /// Every saved workflow, ordered by name.
     pub fn workflows(&self) -> io::Result<Vec<WorkflowRecord>> {
         let records = db::all(&self.database, db::WORKFLOWS)?;
@@ -312,6 +334,23 @@ impl Store {
             .filter_map(|(name, record)| decode_workflow(name, record))
             .collect())
     }
+}
+
+fn workspace_name(name: &str) -> io::Result<&str> {
+    if name.chars().any(char::is_control) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "workspace names cannot contain control characters",
+        ));
+    }
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "workspace names must contain between 1 and 80 characters",
+        ));
+    }
+    Ok(name)
 }
 
 fn write_atomic(path: &Path, body: &[u8]) -> io::Result<()> {
@@ -511,6 +550,63 @@ mod tests {
             reopened.layout().expect("read").as_deref(),
             Some("{\"focus\":1}")
         );
+    }
+
+    #[test]
+    fn named_workspaces_replace_and_survive_a_restart() {
+        let (store, root) = store("workspaces");
+        store.save_layout("automatic-layout").expect("layout");
+        store
+            .save_workspace(" Backend ", "first-layout")
+            .expect("save");
+        store
+            .save_workspace("Backend", "updated-layout")
+            .expect("replace");
+        store
+            .save_workspace("Frontend", "another-layout")
+            .expect("save");
+        drop(store);
+
+        let reopened = Store::open(&root).expect("reopen");
+        assert_eq!(
+            reopened.workspaces().expect("workspaces"),
+            [
+                ("Backend".to_owned(), "updated-layout".to_owned()),
+                ("Frontend".to_owned(), "another-layout".to_owned()),
+            ]
+        );
+        assert_eq!(
+            reopened.layout().expect("layout").as_deref(),
+            Some("automatic-layout")
+        );
+        reopened.delete_workspace(" Backend ").expect("delete");
+        reopened
+            .delete_workspace("Backend")
+            .expect("already deleted");
+        drop(reopened);
+        let reopened = Store::open(&root).expect("reopen after delete");
+        assert_eq!(reopened.workspaces().expect("remaining").len(), 1);
+    }
+
+    #[test]
+    fn invalid_workspace_names_are_rejected_without_writing() {
+        let (store, _root) = store("workspace-names");
+        for name in [
+            String::new(),
+            "   ".to_owned(),
+            "line\nbreak".to_owned(),
+            "x".repeat(81),
+        ] {
+            let error = store
+                .save_workspace(&name, "layout")
+                .expect_err("invalid name");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        }
+        assert!(store.workspaces().expect("workspaces").is_empty());
+        store
+            .save_workspace(&"é".repeat(80), "layout")
+            .expect("Unicode name");
+        assert_eq!(store.workspaces().expect("workspace").len(), 1);
     }
 
     fn store(name: &str) -> (Store, PathBuf) {

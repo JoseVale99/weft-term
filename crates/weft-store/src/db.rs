@@ -21,9 +21,10 @@ pub(crate) const SESSIONS: TableDefinition<&str, &str> = TableDefinition::new("s
 pub(crate) const BLOCKS: TableDefinition<&str, &str> = TableDefinition::new("blocks");
 pub(crate) const WORKFLOWS: TableDefinition<&str, &str> = TableDefinition::new("workflows");
 pub(crate) const LAYOUT: TableDefinition<&str, &str> = TableDefinition::new("layout");
+pub(crate) const WORKSPACES: TableDefinition<&str, &str> = TableDefinition::new("workspaces");
 
 /// Schema version this build writes.
-pub const SCHEMA: u64 = 1;
+pub const SCHEMA: u64 = 2;
 
 const IMPORTED: &str = "imported";
 
@@ -106,6 +107,11 @@ fn migrate(database: &Database, target: u64) -> io::Result<()> {
             write.open_table(META).map_err(failure)?;
             write.commit().map_err(failure)?;
             Ok(())
+        }
+        2 => {
+            let write = database.begin_write().map_err(failure)?;
+            write.open_table(WORKSPACES).map_err(failure)?;
+            write.commit().map_err(failure)
         }
         other => Err(io::Error::other(format!("no migration for schema {other}"))),
     }
@@ -307,6 +313,16 @@ pub(crate) fn get(
         .map(|value| value.value().to_owned()))
 }
 
+/// Deletes one named workspace in a single transaction.
+pub(crate) fn delete_workspace(database: &Database, name: &str) -> io::Result<()> {
+    let write = database.begin_write().map_err(failure)?;
+    {
+        let mut table = write.open_table(WORKSPACES).map_err(failure)?;
+        table.remove(name).map_err(failure)?;
+    }
+    write.commit().map_err(failure)
+}
+
 /// Every `(name, record)` pair of a keyed table, ordered by name.
 pub(crate) fn all(
     database: &Database,
@@ -459,6 +475,46 @@ mod tests {
 
         let error = open_versioned(&path, 0).unwrap_err();
         assert!(error.to_string().contains("newer weft"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn workspace_migration_preserves_existing_records() {
+        let path = path("workspaces-migration");
+        let database = open_versioned(&path, 1).expect("old schema");
+        save(&database, LAYOUT, "window", "old-layout").expect("save layout");
+        append_history(&database, &["cargo test".to_owned()]).expect("history");
+        save(&database, WORKFLOWS, "build", "old-workflow").expect("workflow");
+        drop(database);
+
+        let database = open(&path).expect("upgrade");
+        assert_eq!(read_meta(&database).expect("schema"), Some(SCHEMA));
+        assert_eq!(
+            get(&database, LAYOUT, "window").expect("layout").as_deref(),
+            Some("old-layout")
+        );
+        assert_eq!(
+            recent(&database, HISTORY, 10).expect("history"),
+            ["cargo test"]
+        );
+        assert_eq!(
+            get(&database, WORKFLOWS, "build")
+                .expect("workflow")
+                .as_deref(),
+            Some("old-workflow")
+        );
+        assert!(all(&database, WORKSPACES).expect("workspaces").is_empty());
+        save(&database, WORKSPACES, "Backend", "new-layout").expect("workspace");
+        drop(database);
+
+        let database = open(&path).expect("reopen");
+        assert_eq!(
+            get(&database, WORKSPACES, "Backend")
+                .expect("workspace")
+                .as_deref(),
+            Some("new-layout")
+        );
+        drop(database);
         let _ = fs::remove_file(path);
     }
 
