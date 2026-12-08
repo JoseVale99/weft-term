@@ -1,5 +1,18 @@
 # Plan de cierre de la interfaz y de la aplicación
 
+## Objetivo de producto y referencia visual
+
+Entregar una terminal de escritorio profesional, con espacios de proyecto,
+navegación lateral, salida organizada en bloques, personalización visual y
+asistente integrado. La revisión del 8 de diciembre de 2026 incorpora las
+capturas aportadas por el usuario. La captura actual de Weft evidencia texto
+demasiado pequeño, pestañas poco reconocibles, escasa jerarquía y una barra
+de estado difícil de leer. Esos defectos pasan a ser prioridad de producto.
+
+Las capturas de Warp orientan capacidades y calidad esperada. Weft tendrá
+composición, iconografía, textos y temas propios. La calidad se evalúa por
+legibilidad, coherencia, interacción y rendimiento de la ventana real.
+
 ## Dirección técnica
 
 Mantener la aplicación de escritorio en Rust con winit, wgpu y glyphon.
@@ -7,10 +20,49 @@ El motor de terminal permanece independiente de la interfaz. Evaluar widgets
 Rust si los controles propios dificultan accesibilidad, foco o mantenimiento.
 Comprobar esa decisión con teclado, ratón, escalado y lector de pantalla.
 
+El motor, la persistencia, la integración del shell, el transporte de IA y
+la interfaz se implementan en Rust. Priorizar render GPU del terminal y
+trabajo de disco, red y consultas fuera del hilo de eventos. Los paneles
+comparten el estado existente de App y usan controles gráficos con medidas
+en píxeles lógicos. La cuadrícula del terminal conserva su geometría de celdas.
+
+- [ ] Probar una integración de widgets Rust sobre wgpu con un panel de ajustes
+  y un lateral redimensionable. Comparar con ampliar el render actual y
+  documentar compatibilidad de wgpu, fuentes, foco, IME y accesibilidad.
+- [ ] Elegir la solución con mediciones de memoria, latencia y frame time en
+  Fedora antes de extenderla al resto del escritorio.
+
+## Hito previo obligatorio de diseño
+
+- [ ] Definir tokens de color, separación, tipografía, radios, bordes y estados
+  para toda la UI. Definir fuente de interfaz y fuente monoespaciada del terminal.
+- [ ] Corregir tamaño inicial de texto, escala HiDPI, contraste y cursor. Probar
+  texto de interfaz de 13–14 px lógicos y terminal de 14–16 px como punto de
+  partida ajustable, con zoom de teclado y restablecimiento.
+- [ ] Diseñar tres pantallas de Weft con contenido representativo: terminal
+  trabajando, apariencia y espacio restaurado con asistente abierto.
+- [ ] Revisar las tres pantallas con el usuario antes de dar por cerrada la
+  dirección visual y extenderla a todas las vistas.
+- [ ] Implementar un primer recorrido visual en la ventana de Fedora y
+  capturarlo a 1280×800 y 1920×1080, con escalas 100 %, 150 % y 200 %.
+
+Aceptación: texto legible, pestaña y panel activos reconocibles, controles sin
+solapamiento y mismas reglas visuales en las tres pantallas. Registrar cada
+captura con tamaño de ventana, escala y tema. La revisión visual acompaña
+los tests de comportamiento.
+
 ## Hitos de interfaz
 
 ### 1. Ventana y navegación
 
+- [ ] Barra superior con espacio activo, búsqueda global y accesos a nueva
+  pestaña, divisiones y ajustes. Cada icono tiene tooltip y nombre accesible.
+- [ ] Lateral redimensionable y plegable con pestañas verticales buscables,
+  grupos por espacio y estados de proceso activo, terminado y error.
+- [ ] Preferencia persistente para disposición horizontal o vertical.
+- [ ] Panel de herramientas con explorador de proyecto de solo lectura,
+  historial y conversaciones. Carga de carpetas bajo demanda y exclusión de
+  directorios voluminosos por defecto, configurable por proyecto.
 - [ ] Barra de pestañas y accesos visibles a apariencia, espacios y asistente.
 - [ ] Foco visible y acciones equivalentes desde la paleta.
 - [ ] Verificación GPU en Linux, macOS y Windows con escalas 100 % y 200 %.
@@ -19,9 +71,25 @@ Comprobar esa decisión con teclado, ratón, escalado y lector de pantalla.
 Aceptación: abrir pestaña, dividir, cambiar foco, buscar y volver a escribir
 usando teclado y ratón en los tres sistemas.
 
+### 1b. Superficie de terminal y bloques
+
+- [ ] Presentar comando, directorio, duración y código de salida con jerarquía
+  clara usando los bloques ya existentes del motor y la integración del shell.
+- [ ] Acciones de copiar comando, copiar salida, contraer y buscar un bloque.
+- [ ] Entrada multilínea legible, historial y completado con foco explícito.
+- [ ] Mostrar contexto Git cuando esté disponible mediante consultas asíncronas
+  acotadas, actualizadas por cambios relevantes del directorio o del comando.
+- [ ] Probar vim, less y otros programas de pantalla alternativa, selección,
+  scrollback y programas sin marcadores de integración.
+
+Aceptación: ejecutar, seleccionar, copiar y contraer bloques con teclado y
+ratón. La salida a pantalla alternativa conserva su comportamiento y el
+render sigue respondiendo bajo salida intensa.
+
 ### 2. Pestañas para trabajo diario
 
 - [ ] Nombre manual con prioridad sobre el título del shell.
+- [ ] Renombrado inline, menú contextual y botón visible para crear pestaña.
 - [x] Fijar y desfijar desde la paleta, indicador visible y persistencia.
 - [ ] Reordenar con teclado y arrastre conservando el foco.
 - [ ] Color por pestaña y reapertura de la última cerrada.
@@ -33,6 +101,12 @@ orden, colores, fijación y foco al reiniciar.
 ### 3. Apariencia
 
 - [ ] Ajustes con temas claro, oscuro, del sistema y alto contraste.
+- [ ] Pantalla de ajustes con categorías, búsqueda, selectores, sliders,
+  interruptores y atajos editables con detección de conflictos.
+- [ ] Galería de temas propios con miniaturas y vista previa del terminal,
+  lateral, pestañas, bloques y asistente.
+- [ ] Densidad, padding y opacidad configurables con valores predeterminados
+  legibles. Medir el impacto de transparencias antes de incorporarlas.
 - [ ] Fuente, tamaño, cursor, selección, fondo y paleta ANSI configurables.
 - [ ] Vista previa con salida real, aplicar, cancelar y restablecer.
 - [ ] Importar y exportar el formato TOML existente con errores por campo.
@@ -55,6 +129,10 @@ de procesos requiere un diseño posterior de sesiones persistentes.
 ### 5. Asistente y consumo de IA
 
 - [ ] Proveedor y modelo, contexto visible, cancelación y aprobación de herramientas.
+- [ ] Panel gráfico de conversación con respuesta en streaming, bloques de
+  código copiables y estado visible de las herramientas.
+- [ ] Página de uso con filtros de proyecto, modelo y período, detalles por
+  solicitud y avisos de presupuesto.
 - [ ] Registro por solicitud con tokens de entrada y salida, caché cuando el
   proveedor la informe, latencia, estado y coste estimado con tarifa fechada.
 - [ ] Totales por conversación, proyecto, modelo y período.
@@ -85,16 +163,31 @@ terminal funciona desde el primer arranque sin configurar IA.
 
 ## Orden de ejecución
 
-Primero cerrar el recorrido crear Backend, renombrar y fijar, dividir,
-guardar, cerrar y restaurar. Seguir con apariencia, consumo de IA y las
-puertas de lanzamiento. Cada comportamiento incorpora su prueba y pasa
-el gate. Las casillas se marcan al verificar la entrega.
+1. Resolver legibilidad y escalado, diseñar las tres pantallas y elegir la
+   integración de controles Rust con una prueba medida en Fedora.
+2. Construir barra superior, lateral, pestañas y panel de ajustes con el
+   sistema visual aprobado. Completar nombres, fijación y reordenación.
+3. Integrar bloques, explorador y espacios guardados. Cerrar el recorrido
+   crear Backend, renombrar y fijar, dividir, guardar, cerrar y restaurar.
+4. Completar galería de temas, tipografía y personalización de todo el escritorio.
+5. Completar conversación de IA y página de consumo.
+6. Verificar accesibilidad, rendimiento, recuperación y distribución en las
+   tres plataformas, además de la revisión visual final.
 
-Las pestañas horizontales son la propuesta inicial. Evaluar pestañas verticales
-y grupos después de probar doce pestañas. La referencia funcional a otros
-terminales se implementa con diseño, textos y recursos propios de Weft.
+Cada comportamiento incorpora su prueba y pasa el gate. Las casillas se
+marcan al verificar la entrega. UI terminada requiere revisión visual de
+terminal, ajustes y asistente, todos los recorridos aceptados y mediciones
+del escritorio real en Linux, macOS y Windows.
 
 ## Avance verificado
+
+Segunda entrega en curso de revisión visual: el render GPU usa el tamaño de
+fuente configurado al dar forma al texto, con base de 15 px y línea de 22 px
+lógicos. Recalcula las medidas cuando cambia la escala del monitor y renueva
+la caché al cambiar métricas o ancho. La barra admite cambiar de pestaña por
+clic con hit testing sobre sus etiquetas visibles. Pruebas de cambio de
+métricas y pestañas recortadas incorporadas. Gate completo aprobado en Linux.
+Pendientes las capturas y la aceptación visual en Fedora y otros sistemas.
 
 Primera entrega: fijación desde la paleta compartida por GPU y TUI, orden con
 las fijadas al principio, foco conservado, indicador `[pin]` y restauración
