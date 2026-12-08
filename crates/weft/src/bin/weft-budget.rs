@@ -18,10 +18,9 @@ use webpki_roots as _;
 use weft_agent as _;
 use weft_config as _;
 use weft_store as _;
+use weft_term::vt::Terminal;
 use wgpu as _;
 use winit as _;
-
-use weft_term::vt::Terminal;
 
 /// Frame budget in milliseconds.
 const BUDGET_MS: f64 = 8.0;

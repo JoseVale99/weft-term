@@ -5,7 +5,7 @@
 //! this module produces.
 
 /// Direction in which an area is split.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Orientation {
     /// Panes stacked top to bottom.
     #[default]
@@ -234,10 +234,79 @@ pub struct Layout {
     pub separators: Vec<Segment>,
 }
 
+/// A split tree as plain data, so an interface can save the layout and build
+/// it back without knowing the tree: leaves keep their pane id and splits keep
+/// their direction and their ratio.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum LayoutNode {
+    /// A pane.
+    Leaf(usize),
+    /// Two children; `first` is on top or on the left.
+    Split {
+        /// Direction of this split.
+        orientation: Orientation,
+        /// Percentage of the usable cells given to `first`.
+        ratio: u8,
+        /// First child.
+        first: Box<LayoutNode>,
+        /// Second child.
+        second: Box<LayoutNode>,
+    },
+}
+
+impl LayoutNode {
+    /// The layout tree with a single pane.
+    pub fn leaf(id: usize) -> Self {
+        Self::Leaf(id)
+    }
+}
+
 /// A binary tree of panes with one focused leaf.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitTree {
     root: Node,
+}
+
+impl WindowLayout {
+    /// Encodes the layout as the single line a store keeps.
+    pub fn encode(&self) -> String {
+        serde_json::to_string(self).expect("a layout always encodes")
+    }
+
+    /// Decodes a saved layout, or `None` when another version wrote it.
+    ///
+    /// A saved layout is a hint, not state the terminal needs: one that cannot
+    /// be understood is ignored instead of failing the start.
+    pub fn decode(record: &str) -> Option<Self> {
+        serde_json::from_str(record).ok()
+    }
+}
+
+/// One pane as the layout remembers it: a shell in a tab.
+///
+/// This is what a window saves between runs, so it says nothing about how the
+/// panes are drawn, only where each shell was and how the tab was split.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LayoutPane {
+    /// Directory the shell starts in, when the tab had already left the one the
+    /// terminal opened in.
+    pub cwd: Option<String>,
+    /// Saved split tree of the tab, if the tab holds more than one pane.
+    pub layout: Option<String>,
+    /// Whether one pane filled the tab.
+    pub zoomed: bool,
+}
+
+/// The tabs of one window, in strip order, and the one that was focused.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WindowLayout {
+    // Named apart from the geometry [`Layout`] a tab is resized with.
+    /// One entry per tab.
+    pub tabs: Vec<LayoutPane>,
+    /// Index of the focused tab.
+    pub focus: usize,
+    /// Whether the sidebar was open.
+    pub sidebar: bool,
 }
 
 impl SplitTree {
@@ -281,6 +350,75 @@ impl SplitTree {
     /// adjusting its nearest enclosing split and clamping the ratio.
     pub fn resize(&mut self, focus: usize, delta: i16) -> bool {
         self.root.resize(focus, delta)
+    }
+
+    /// Rebuilds a tree from saved plain data, as long as every pane keeps its
+    /// id: nothing stops a caller from handing over two panes with the same
+    /// id, and the layout would then draw one of them twice.
+    pub fn from_layout(root: &LayoutNode) -> Option<Self> {
+        fn build(node: &LayoutNode, seen: &mut Vec<usize>) -> Node {
+            match node {
+                LayoutNode::Leaf(id) => {
+                    seen.push(*id);
+                    Node::Leaf(*id)
+                }
+                LayoutNode::Split {
+                    orientation,
+                    ratio,
+                    first,
+                    second,
+                } => Node::Split {
+                    orientation: *orientation,
+                    ratio: (*ratio).clamp(10, 90),
+                    first: Box::new(build(first, seen)),
+                    second: Box::new(build(second, seen)),
+                },
+            }
+        }
+        let mut seen = Vec::new();
+        let root = build(root, &mut seen);
+        let mut ids = seen.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        if seen.is_empty() || ids.len() != seen.len() {
+            return None;
+        }
+        Some(Self { root })
+    }
+
+    /// The tree as plain data, ready to be saved.
+    pub fn to_layout(&self) -> LayoutNode {
+        fn walk(node: &Node) -> LayoutNode {
+            match node {
+                Node::Leaf(id) => LayoutNode::Leaf(*id),
+                Node::Split {
+                    orientation,
+                    ratio,
+                    first,
+                    second,
+                } => LayoutNode::Split {
+                    orientation: *orientation,
+                    ratio: *ratio,
+                    first: Box::new(walk(first)),
+                    second: Box::new(walk(second)),
+                },
+            }
+        }
+        walk(&self.root)
+    }
+
+    /// Encodes the tree so a saved window can put it back together.
+    pub fn encode(&self) -> String {
+        serde_json::to_string(&self.to_layout()).expect("a split tree always encodes")
+    }
+
+    /// Rebuilds a tree written by [`SplitTree::encode`].
+    ///
+    /// `None` when the data is not a tree this version can honour: a saved
+    /// layout is a hint, so the window falls back to a single pane.
+    pub fn decode(record: &str) -> Option<Self> {
+        let node: LayoutNode = serde_json::from_str(record).ok()?;
+        Self::from_layout(&node)
     }
 
     /// Computes pane rectangles and separators for an area.
@@ -396,6 +534,42 @@ mod tests {
         assert!(heights(10, 0).is_empty());
         assert!(heights(2, 2).is_empty());
         assert!(spans(4, 3).is_empty());
+    }
+
+    #[test]
+    fn a_saved_tree_comes_back_with_its_ratios() {
+        let mut tree = SplitTree::new(1);
+        tree.split(1, 2, Orientation::SideBySide);
+        tree.resize(2, 20);
+        tree.split(2, 3, Orientation::Stacked);
+        let saved = tree.to_layout();
+        let back = SplitTree::from_layout(&saved).expect("rebuild");
+        assert_eq!(back, tree);
+        assert_eq!(back.layout(area()), tree.layout(area()));
+        assert_eq!(back.leaves(), [1, 2, 3]);
+        // Round-tripping again is stable, so saving never drifts.
+        assert_eq!(back.to_layout(), saved);
+    }
+
+    #[test]
+    fn a_saved_tree_needs_distinct_panes() {
+        let repeated = LayoutNode::Split {
+            orientation: Orientation::Stacked,
+            ratio: 50,
+            first: Box::new(LayoutNode::leaf(1)),
+            second: Box::new(LayoutNode::leaf(1)),
+        };
+        assert!(SplitTree::from_layout(&repeated).is_none());
+        // Out-of-range ratios are clamped instead of refused: the pane ids are
+        // what makes a layout usable.
+        let clamped = SplitTree::from_layout(&LayoutNode::Split {
+            orientation: Orientation::Stacked,
+            ratio: 0,
+            first: Box::new(LayoutNode::leaf(1)),
+            second: Box::new(LayoutNode::leaf(2)),
+        })
+        .expect("rebuild");
+        assert_eq!(clamped.leaves(), [1, 2]);
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub(crate) const HISTORY: TableDefinition<&str, &str> = TableDefinition::new("hi
 pub(crate) const SESSIONS: TableDefinition<&str, &str> = TableDefinition::new("sessions");
 pub(crate) const BLOCKS: TableDefinition<&str, &str> = TableDefinition::new("blocks");
 pub(crate) const WORKFLOWS: TableDefinition<&str, &str> = TableDefinition::new("workflows");
+pub(crate) const LAYOUT: TableDefinition<&str, &str> = TableDefinition::new("layout");
 
 /// Schema version this build writes.
 pub const SCHEMA: u64 = 1;
@@ -60,6 +61,16 @@ pub(crate) fn open_versioned(path: &Path, version: u64) -> io::Result<Database> 
 fn create(path: &Path) -> io::Result<Database> {
     match Database::create(path) {
         Ok(database) => return Ok(database),
+        // Another window holds the database: redb takes one writer at a time,
+        // so the second terminal runs without one instead of losing the first
+        // window's data to a "broken" rename. Only a file redb cannot open at
+        // all is worth setting aside.
+        Err(redb::DatabaseError::DatabaseAlreadyOpen) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "another weft window is using the database",
+            ));
+        }
         Err(_) => set_aside(path),
     }
     Database::create(path).map_err(failure)
@@ -91,6 +102,7 @@ fn migrate(database: &Database, target: u64) -> io::Result<()> {
             write.open_table(SESSIONS).map_err(failure)?;
             write.open_table(BLOCKS).map_err(failure)?;
             write.open_table(WORKFLOWS).map_err(failure)?;
+            write.open_table(LAYOUT).map_err(failure)?;
             write.open_table(META).map_err(failure)?;
             write.commit().map_err(failure)?;
             Ok(())
@@ -275,6 +287,24 @@ pub(crate) fn save(
         open.insert(name, record).map_err(failure)?;
     }
     write.commit().map_err(failure)
+}
+
+/// Reads one row, if the table or the name is missing.
+pub(crate) fn get(
+    database: &Database,
+    table: TableDefinition<'static, &'static str, &'static str>,
+    name: &str,
+) -> io::Result<Option<String>> {
+    let read = database.begin_read().map_err(failure)?;
+    let open = match read.open_table(table) {
+        Ok(open) => open,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+        Err(error) => return Err(io::Error::other(error.to_string())),
+    };
+    Ok(open
+        .get(name)
+        .map_err(failure)?
+        .map(|value| value.value().to_owned()))
 }
 
 /// Every `(name, record)` pair of a keyed table, ordered by name.
