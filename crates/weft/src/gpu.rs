@@ -304,6 +304,7 @@ struct GpuRenderer {
     quad_pipeline: wgpu::RenderPipeline,
     quad_buffer: wgpu::Buffer,
     cell_width: f32,
+    font_size: f32,
 }
 
 impl GpuRenderer {
@@ -418,6 +419,7 @@ impl GpuRenderer {
             quad_pipeline,
             quad_buffer,
             cell_width,
+            font_size,
         }
     }
 
@@ -540,7 +542,7 @@ impl GpuRenderer {
         if let Some((text, _)) = preedit {
             keys.push(shaping::Key::new(text, false, false));
         }
-        let metrics = Metrics::new(self.cell_width, line_height);
+        let metrics = Metrics::new(self.font_size, line_height);
         self.shaping
             .ensure(&mut self.font_system, metrics, width, &keys);
         let mut text_areas: Vec<TextArea<'_>> = Vec::with_capacity(shaped.len());
@@ -697,7 +699,7 @@ fn measure_cell(font_system: &mut glyphon::FontSystem, font_size: f32, line_heig
         Shaping::Advanced,
     ));
     buffer.shape_until_scroll(font_system, false);
-    let Some(layout) = buffer.layout_runs().next() else {
+    let Some(layout) = buffer.layout_runs().find(|run| !run.glyphs.is_empty()) else {
         return font_size * 0.6;
     };
     let Some(first) = layout.glyphs.first() else {
@@ -722,6 +724,9 @@ impl ApplicationHandler<UserEvent> for GpuState {
         // Let the platform IME show its candidate list over the grid.
         window.set_ime_allowed(true);
         let size = window.inner_size();
+        let scale = window.scale_factor() as f32;
+        self.font_size = 15.0 * scale;
+        self.line_height = 22.0 * scale;
         let renderer = GpuRenderer::new(
             &window,
             (size.width, size.height),
@@ -739,6 +744,21 @@ impl ApplicationHandler<UserEvent> for GpuState {
         match event {
             WindowEvent::Resized(size) => {
                 self.apply_size(size.width, size.height);
+                self.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.font_size = 15.0 * scale_factor as f32;
+                self.line_height = 22.0 * scale_factor as f32;
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.font_size = self.font_size;
+                    renderer.cell_width =
+                        measure_cell(&mut renderer.font_system, self.font_size, self.line_height);
+                    self.cell_width = renderer.cell_width;
+                }
+                if let Some(window) = &self.window {
+                    let size = window.inner_size();
+                    self.apply_size(size.width, size.height);
+                }
                 self.request_redraw();
             }
             WindowEvent::ModifiersChanged(event) => self.modifiers = event.state(),
@@ -898,6 +918,22 @@ impl GpuState {
     }
 
     fn pointer_pressed(&mut self) {
+        let top = f64::from(MARGIN);
+        if self.app.palette.is_none()
+            && self.pointer.1 >= top
+            && self.pointer.1 < top + f64::from(self.line_height)
+        {
+            let column = ((self.pointer.0 - top) / f64::from(self.cell_width)).floor();
+            if column >= 0.0
+                && let Some(index) = tab_at_column(&self.app, column as usize)
+            {
+                self.app.focus_saved_tab(index);
+                self.app.save_layout();
+                self.selection = None;
+                self.dragging = false;
+            }
+            return;
+        }
         if self.app.palette.is_some() {
             let Some((column, row)) = self.cell_at(self.pointer) else {
                 return;
@@ -1427,6 +1463,13 @@ enum UserEvent {
     Wake,
 }
 
+/// Uses the drawn labels for hit testing so clipped tabs cannot receive clicks.
+fn tab_at_column(app: &App, column: usize) -> Option<usize> {
+    tab_strip_runs(app, app.dimensions.0)
+        .iter()
+        .position(|run| column >= run.x && column < run.x + run.text.chars().count())
+}
+
 /// The tab strip across the top: ` 1:zsh 2:bash `, active tab inverted.
 fn tab_strip_runs(app: &App, width: usize) -> Vec<Run> {
     let theme = app.theme;
@@ -1831,9 +1874,9 @@ pub fn run(show_fps: bool) -> io::Result<()> {
         app,
         pending,
         renderer: None,
-        font_size: 14.0,
-        line_height: 18.0,
-        cell_width: 8.4,
+        font_size: 15.0,
+        line_height: 22.0,
+        cell_width: 9.0,
         surface: (900, 560),
         modifiers: ModifiersState::default(),
         pointer: (0.0, 0.0),
@@ -1855,6 +1898,25 @@ pub fn run(show_fps: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_hits_follow_labels_and_ignore_clipped_tabs() {
+        let (mut app, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            theme::resolve("weft-dark"),
+            None,
+        )
+        .expect("shell");
+        app.apply(crate::app::Command::NewTab).expect("tab");
+        app.apply(crate::app::Command::TogglePinTab).expect("pin");
+        let runs = tab_strip_runs(&app, 80);
+        assert_eq!(tab_at_column(&app, 0), None);
+        assert_eq!(tab_at_column(&app, runs[0].x), Some(0));
+        assert_eq!(tab_at_column(&app, runs[1].x), Some(1));
+        app.resize((runs[1].x, 24));
+        assert_eq!(tab_at_column(&app, runs[1].x), None);
+    }
     use weft_term::vt::Terminal;
 
     #[test]

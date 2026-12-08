@@ -37,6 +37,7 @@ impl Key {
 #[derive(Debug, Default)]
 pub struct ShapingCache {
     buffers: HashMap<Key, Buffer>,
+    geometry: Option<(Metrics, f32)>,
     shaped: u64,
     reused: u64,
 }
@@ -55,6 +56,10 @@ impl ShapingCache {
         width: f32,
         keys: &[Key],
     ) {
+        if self.geometry != Some((metrics, width)) {
+            self.buffers.clear();
+            self.geometry = Some((metrics, width));
+        }
         if self.buffers.len().saturating_add(keys.len()) > LIMIT {
             self.buffers.clear();
         }
@@ -161,6 +166,38 @@ mod tests {
         assert_eq!(cache.len(), 3);
         assert_eq!(cache.shaped(), 3);
         assert_eq!(cache.reused(), 0);
+    }
+
+    #[test]
+    fn changing_font_metrics_reshapes_existing_text() {
+        let mut font_system = FontSystem::new();
+        let mut cache = ShapingCache::new();
+        let text = key("MMMM", false, false);
+        cache.ensure(
+            &mut font_system,
+            Metrics::new(14.0, 20.0),
+            400.0,
+            std::slice::from_ref(&text),
+        );
+        let before = cache
+            .get(&text)
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0, f32::max);
+        cache.ensure(
+            &mut font_system,
+            Metrics::new(28.0, 40.0),
+            400.0,
+            std::slice::from_ref(&text),
+        );
+        let after = cache
+            .get(&text)
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0, f32::max);
+        assert!(after > before * 1.9);
+        assert_eq!(cache.shaped(), 2);
+        assert_eq!(cache.len(), 1);
     }
 
     #[test]
