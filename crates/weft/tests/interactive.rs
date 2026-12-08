@@ -17,6 +17,7 @@ use webpki_roots as _;
 use weft_agent as _;
 use weft_config as _;
 use weft_store as _;
+#[cfg(unix)]
 use weft_term::pty::Session;
 use wgpu as _;
 use winit as _;

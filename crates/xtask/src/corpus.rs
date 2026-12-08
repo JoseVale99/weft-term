@@ -11,8 +11,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use weft_term::Session;
 use weft_term::corpus::{self, Action, Scenario};
-use weft_term::pty::Session;
 
 /// How long a recording may stay silent before it is abandoned.
 const TIMEOUT: Duration = Duration::from_secs(10);
