@@ -446,6 +446,10 @@ mod windows_glue {
 
     impl Conpty {
         /// Identifier of the process attached to this console.
+        // The handle is an opaque kernel object that only its own API
+        // touches; `not_unsafe_ptr_arg_deref` cannot see the SAFETY contract
+        // documented above each call.
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
         pub fn process_id(process: StdHandle) -> u32 {
             // SAFETY: the handle was returned by `CreateProcessW` and stays
             // valid until the session closes it.
