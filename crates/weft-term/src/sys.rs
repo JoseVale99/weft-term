@@ -505,8 +505,13 @@ mod windows_glue {
             Ok(())
         }
 
-        /// Spawns a child attached to this console. Returns the process handle.
-        pub fn spawn(&mut self, command_line: &[u16]) -> io::Result<StdHandle> {
+        /// Spawns a child attached to this console with `environment` as its
+        /// `KEY=value` block. Returns the process handle.
+        pub fn spawn(
+            &mut self,
+            command_line: &[u16],
+            environment: &[u16],
+        ) -> io::Result<StdHandle> {
             let mut list_size = 0usize;
             // SAFETY: a NULL list only asks for the required size.
             let measured = unsafe {
@@ -568,7 +573,8 @@ mod windows_glue {
                 thread_id: 0,
             };
             // SAFETY: every pointer is valid or null; the wide command line is
-            // mutable as the API may write; the startup struct is extended, so
+            // mutable as the API may write and the environment block stays
+            // valid for the call; the startup struct is extended, so
             // the flag is set and the `size` field already says `StartupInfoExW`.
             // The pseudo-console attribute gives the client its standard handles,
             // so no handle inheritance is needed here.
@@ -580,7 +586,7 @@ mod windows_glue {
                     std::ptr::null(),
                     0,
                     EXTENDED_STARTUPINFO_PRESENT,
-                    std::ptr::null(),
+                    environment.as_ptr().cast(),
                     std::ptr::null(),
                     &startup.info,
                     &mut information,
