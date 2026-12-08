@@ -39,6 +39,22 @@ fn exit_status(code: u32) -> ExitStatus {
 impl Session {
     /// Spawns `program` with `args` attached to a new pseudo console.
     pub fn spawn(program: &str, args: &[&str], cols: usize, rows: usize) -> io::Result<Self> {
+        Self::spawn_stamped(program, args, cols, rows, &[])
+    }
+
+    /// Spawns `program` on a new pseudo console and records the surrounding
+    /// session.
+    ///
+    /// `stamp` holds `KEY=value` pairs for the shell environment, which is how
+    /// the shell integration names the session without the interface having to
+    /// know anything about shell syntax. Mirrors the Unix driver in `pty`.
+    pub fn spawn_stamped(
+        program: &str,
+        args: &[&str],
+        cols: usize,
+        rows: usize,
+        stamp: &[(&str, String)],
+    ) -> io::Result<Self> {
         let (mut conpty, input, output) = Conpty::open(cols, rows)?;
 
         // A single wide command line, Windows style.
@@ -50,7 +66,16 @@ impl Session {
         }
         command_line.push(0);
 
-        let process = conpty.spawn(&command_line)?;
+        let environment = environment_block(
+            std::env::vars_os().map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.to_string_lossy().into_owned(),
+                )
+            }),
+            stamp,
+        );
+        let process = conpty.spawn(&command_line, &environment)?;
         Ok(Self {
             input,
             output,
@@ -106,6 +131,39 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Builds the `KEY=value\0` environment block `CreateProcessW` expects:
+/// every inherited entry plus the `stamp` overrides, each pair terminated by
+/// a NUL and the block by a second one. Pairs whose key is empty or
+/// contains `=` or a NUL, or whose value contains a NUL, are dropped rather
+/// than allowed to corrupt the framing.
+///
+/// Kept platform-free (like `push_quoted`) so the block layout is testable
+/// without a console; the tests below run on Windows alongside the session
+/// test.
+fn environment_block(
+    inherited: impl IntoIterator<Item = (String, String)>,
+    stamp: &[(&str, String)],
+) -> Vec<u16> {
+    let mut block: Vec<u16> = Vec::new();
+    let mut push_pair = |block: &mut Vec<u16>, key: &str, value: &str| {
+        if key.is_empty() || key.contains('=') || key.contains('\0') || value.contains('\0') {
+            return;
+        }
+        block.extend(key.encode_utf16());
+        block.push(b'=' as u16);
+        block.extend(value.encode_utf16());
+        block.push(0);
+    };
+    for (key, value) in inherited {
+        push_pair(&mut block, &key, &value);
+    }
+    for (key, value) in stamp {
+        push_pair(&mut block, key, value);
+    }
+    block.push(0);
+    block
 }
 
 /// Appends `text` in UTF-16, quoted when it contains spaces, Windows style.
@@ -184,6 +242,39 @@ mod tests {
         );
         let exit = exit.unwrap_or_else(|| wait_for_exit(&mut session));
         assert_eq!(exit.code(), Some(0), "cmd.exe failed");
+    }
+
+    /// The block `CreateProcessW` wants: `KEY=value` pairs separated by single
+    /// NULs and closed by a second one, stamp entries after the inherited
+    /// ones so they win on duplicate keys.
+    #[test]
+    fn the_environment_block_layers_the_stamp_over_the_inherited_env() {
+        let stamp = [("WEFT_SESSION", "4242-1700000000000".to_owned())];
+        let block = environment_block(
+            [
+                ("PATH".to_owned(), "C:\\Windows".to_owned()),
+                ("TERM".to_owned(), "dumb".to_owned()),
+            ],
+            &stamp,
+        );
+        let text = String::from_utf16_lossy(&block);
+        assert_eq!(
+            text,
+            "PATH=C:\\Windows\0TERM=dumb\0WEFT_SESSION=4242-1700000000000\0\0"
+        );
+    }
+
+    /// Keys or values that would corrupt the block's framing are dropped
+    /// instead of being passed through.
+    #[test]
+    fn the_environment_block_drops_pairs_that_would_break_its_framing() {
+        let stamp = [
+            ("", "sin nombre".to_owned()),
+            ("CON=CLAVE", "clave falsa".to_owned()),
+        ];
+        let block = environment_block([("BUENA".to_owned(), "si".to_owned())], &stamp);
+        let text = String::from_utf16_lossy(&block);
+        assert_eq!(text, "BUENA=si\0\0");
     }
 
     /// Child state for failure messages, with the code in hex as the Windows
