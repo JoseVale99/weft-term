@@ -84,6 +84,13 @@ pub struct FlowInput {
     flow: Flow,
     values: Vec<String>,
     field: usize,
+    purpose: InputPurpose,
+}
+
+#[derive(Debug)]
+enum InputPurpose {
+    Workflow,
+    RenameTab { tab_id: usize },
 }
 
 impl FlowInput {
@@ -93,6 +100,7 @@ impl FlowInput {
             flow,
             values,
             field: 0,
+            purpose: InputPurpose::Workflow,
         }
     }
 
@@ -113,6 +121,13 @@ impl FlowInput {
     }
 
     fn push(&mut self, text: &str) {
+        if matches!(self.purpose, InputPurpose::RenameTab { .. }) {
+            if let Some(value) = self.values.get_mut(0) {
+                let remaining = 64usize.saturating_sub(value.chars().count());
+                value.extend(text.chars().filter(|ch| !ch.is_control()).take(remaining));
+            }
+            return;
+        }
         if let Some(value) = self.values.get_mut(self.field) {
             value.push_str(text);
         }
@@ -245,6 +260,7 @@ pub struct Pane {
 pub struct Tab {
     pub id: usize,
     pub title: String,
+    pub custom_title: Option<String>,
     pub pinned: bool,
     pub panes: Vec<Pane>,
     pub focus: usize,
@@ -278,6 +294,9 @@ pub enum Command {
     NewTab,
     NextTab,
     TogglePinTab,
+    RenameTab,
+    MoveTabLeft,
+    MoveTabRight,
     CloseTab,
     SplitDown,
     SplitRight,
@@ -297,7 +316,7 @@ pub enum Command {
 }
 
 /// Palette entries, in display order.
-pub const PALETTE: [(&str, Command); 19] = [
+pub const PALETTE: [(&str, Command); 22] = [
     ("New tab (Ctrl-Shift-T)", Command::NewTab),
     ("Next tab", Command::NextTab),
     ("Close tab (Ctrl-Shift-X)", Command::CloseTab),
@@ -316,6 +335,9 @@ pub const PALETTE: [(&str, Command); 19] = [
     ("Find in scrollback (Ctrl-Shift-F)", Command::Find),
     ("Assistant (Ctrl-Shift-A)", Command::Agent),
     ("Pin / unpin tab", Command::TogglePinTab),
+    ("Rename tab", Command::RenameTab),
+    ("Move tab left", Command::MoveTabLeft),
+    ("Move tab right", Command::MoveTabRight),
     ("Quit weft (Ctrl-Shift-Q)", Command::Quit),
 ];
 
@@ -455,6 +477,7 @@ impl App {
             None => vec![Tab {
                 id: 0,
                 title: shell_title(shell),
+                custom_title: None,
                 pinned: false,
                 panes: vec![spawn_pane(
                     0,
@@ -635,6 +658,9 @@ impl App {
     /// Copies the terminal title reported by the focused shell into the tab.
     pub fn sync_titles(&mut self) {
         for tab in &mut self.tabs {
+            if tab.custom_title.is_some() {
+                continue;
+            }
             let Some(pane) = tab.pane(tab.focus) else {
                 continue;
             };
@@ -994,6 +1020,7 @@ impl App {
                     .first()
                     .and_then(|pane| shell_directory(&pane.terminal));
                 LayoutPane {
+                    custom_title: tab.custom_title.clone(),
                     cwd: directory.filter(|directory| Some(directory.as_str()) != here),
                     layout: match tab.tree.leaves().len() {
                         1 => None,
@@ -1165,13 +1192,22 @@ impl App {
         let Some(input) = &self.flow_input else {
             return Vec::new();
         };
-        let mut lines = vec![format!(" workflow: {}", input.name())];
+        let renaming = matches!(input.purpose, InputPurpose::RenameTab { .. });
+        let mut lines = vec![if renaming {
+            " Rename tab (empty restores shell title)".to_owned()
+        } else {
+            format!(" workflow: {}", input.name())
+        }];
         for (index, name) in input.placeholders().iter().enumerate() {
             let mark = if index == input.field() { ">" } else { " " };
             let value = input.values().get(index).map_or("", String::as_str);
             lines.push(format!("{mark} {name}: {value}"));
         }
-        lines.push(" Tab next | Enter run | Esc cancel".to_owned());
+        lines.push(if renaming {
+            " Enter save | Esc cancel".to_owned()
+        } else {
+            " Tab next | Enter run | Esc cancel".to_owned()
+        });
         lines
     }
 
@@ -1180,6 +1216,20 @@ impl App {
         let Some(input) = self.flow_input.take() else {
             return Ok(());
         };
+        if let InputPurpose::RenameTab { tab_id } = input.purpose {
+            let title = clean_tab_title(&input.values[0]);
+            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                tab.custom_title = (!title.is_empty()).then_some(title);
+                tab.title = tab.custom_title.clone().unwrap_or_else(|| {
+                    tab.pane(tab.focus)
+                        .map(|pane| pane.terminal.grid.title.clone())
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or_else(|| shell_title(&self.shell))
+                });
+                self.save_layout();
+            }
+            return Ok(());
+        }
         match input.expand() {
             Ok(command) => {
                 let mut bytes = command.into_bytes();
@@ -1421,6 +1471,7 @@ impl App {
                         self.tabs.push(Tab {
                             id: self.next_tab,
                             title: shell_title(&self.shell),
+                            custom_title: None,
                             pinned: false,
                             panes: vec![pane],
                             focus: pane_id,
@@ -1433,6 +1484,32 @@ impl App {
                         self.save_layout();
                     }
                     Err(error) => self.notice = format!("could not open tab: {error}"),
+                }
+            }
+            Command::RenameTab => {
+                let mut input = FlowInput::new(Flow {
+                    name: "Rename tab".to_owned(),
+                    description: String::new(),
+                    command: String::new(),
+                    placeholders: vec!["Name".to_owned()],
+                });
+                input.values[0] = clean_tab_title(&self.tab().title);
+                input.purpose = InputPurpose::RenameTab { tab_id: self.tab().id };
+                self.flow_input = Some(input);
+            }
+            Command::MoveTabLeft | Command::MoveTabRight => {
+                let from = self.active_tab;
+                let to = if command == Command::MoveTabLeft {
+                    from.checked_sub(1)
+                } else {
+                    from.checked_add(1).filter(|to| *to < self.tabs.len())
+                };
+                if let Some(to) = to
+                    && self.tabs[from].pinned == self.tabs[to].pinned
+                {
+                    self.tabs.swap(from, to);
+                    self.active_tab = to;
+                    self.save_layout();
                 }
             }
             Command::TogglePinTab => {
@@ -1701,7 +1778,8 @@ fn spawn_layout(
         };
         tabs.push(Tab {
             id: tabs.len(),
-            title: shell_title(shell),
+            title: entry.custom_title.as_deref().map(clean_tab_title).filter(|s| !s.is_empty()).unwrap_or_else(|| shell_title(shell)),
+            custom_title: entry.custom_title.as_deref().map(clean_tab_title).filter(|s| !s.is_empty()),
             pinned: entry.pinned,
             panes,
             focus,
@@ -1928,6 +2006,7 @@ mod tests {
         let tab = Tab {
             id: 0,
             title: "zsh".to_owned(),
+            custom_title: None,
             pinned: false,
             panes: Vec::new(),
             focus: 3,
@@ -1957,12 +2036,14 @@ mod tests {
         let layout = SavedLayout {
             tabs: vec![
                 LayoutPane {
+                    custom_title: None,
                     pinned: false,
                     cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
                     layout: Some(tree.encode()),
                     zoomed: false,
                 },
                 LayoutPane {
+                    custom_title: None,
                     pinned: false,
                     cwd: None,
                     layout: None,
@@ -2043,6 +2124,7 @@ mod tests {
         let theme = crate::theme::resolve("weft-dark");
         let saved = SavedLayout {
             tabs: vec![LayoutPane {
+                custom_title: None,
                 pinned: false,
                 cwd: None,
                 layout: Some("not a layout".to_owned()),

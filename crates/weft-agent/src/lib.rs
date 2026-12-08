@@ -22,6 +22,6 @@ mod tools;
 pub use approval::{Decision, Guard, Proposal};
 pub use json::{JsonError, Value, parse, quote};
 pub use message::{Conversation, Message, Role};
-pub use openai::{Event, Provider, ProviderKind, Request, RequestError, StreamParser};
+pub use openai::{Event, Provider, ProviderKind, Request, RequestError, StreamParser, TokenUsage};
 pub use sandbox::{resolve, resolve_in};
 pub use tools::{ToolCall, ToolSpec, specs};

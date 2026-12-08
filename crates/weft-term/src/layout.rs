@@ -288,6 +288,9 @@ impl WindowLayout {
 /// panes are drawn, only where each shell was and how the tab was split.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LayoutPane {
+    /// User-selected title, independent of the shell's title updates.
+    #[serde(default)]
+    pub custom_title: Option<String>,
     /// Whether the tab stays at the beginning of the tab strip.
     #[serde(default)]
     pub pinned: bool,

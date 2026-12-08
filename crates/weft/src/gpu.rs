@@ -41,7 +41,7 @@ const MARGIN: f32 = 8.0;
 /// Maximum quads a frame may draw; each quad is six vertices of six floats.
 const MAX_QUADS: usize = 32 * 1024;
 /// Height of the tab strip above the panes, in cells.
-const CHROME_HEIGHT: usize = 1;
+const CHROME_HEIGHT: usize = 3;
 /// Column where the palette overlay starts.
 const PALETTE_COLUMN: usize = 2;
 /// Row where the palette overlay starts, below the tab strip.
@@ -919,10 +919,19 @@ impl GpuState {
 
     fn pointer_pressed(&mut self) {
         let top = f64::from(MARGIN);
+        let toolbar_row = ((self.pointer.1 - top) / f64::from(self.line_height)).floor();
+        let toolbar_column = ((self.pointer.0 - top) / f64::from(self.cell_width)).floor();
         if self.app.palette.is_none()
-            && self.pointer.1 >= top
-            && self.pointer.1 < top + f64::from(self.line_height)
+            && self.app.flow_input.is_none()
+            && toolbar_row == 0.0
+            && toolbar_column >= 0.0
         {
+            if let Some(command) = toolbar_action(toolbar_column as usize, self.app.dimensions.0) {
+                let _ = self.app.apply(command);
+            }
+            return;
+        }
+        if self.app.palette.is_none() && self.app.flow_input.is_none() && toolbar_row == 1.0 {
             let column = ((self.pointer.0 - top) / f64::from(self.cell_width)).floor();
             if column >= 0.0
                 && let Some(index) = tab_at_column(&self.app, column as usize)
@@ -1340,12 +1349,14 @@ impl GpuState {
         let tab = &self.app.tabs[self.app.active_tab];
         let layout = self.app.layout();
         let mut plan = FramePlan {
-            runs: tab_strip_runs(&self.app, self.app.dimensions.0),
+            runs: toolbar_runs(&self.app),
             panels: Vec::new(),
             lines: Vec::new(),
             cursor: None,
             preedit: None,
         };
+        plan.runs
+            .extend(tab_strip_runs(&self.app, self.app.dimensions.0));
         for (id, rect) in &layout.panes {
             let Some(pane) = tab.panes.iter().find(|pane| pane.id == *id) else {
                 continue;
@@ -1470,13 +1481,71 @@ fn tab_at_column(app: &App, column: usize) -> Option<usize> {
         .position(|run| column >= run.x && column < run.x + run.text.chars().count())
 }
 
+const TOOLBAR: [(&str, app::Command); 5] = [
+    (" + Tab ", app::Command::NewTab),
+    (" Split ", app::Command::SplitRight),
+    (" History ", app::Command::ToggleSessions),
+    (" Theme ", app::Command::CycleTheme),
+    (" Assistant ", app::Command::Agent),
+];
+
+fn toolbar_action(column: usize, width: usize) -> Option<app::Command> {
+    let mut x = 8;
+    for (label, command) in TOOLBAR {
+        let end = x + label.len();
+        if end > width {
+            break;
+        }
+        if column >= x && column < end {
+            return Some(command);
+        }
+        x = end + 1;
+    }
+    None
+}
+
+fn toolbar_runs(app: &App) -> Vec<Run> {
+    let theme = app.theme;
+    let mut runs = vec![Run {
+        x: 1,
+        y: 0,
+        text: "weft".to_owned(),
+        fg: theme.foreground,
+        bg: theme.background,
+        bold: true,
+        italic: false,
+        underline: false,
+        strike: false,
+    }];
+    let mut x = 8;
+    for (label, _) in TOOLBAR {
+        if x + label.len() > app.dimensions.0 {
+            break;
+        }
+        runs.push(Run {
+            x,
+            y: 0,
+            text: label.to_owned(),
+            fg: theme.foreground,
+            bg: theme.palette[0],
+            bold: false,
+            italic: false,
+            underline: false,
+            strike: false,
+        });
+        x += label.len() + 1;
+    }
+    runs
+}
+
 /// The tab strip across the top: ` 1:zsh 2:bash `, active tab inverted.
 fn tab_strip_runs(app: &App, width: usize) -> Vec<Run> {
     let theme = app.theme;
     let mut runs = Vec::new();
     let mut x = 1usize;
     for (index, tab) in app.tabs.iter().enumerate() {
-        let label = format!(" {}{} ", if tab.pinned { "[pin] " } else { "" }, tab.title);
+        let title: String = tab.title.chars().take(24).collect();
+        let label = format!(" {}{}  ", if tab.pinned { "* " } else { "" }, title);
         let active = index == app.active_tab;
         let span = label.chars().count();
         if x + span > width {
@@ -1484,15 +1553,15 @@ fn tab_strip_runs(app: &App, width: usize) -> Vec<Run> {
         }
         runs.push(Run {
             x,
-            y: 0,
+            y: 1,
             text: label,
             fg: if active {
-                theme.background
+                theme.palette[4]
             } else {
-                theme.palette[8]
+                theme.foreground
             },
             bg: if active {
-                theme.palette[8]
+                theme.palette[0]
             } else {
                 theme.background
             },
