@@ -147,7 +147,7 @@ fn environment_block(
     stamp: &[(&str, String)],
 ) -> Vec<u16> {
     let mut block: Vec<u16> = Vec::new();
-    let mut push_pair = |block: &mut Vec<u16>, key: &str, value: &str| {
+    let push_pair = |block: &mut Vec<u16>, key: &str, value: &str| {
         if key.is_empty() || key.contains('=') || key.contains('\0') || value.contains('\0') {
             return;
         }
