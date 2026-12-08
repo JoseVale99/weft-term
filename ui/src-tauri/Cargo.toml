@@ -1,0 +1,15 @@
+[package]
+name = "weft-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Weft desktop host"
+
+[workspace]
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+tauri = "2.13.0"
+
+[build-dependencies]
+tauri-build = "2.8.0"
