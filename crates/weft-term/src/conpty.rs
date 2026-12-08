@@ -133,11 +133,15 @@ impl Drop for Session {
     }
 }
 
-/// Builds the `KEY=value\0` environment block `CreateProcessW` expects:
-/// every inherited entry plus the `stamp` overrides, each pair terminated by
-/// a NUL and the block by a second one. Pairs whose key is empty or
-/// contains `=` or a NUL, or whose value contains a NUL, are dropped rather
-/// than allowed to corrupt the framing.
+/// Builds the sorted, deduplicated `KEY=value\0` environment block
+/// `CreateProcessW` expects: every inherited entry plus the `stamp`
+/// overrides, each pair terminated by a NUL and the block by a second one.
+///
+/// Windows requires the block sorted alphabetically by name and reads it
+/// case-insensitively, so entries are deduplicated on the upper-cased key
+/// (later entries \u2014 the stamp \u2014 win) and then sorted. Pairs whose key is
+/// empty or contains `=` or a NUL, or whose value contains a NUL, are
+/// dropped rather than allowed to corrupt the framing.
 ///
 /// Kept platform-free (like `push_quoted`) so the block layout is testable
 /// without a console; the tests below run on Windows alongside the session
@@ -146,21 +150,38 @@ fn environment_block(
     inherited: impl IntoIterator<Item = (String, String)>,
     stamp: &[(&str, String)],
 ) -> Vec<u16> {
-    let mut block: Vec<u16> = Vec::new();
-    let push_pair = |block: &mut Vec<u16>, key: &str, value: &str| {
+    fn push_pair(entries: &mut Vec<(String, String)>, key: &str, value: &str) {
         if key.is_empty() || key.contains('=') || key.contains('\0') || value.contains('\0') {
             return;
         }
+        if let Some(pair) = entries
+            .iter_mut()
+            .find(|(existing, _)| existing.eq_ignore_ascii_case(key))
+        {
+            // Keep the newest casing and value: a stamp override replaces
+            // the inherited entry instead of shadowing it.
+            pair.0 = key.to_owned();
+            pair.1 = value.to_owned();
+        } else {
+            entries.push((key.to_owned(), value.to_owned()));
+        }
+    }
+
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for (key, value) in inherited {
+        push_pair(&mut entries, &key, &value);
+    }
+    for (key, value) in stamp {
+        push_pair(&mut entries, key, value);
+    }
+    entries.sort_by_cached_key(|(key, _)| key.to_ascii_uppercase());
+
+    let mut block: Vec<u16> = Vec::new();
+    for (key, value) in &entries {
         block.extend(key.encode_utf16());
         block.push(b'=' as u16);
         block.extend(value.encode_utf16());
         block.push(0);
-    };
-    for (key, value) in inherited {
-        push_pair(&mut block, &key, &value);
-    }
-    for (key, value) in stamp {
-        push_pair(&mut block, key, value);
     }
     block.push(0);
     block
@@ -275,6 +296,23 @@ mod tests {
         let block = environment_block([("BUENA".to_owned(), "si".to_owned())], &stamp);
         let text = String::from_utf16_lossy(&block);
         assert_eq!(text, "BUENA=si\0\0");
+    }
+
+    /// The block comes out sorted and without case-insensitive duplicates,
+    /// with the stamp winning over the inherited entry it replaces:
+    /// `CreateProcessW` requires both.
+    #[test]
+    fn the_environment_block_is_sorted_and_deduplicated() {
+        let stamp = [("path", "C:\\stamp".to_owned())];
+        let block = environment_block(
+            [
+                ("TERM".to_owned(), "dumb".to_owned()),
+                ("Path".to_owned(), "C:\\heredado".to_owned()),
+            ],
+            &stamp,
+        );
+        let text = String::from_utf16_lossy(&block);
+        assert_eq!(text, "path=C:\\stamp\0TERM=dumb\0\0");
     }
 
     /// Child state for failure messages, with the code in hex as the Windows
