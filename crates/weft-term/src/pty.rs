@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 use crate::sys;
@@ -37,6 +38,18 @@ impl Session {
         rows: usize,
         stamp: &[(&str, String)],
     ) -> io::Result<Self> {
+        Self::spawn_stamped_in(program, args, cols, rows, stamp, None)
+    }
+
+    /// Spawns with a native working directory, before the shell reads its startup files.
+    pub fn spawn_stamped_in(
+        program: &str,
+        args: &[&str],
+        cols: usize,
+        rows: usize,
+        stamp: &[(&str, String)],
+        directory: Option<&Path>,
+    ) -> io::Result<Self> {
         let (master, slave, _path) = sys::open_pty()?;
         sys::set_size(slave.as_raw_fd(), cols, rows)?;
 
@@ -45,6 +58,9 @@ impl Session {
         let stderr = Stdio::from(slave);
 
         let mut command = Command::new(program);
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
         command
             .args(args)
             .stdin(stdin)
@@ -118,5 +134,34 @@ impl Drop for Session {
         // Closing the master would hang the child on its next write; end it.
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shell_starts_in_its_native_directory() {
+        let directory =
+            std::env::temp_dir().join(format!("weft cwd ' 日本語 {}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("directory");
+        let directory = directory.canonicalize().expect("canonical directory");
+        let mut session =
+            Session::spawn_stamped_in("/bin/sh", &["-c", "pwd"], 240, 24, &[], Some(&directory))
+                .expect("spawn");
+        let mut reader = session.try_clone_master().expect("reader");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut output = Vec::new();
+            let _ = reader.read_to_end(&mut output);
+            let _ = sender.send(output);
+        });
+        let output = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("output");
+        session.kill();
+        assert!(String::from_utf8_lossy(&output).contains(directory.to_str().expect("path")));
+        std::fs::remove_dir(directory).expect("cleanup");
     }
 }

@@ -7,7 +7,9 @@
 
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::ExitStatusExt;
+use std::path::Path;
 use std::process::ExitStatus;
 
 use crate::sys::Conpty;
@@ -55,6 +57,33 @@ impl Session {
         rows: usize,
         stamp: &[(&str, String)],
     ) -> io::Result<Self> {
+        Self::spawn_stamped_in(program, args, cols, rows, stamp, None)
+    }
+
+    /// Starts the shell in a native working directory without shell syntax.
+    pub fn spawn_stamped_in(
+        program: &str,
+        args: &[&str],
+        cols: usize,
+        rows: usize,
+        stamp: &[(&str, String)],
+        directory: Option<&Path>,
+    ) -> io::Result<Self> {
+        let directory = directory.map(|path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect::<Vec<_>>()
+        });
+        if directory
+            .as_ref()
+            .is_some_and(|path| path[..path.len() - 1].contains(&0))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "working directory contains NUL",
+            ));
+        }
         let (mut conpty, input, output) = Conpty::open(cols, rows)?;
 
         // A single wide command line, Windows style.
@@ -75,7 +104,7 @@ impl Session {
             }),
             stamp,
         );
-        let process = conpty.spawn(&command_line, &environment)?;
+        let process = conpty.spawn(&command_line, &environment, directory.as_deref())?;
         Ok(Self {
             input,
             output,
@@ -211,8 +240,22 @@ mod tests {
     /// The console spawns, echoes input and can be killed without hanging.
     #[test]
     fn a_session_spawns_and_reports_output() {
-        let mut session =
-            Session::spawn("cmd.exe", &["/C", "echo conpty-ok"], 80, 24).expect("spawn");
+        let directory =
+            std::env::temp_dir().join(format!("weft conpty cwd {}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("directory");
+        let directory = directory.canonicalize().expect("canonical directory");
+        let directory =
+            std::path::PathBuf::from(directory.to_string_lossy().trim_start_matches(r"\\?\"));
+        let expected = directory.to_string_lossy().into_owned();
+        let mut session = Session::spawn_stamped_in(
+            "cmd.exe",
+            &["/C", "echo conpty-ok & cd"],
+            240,
+            24,
+            &[],
+            Some(&directory),
+        )
+        .expect("spawn");
         // Reading is blocking, so the deadline only works if the read happens
         // on another thread: a console that never delivers output or EOF must
         // fail the test instead of hanging the run.
@@ -239,7 +282,9 @@ mod tests {
             match receiver.recv_timeout(slice) {
                 Ok(chunk) => {
                     output.extend_from_slice(&chunk);
-                    if String::from_utf8_lossy(&output).contains("conpty-ok") {
+                    if String::from_utf8_lossy(&output).contains("conpty-ok")
+                        && String::from_utf8_lossy(&output).contains(&expected)
+                    {
                         break;
                     }
                 }
@@ -256,6 +301,12 @@ mod tests {
             }
         }
         let output = String::from_utf8_lossy(&output).into_owned();
+        session.kill();
+        std::fs::remove_dir(&directory).expect("cleanup");
+        assert!(
+            output.contains(&expected),
+            "working directory was {output:?}"
+        );
         assert!(
             output.contains("conpty-ok"),
             "output was {output:?} (child {})",
