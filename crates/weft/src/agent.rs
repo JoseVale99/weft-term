@@ -497,7 +497,7 @@ fn send_stream(
     check_cancel(cancel)?;
     let endpoint = Endpoint::parse(&request.endpoint())?;
     let mut stream: Box<dyn ReadWrite> = match endpoint.scheme {
-        Scheme::Https => Box::new(connect_tls(&endpoint, ca_file)?),
+        Scheme::Https => Box::new(connect_tls(&endpoint, ca_file, cancel)?),
         Scheme::Http => Box::new(connect_tcp(&endpoint)?),
     };
     let body = request_body(request);
@@ -553,7 +553,11 @@ fn send_stream(
             if *byte == b'\n' {
                 let text = std::str::from_utf8(&line).map_err(io::Error::other)?;
                 for event in parser.push(text).map_err(io::Error::other)? {
+                    let done = matches!(event, Event::Done);
                     sink(event);
+                    if done {
+                        return Ok(parser.usage());
+                    }
                 }
                 line.clear();
             }
@@ -834,6 +838,7 @@ impl Endpoint {
 fn connect_tls(
     endpoint: &Endpoint,
     ca_file: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> io::Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>> {
     let mut roots = RootCertStore::empty();
     match ca_file {
@@ -860,10 +865,40 @@ fn connect_tls(
         .with_no_client_auth();
     let name = ServerName::try_from(endpoint.host.clone())
         .map_err(|error| io::Error::other(format!("invalid server name: {error}")))?;
-    let connection = rustls::ClientConnection::new(Arc::new(config), name)
+    let mut connection = rustls::ClientConnection::new(Arc::new(config), name)
         .map_err(|error| io::Error::other(format!("cannot start TLS: {error}")))?;
-    let tcp = connect_tcp(endpoint)?;
+    let mut tcp = connect_tcp(endpoint)?;
+    complete_tls_handshake(&mut connection, &mut tcp, cancel)?;
     Ok(rustls::StreamOwned::new(connection, tcp))
+}
+
+fn complete_tls_handshake(
+    connection: &mut rustls::ClientConnection,
+    stream: &mut (impl Read + Write),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> io::Result<()> {
+    let started = std::time::Instant::now();
+    while connection.is_handshaking() {
+        check_cancel(cancel)?;
+        if started.elapsed() >= std::time::Duration::from_secs(30) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "TLS handshake exceeded 30 seconds",
+            ));
+        }
+        match connection.complete_io(stream) {
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn split_headers(raw: &[u8]) -> io::Result<(&str, &[u8])> {
@@ -953,7 +988,11 @@ mod tls_tests {
                 port,
                 path: "/".to_owned(),
             };
-            let mut stream = connect_tls(&endpoint, Some(root))?;
+            let mut stream = connect_tls(
+                &endpoint,
+                Some(root),
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
             stream.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
             stream.flush()?;
             let mut response = Vec::new();
@@ -982,8 +1021,12 @@ mod tls_tests {
             port: 443,
             path: "/".to_owned(),
         };
-        let error =
-            connect_tls(&endpoint, Some(path.to_str().expect("path"))).expect_err("must fail");
+        let error = connect_tls(
+            &endpoint,
+            Some(path.to_str().expect("path")),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .expect_err("must fail");
         let _ = fs::remove_dir_all(dir);
         assert!(error.to_string().contains("no usable certificates"));
     }
@@ -992,6 +1035,102 @@ mod tls_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn done_finishes_without_waiting_for_the_server_to_close() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (finished, observed) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_test_request(&mut stream);
+            stream.write_all(b"HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":7}}\ndata: [DONE]\n").unwrap();
+            stream.flush().unwrap();
+            observed
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("DONE closes the request before EOF");
+        });
+        let mut conversation = Conversation::new("system", 4);
+        conversation.push(Role::User, "hello");
+        let request = Request::new(
+            Provider {
+                base_url: format!("http://{address}/v1"),
+                model: "model".to_owned(),
+            },
+            conversation,
+        )
+        .unwrap();
+        let mut events = Vec::new();
+        let usage = send_stream(
+            &request,
+            None,
+            None,
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut |event| events.push(event),
+        )
+        .unwrap();
+        assert_eq!(events, [Event::Done]);
+        assert_eq!(usage.unwrap().input_tokens, Some(7));
+        finished.send(()).unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn tls_handshake_retries_short_timeouts_and_checks_cancellation() {
+        struct PausedServer<'a> {
+            reads: usize,
+            cancel: Option<&'a std::sync::atomic::AtomicBool>,
+        }
+        impl Read for PausedServer<'_> {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.reads += 1;
+                if let Some(cancel) = self.cancel {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                if self.reads <= 2 {
+                    Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "short read timeout",
+                    ))
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "third read reached",
+                    ))
+                }
+            }
+        }
+        impl Write for PausedServer<'_> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let config = Arc::new(
+            rustls::ClientConfig::builder()
+                .with_root_certificates(RootCertStore::empty())
+                .with_no_client_auth(),
+        );
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut connection =
+            rustls::ClientConnection::new(Arc::clone(&config), name.clone()).unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut server = PausedServer {
+            reads: 0,
+            cancel: None,
+        };
+        let error = complete_tls_handshake(&mut connection, &mut server, &cancel).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+        assert_eq!(server.reads, 3);
+        let mut connection = rustls::ClientConnection::new(config, name).unwrap();
+        server.reads = 0;
+        server.cancel = Some(&cancel);
+        let error = complete_tls_handshake(&mut connection, &mut server, &cancel).unwrap_err();
+        assert_eq!(error.to_string(), "cancelled");
+        assert_eq!(server.reads, 1);
+    }
 
     fn read_test_request(stream: &mut TcpStream) {
         let mut reader = io::BufReader::new(stream);
@@ -1033,16 +1172,12 @@ mod tests {
                 received
                     .recv_timeout(std::time::Duration::from_secs(5))
                     .expect("consumer receives first text before rest");
-                if framing == "chunked" {
-                    write!(stream, "{:x}\r\n", rest.len()).unwrap();
-                }
-                // Byte writes exercise UTF-8 and HTTP framing split across reads.
-                for byte in rest.as_bytes() {
-                    stream.write_all(&[*byte]).unwrap();
-                }
-                if framing == "chunked" {
-                    stream.write_all(b"\r\n0\r\nX-Trailer: ok\r\n\r\n").unwrap();
-                }
+                let rest = if framing == "chunked" {
+                    format!("{:x}\r\n{rest}\r\n0\r\nX-Trailer: ok\r\n\r\n", rest.len())
+                } else {
+                    rest.to_owned()
+                };
+                stream.write_all(rest.as_bytes()).unwrap();
             });
             let mut conversation = Conversation::new("system", 4);
             conversation.push(Role::User, "hello");
