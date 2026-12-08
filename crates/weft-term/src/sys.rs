@@ -325,6 +325,10 @@ mod windows_glue {
     pub const WAIT_OBJECT_0: u32 = 0;
     pub const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
     pub const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+    /// Marks the environment block passed to `CreateProcessW` as UTF-16.
+    /// Without it the block is read as ANSI and a wide block is rejected
+    /// with `ERROR_INVALID_PARAMETER`.
+    pub const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
     /// Set when `StartupInfoW::std_*` carry the child's standard handles.
     pub const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
     /// The handle value Windows documents as "no handle".
@@ -578,15 +582,31 @@ mod windows_glue {
             // the flag is set and the `size` field already says `StartupInfoExW`.
             // The pseudo-console attribute gives the client its standard handles,
             // so no handle inheritance is needed here.
+            // A wide environment block is only understood when
+            // CREATE_UNICODE_ENVIRONMENT is set; without it CreateProcessW
+            // reads the UTF-16 units as an ANSI block and rejects the call
+            // with ERROR_INVALID_PARAMETER. Handles are inherited the way
+            // the pseudo-console recipe prescribes: the console substitutes
+            // the invalid standard handles from the startup info.
+            let environment_ptr: *const core::ffi::c_void = if environment.is_empty() {
+                std::ptr::null()
+            } else {
+                environment.as_ptr().cast()
+            };
+            let creation_flags = if environment.is_empty() {
+                EXTENDED_STARTUPINFO_PRESENT
+            } else {
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
+            };
             let spawned = unsafe {
                 CreateProcessW(
                     std::ptr::null(),
                     command_line.as_mut_ptr(),
                     std::ptr::null(),
                     std::ptr::null(),
-                    0,
-                    EXTENDED_STARTUPINFO_PRESENT,
-                    environment.as_ptr().cast(),
+                    1,
+                    creation_flags,
+                    environment_ptr,
                     std::ptr::null(),
                     &startup.info,
                     &mut information,
@@ -596,7 +616,10 @@ mod windows_glue {
                 let error = io::Error::last_os_error();
                 // SAFETY: the list is initialized and no longer used.
                 unsafe { DeleteProcThreadAttributeList(list) };
-                return Err(error);
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("CreateProcessW failed: {error}"),
+                ));
             }
             // SAFETY: the list was initialized by this call and is not used
             // again. The thread handle and the host's copies of the console
