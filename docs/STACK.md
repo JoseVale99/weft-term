@@ -1,8 +1,15 @@
 # Stack técnico
 
-Criterios de selección, en orden: todo el código propio en Rust sin runtime
-interpretado; licencia permisiva; mantenimiento activo; soporte real de Linux,
-macOS y Windows; y una ruta de salida clara si un crate deja de servir.
+## Decisión vigente de interfaz
+
+El escritorio adopta Tauri con Svelte, TypeScript y Tailwind CSS por petición
+expresa del usuario. Rust administra el motor, los procesos y la persistencia.
+JavaScript de interfaz se ejecuta en el WebView del sistema. Node y el gestor
+frontend se utilizan al desarrollar y compilar los assets.
+
+La migración está descrita en [ADR-TAURI-UI.md](ADR-TAURI-UI.md). Las secciones
+posteriores documentan decisiones históricas del render nativo y dependencias
+propuestas. Ver Cargo.toml y Cargo.lock para el build efectivo actual.
 
 ## Estado del build actual
 

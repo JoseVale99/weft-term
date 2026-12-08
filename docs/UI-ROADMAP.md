@@ -13,24 +13,30 @@ Las capturas de Warp orientan capacidades y calidad esperada. Weft tendrá
 composición, iconografía, textos y temas propios. La calidad se evalúa por
 legibilidad, coherencia, interacción y rendimiento de la ventana real.
 
-## Dirección técnica
+## Dirección técnica vigente
 
-Mantener la aplicación de escritorio en Rust con winit, wgpu y glyphon.
-El motor de terminal permanece independiente de la interfaz. Evaluar widgets
-Rust si los controles propios dificultan accesibilidad, foco o mantenimiento.
-Comprobar esa decisión con teclado, ratón, escalado y lector de pantalla.
+Por aclaración del usuario, el escritorio pasa a **Tauri + Svelte + TypeScript
++ Tailwind CSS**, con Rust para PTY/ConPTY, motor VT, grid, bloques, historial,
+espacios, configuración y agente. La decisión previa de controles GPU propios
+queda reemplazada. La arquitectura de limusic sirve como referencia técnica.
+El diseño de Weft y sus recursos se desarrollan de forma propia.
 
-El motor, la persistencia, la integración del shell, el transporte de IA y
-la interfaz se implementan en Rust. Priorizar render GPU del terminal y
-trabajo de disco, red y consultas fuera del hilo de eventos. Los paneles
-comparten el estado existente de App y usan controles gráficos con medidas
-en píxeles lógicos. La cuadrícula del terminal conserva su geometría de celdas.
+[Decisión y migración](ADR-TAURI-UI.md).
 
-- [ ] Probar una integración de widgets Rust sobre wgpu con un panel de ajustes
-  y un lateral redimensionable. Comparar con ampliar el render actual y
-  documentar compatibilidad de wgpu, fuentes, foco, IME y accesibilidad.
-- [ ] Elegir la solución con mediciones de memoria, latencia y frame time en
-  Fedora antes de extenderla al resto del escritorio.
+### Prioridad de migración
+
+- [x] Scaffold reproducible de Svelte, TypeScript y Tailwind con dependencias
+  resueltas mediante el gestor de paquetes y lockfile.
+- [ ] Host Tauri reutilizando los crates actuales y sus datos.
+- [ ] Contrato IPC tipado para sesiones, entrada, resize, cambios de grid,
+  historial, pestañas, espacios, temas y eventos del agente.
+- [ ] Sesión real completa desde el WebView con salida incremental agrupada,
+  backpressure, cierre y pruebas de teclas/Unicode/IME/pantalla alternativa.
+- [ ] Prueba de render del terminal y mediciones antes de elegir su backend
+  definitivo. Rust conserva el estado VT autoritativo.
+- [ ] Portar la navegación y ajustes ya implementados a componentes Svelte
+  con Tailwind, incluyendo accesibilidad y pruebas de comportamiento.
+- [ ] Medir conjuntamente procesos Rust y WebView y adaptar CI/paquetes.
 
 ## Hito previo obligatorio de diseño
 
@@ -164,8 +170,8 @@ terminal funciona desde el primer arranque sin configurar IA.
 
 ## Orden de ejecución
 
-1. Resolver legibilidad y escalado, diseñar las tres pantallas y elegir la
-   integración de controles Rust con una prueba medida en Fedora.
+1. Resolver legibilidad y escalado, diseñar las tres pantallas y validar la
+   integración Tauri/Svelte/Tailwind con una sesión real medida en Fedora.
 2. Construir barra superior, lateral, pestañas y panel de ajustes con el
    sistema visual aprobado. Completar nombres, fijación y reordenación.
 3. Integrar bloques, explorador y espacios guardados. Cerrar el recorrido
