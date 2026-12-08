@@ -56,6 +56,10 @@ La barra lateral de sesiones (`Toggle sessions`, `Ctrl-Shift-S`) lista los
 comandos ejecutados en orden y estrecha los paneles; las flechas mueven la
 selección y Enter inserta el comando en el editor sin ejecutarlo.
 
+`Pin / unpin tab` en la paleta fija o desfija la pestaña activa. Las fijadas
+aparecen al principio con `[pin]`, conservan el foco al moverse y recuperan su
+fijación al reiniciar. Se pueden cerrar explícitamente desde la paleta.
+
 ## Editor de entrada
 
 - `Enter` ejecuta; con `editor.multiline` activo, un renglón sin cerrar abre

@@ -1433,7 +1433,7 @@ fn tab_strip_runs(app: &App, width: usize) -> Vec<Run> {
     let mut runs = Vec::new();
     let mut x = 1usize;
     for (index, tab) in app.tabs.iter().enumerate() {
-        let label = format!(" {} ", tab.title);
+        let label = format!(" {}{} ", if tab.pinned { "[pin] " } else { "" }, tab.title);
         let active = index == app.active_tab;
         let span = label.chars().count();
         if x + span > width {
