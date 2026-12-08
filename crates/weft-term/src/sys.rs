@@ -585,9 +585,9 @@ mod windows_glue {
             // A wide environment block is only understood when
             // CREATE_UNICODE_ENVIRONMENT is set; without it CreateProcessW
             // reads the UTF-16 units as an ANSI block and rejects the call
-            // with ERROR_INVALID_PARAMETER. Handles are inherited the way
-            // the pseudo-console recipe prescribes: the console substitutes
-            // the invalid standard handles from the startup info.
+            // with ERROR_INVALID_PARAMETER. Handle inheritance stays off:
+            // the pseudo-console recipe attaches the console's standard
+            // handles to the child instead.
             let environment_ptr: *const core::ffi::c_void = if environment.is_empty() {
                 std::ptr::null()
             } else {
@@ -604,7 +604,7 @@ mod windows_glue {
                     command_line.as_mut_ptr(),
                     std::ptr::null(),
                     std::ptr::null(),
-                    1,
+                    0,
                     creation_flags,
                     environment_ptr,
                     std::ptr::null(),
