@@ -1931,7 +1931,7 @@ mod tests {
         let layout = SavedLayout {
             tabs: vec![
                 LayoutPane {
-                    cwd: Some("/tmp".to_owned()),
+                    cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
                     layout: Some(tree.encode()),
                     zoomed: false,
                 },
@@ -1953,7 +1953,8 @@ mod tests {
             .expect("read")
             .and_then(|record| SavedLayout::decode(&record));
         let (mut app, _receiver) =
-            App::new_with_layout("/bin/sh", (80, 24), theme, read).expect("shell");
+            App::new_with_layout(&crate::platform::default_shell(), (80, 24), theme, read)
+                .expect("shell");
         app.set_store(Some(reopened));
         assert_eq!(app.tabs.len(), 2);
         assert_eq!(app.saved_focus(), Some(1));
@@ -1982,8 +1983,13 @@ mod tests {
             focus: 0,
             sidebar: false,
         };
-        let (app, _receiver) =
-            App::new_with_layout("/bin/sh", (80, 24), theme, Some(saved)).expect("shell");
+        let (app, _receiver) = App::new_with_layout(
+            &crate::platform::default_shell(),
+            (80, 24),
+            theme,
+            Some(saved),
+        )
+        .expect("shell");
         // Unreadable data is not allowed to lose the terminal: one tab at least.
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.tabs[0].tree.leaves().len(), 1);
@@ -1998,7 +2004,8 @@ mod tests {
     #[test]
     fn the_search_owns_its_keys_and_finds_the_scrolled_lines() {
         let theme = crate::theme::resolve("weft-dark");
-        let (mut app, _receiver) = App::new("/bin/sh", (40, 6), theme).expect("shell");
+        let (mut app, _receiver) =
+            App::new(&crate::platform::default_shell(), (40, 6), theme).expect("shell");
         // Without history there is nothing to search.
         app.apply(Command::Find).expect("find");
         assert!(app.search.is_none());
@@ -2040,7 +2047,8 @@ mod tests {
     #[test]
     fn the_workflow_picker_opens_the_parameter_form() {
         let theme = crate::theme::resolve("weft-dark");
-        let (mut app, _receiver) = App::new("/bin/sh", (80, 24), theme).expect("shell");
+        let (mut app, _receiver) =
+            App::new(&crate::platform::default_shell(), (80, 24), theme).expect("shell");
         app.set_flows(vec![
             Flow {
                 name: "deploy".to_owned(),
@@ -2085,7 +2093,8 @@ mod tests {
     #[test]
     fn the_sidebar_lists_sessions_and_narrows_the_area() {
         let theme = crate::theme::resolve("weft-dark");
-        let (mut app, _receiver) = App::new("/bin/sh", (80, 24), theme).expect("shell");
+        let (mut app, _receiver) =
+            App::new(&crate::platform::default_shell(), (80, 24), theme).expect("shell");
         let full = app.area().width;
         app.set_sessions(vec![
             SessionItem {
