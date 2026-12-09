@@ -514,7 +514,13 @@ impl DesktopSessions {
         revision: Option<u64>,
         scroll: usize,
     ) -> Result<Option<Snapshot>, String> {
-        self.snapshot_themed(id, revision, scroll, "weft-dark", Duration::ZERO)
+        self.snapshot_themed(
+            id,
+            revision,
+            scroll,
+            themes::resolve("weft-dark"),
+            Duration::ZERO,
+        )
     }
 
     /// A theme change requires a fresh snapshot with no previous revision.
@@ -524,10 +530,9 @@ impl DesktopSessions {
         id: u64,
         revision: Option<u64>,
         scroll: usize,
-        theme: &str,
+        palette: &themes::Palette,
         wait: Duration,
     ) -> Result<Option<Snapshot>, String> {
-        let palette = themes::resolve(theme);
         let session = self.session(id)?;
         let deadline = Instant::now() + wait;
         loop {
@@ -825,11 +830,11 @@ mod tests {
             .expect("screen")
             .feed(b"\x1b[34mA\x1b[38;2;1;2;3mB");
         let dark = sessions
-            .snapshot_themed(id, None, 0, "weft-dark", Duration::ZERO)
+            .snapshot_themed(id, None, 0, themes::resolve("weft-dark"), Duration::ZERO)
             .expect("dark")
             .expect("snapshot");
         let ocean = sessions
-            .snapshot_themed(id, None, 0, "weft-ocean", Duration::ZERO)
+            .snapshot_themed(id, None, 0, themes::resolve("weft-ocean"), Duration::ZERO)
             .expect("ocean")
             .expect("snapshot");
         assert_eq!(dark.revision, ocean.revision);
@@ -899,7 +904,7 @@ mod tests {
                 id,
                 Some(first.revision),
                 0,
-                "weft-dark",
+                themes::resolve("weft-dark"),
                 Duration::from_secs(5),
             )
             .expect("waiting snapshot")
@@ -913,7 +918,7 @@ mod tests {
                     id,
                     Some(next.revision),
                     0,
-                    "weft-dark",
+                    themes::resolve("weft-dark"),
                     Duration::from_millis(120)
                 )
                 .expect("quiet snapshot")
