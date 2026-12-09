@@ -172,6 +172,14 @@ fn saving_and_loading_round_trips_every_field() {
             base_url: Some("https://example.test/v1".to_owned()),
             ca_file: None,
             auto_approve: true,
+            monthly_budget: Some(250_000),
+            retention_days: Some(30),
+            rates: vec![weft_config::AgentRate {
+                model: "gpt-4.1".to_owned(),
+                input_per_1k: 1_500,
+                output_per_1k: 6_000,
+                since: "2026-01-01".to_owned(),
+            }],
         },
         workflows: vec![weft_config::Workflow {
             name: "build".to_owned(),

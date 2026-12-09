@@ -76,6 +76,140 @@ pub struct Agent {
     /// Never run a proposed command without asking. Defaults to false so an
     /// explicit opt-in is required to bypass the approval gate.
     pub auto_approve: bool,
+    /// Monthly spending budget in micro-US dollars. `None` disables the
+    /// warning; the ledger still records every request.
+    pub monthly_budget: Option<u64>,
+    /// Days a usage record stays in the local database before it is pruned.
+    /// `None` keeps records indefinitely.
+    pub retention_days: Option<u64>,
+    /// Estimated cost rates, one entry per model or `*` for every model.
+    /// An entry with a later `since` replaces older ones for the same model.
+    #[serde(rename = "rate")]
+    pub rates: Vec<AgentRate>,
+}
+
+/// Estimated cost rate for one model, in micro-US dollars per 1,000 tokens.
+///
+/// Micro-USD keeps money in integers: a rate of `1500` is $0.0015 per 1,000
+/// tokens. A model without a matching rate has an unknown cost, which the
+/// usage view shows as an explicit state instead of a zero.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentRate {
+    /// Model name the rate applies to, or `*` for every model.
+    pub model: String,
+    /// Micro-US dollars per 1,000 input tokens.
+    pub input_per_1k: u64,
+    /// Micro-US dollars per 1,000 output tokens.
+    pub output_per_1k: u64,
+    /// Date the rate took effect, as `YYYY-MM-DD`. An empty value applies
+    /// from the beginning of time.
+    pub since: String,
+}
+
+impl Default for AgentRate {
+    fn default() -> Self {
+        Self {
+            model: "*".to_owned(),
+            input_per_1k: 0,
+            output_per_1k: 0,
+            since: String::new(),
+        }
+    }
+}
+
+impl Agent {
+    /// Checks the assistant spending controls.
+    ///
+    /// # Errors
+    /// The first invalid consumption setting.
+    fn validate(&self) -> Result<(), Error> {
+        if let Some(url) = &self.base_url
+            && !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return Err(Error::Invalid {
+                field: "agent.base_url",
+                reason: "must start with http:// or https://".to_owned(),
+            });
+        }
+        if self.monthly_budget.is_some_and(|budget| budget == 0) {
+            return Err(Error::Invalid {
+                field: "agent.monthly_budget",
+                reason: "must be greater than zero".to_owned(),
+            });
+        }
+        if self.retention_days.is_some_and(|days| days == 0) {
+            return Err(Error::Invalid {
+                field: "agent.retention_days",
+                reason: "must be greater than zero".to_owned(),
+            });
+        }
+        for (index, rate) in self.rates.iter().enumerate() {
+            if rate.model.trim().is_empty() {
+                return Err(Error::Invalid {
+                    field: "agent.rate",
+                    reason: format!("entry {index} has an empty model"),
+                });
+            }
+            if !rate.since.is_empty() && !is_date(&rate.since) {
+                return Err(Error::Invalid {
+                    field: "agent.rate",
+                    reason: format!("entry {index} has a since date that is not YYYY-MM-DD"),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+impl AgentRate {
+    /// Whether the rate applies from `date` (`YYYY-MM-DD`) or from always.
+    #[must_use]
+    pub fn active_on(&self, date: &str) -> bool {
+        self.since.is_empty() || self.since.as_str() <= date
+    }
+}
+
+/// Checks a `YYYY-MM-DD` calendar date.
+#[must_use]
+pub fn is_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let [y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1] = *bytes else {
+        return false;
+    };
+    let digits = [y0, y1, y2, y3, m0, m1, d0, d1]
+        .iter()
+        .all(u8::is_ascii_digit);
+    if !digits {
+        return false;
+    }
+    let (month, day) = (
+        (u32::from(m0 - b'0') * 10 + u32::from(m1 - b'0')),
+        (u32::from(d0 - b'0') * 10 + u32::from(d1 - b'0')),
+    );
+    (1..=12).contains(&month)
+        && day >= 1
+        && day
+            <= days_in_month(
+                u32::from(y0 - b'0') * 1000
+                    + u32::from(y1 - b'0') * 100
+                    + u32::from(y2 - b'0') * 10
+                    + u32::from(y3 - b'0'),
+                month,
+            )
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        // A leap year is divisible by four, except centuries not divisible
+        // by four hundred.
+        _ if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        _ => 28,
+    }
 }
 
 /// Presentation preferences used by the desktop `WebView`.
@@ -559,6 +693,7 @@ impl Config {
             });
         }
         self.desktop.validate()?;
+        self.agent.validate()?;
         self.store.validate()?;
         if !(100..=1_000_000).contains(&self.terminal.scrollback) {
             return Err(Error::Invalid {
@@ -584,14 +719,6 @@ impl Config {
             return Err(Error::Invalid {
                 field: "editor.history_limit",
                 reason: "must be between 10 and 100000".to_owned(),
-            });
-        }
-        if let Some(url) = &self.agent.base_url
-            && !(url.starts_with("http://") || url.starts_with("https://"))
-        {
-            return Err(Error::Invalid {
-                field: "agent.base_url",
-                reason: "must start with http:// or https://".to_owned(),
             });
         }
         for (index, workflow) in self.workflows.iter().enumerate() {
@@ -652,5 +779,73 @@ impl Config {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consumption_settings_parse_from_toml_and_keep_defaults() {
+        let text = r"
+[agent]
+provider = 'ollama'
+monthly_budget = 500_000
+retention_days = 90
+
+[[agent.rate]]
+model = 'llama3'
+input_per_1k = 100
+output_per_1k = 200
+since = '2026-01-01'
+
+[[agent.rate]]
+model = '*'
+input_per_1k = 1_500
+output_per_1k = 6_000
+";
+        let config: Config = toml::from_str(text).expect("parse agent section");
+        assert_eq!(config.agent.provider.as_deref(), Some("ollama"));
+        assert_eq!(config.agent.monthly_budget, Some(500_000));
+        assert_eq!(config.agent.retention_days, Some(90));
+        assert_eq!(config.agent.rates.len(), 2);
+        assert_eq!(config.agent.rates[0].input_per_1k, 100);
+        assert_eq!(config.agent.rates[1].model, "*");
+        assert!(config.validate().is_ok(), "{:?}", config.validate());
+        assert_eq!(Config::default().agent.rates, Vec::new());
+        assert_eq!(Config::default().agent.monthly_budget, None);
+    }
+
+    #[test]
+    fn consumption_settings_reject_invalid_values() {
+        for text in [
+            "[agent]\nmonthly_budget = 0",
+            "[agent]\nretention_days = 0",
+            "[agent]\n[[agent.rate]]\nmodel = ''",
+            "[agent]\n[[agent.rate]]\nmodel = 'm'\nsince = '2026-13-01'",
+            "[agent]\n[[agent.rate]]\nmodel = 'm'\nsince = '01-01-2026'",
+            "[agent]\n[[agent.rate]]\nmodel = 'm'\nsince = '2026-02-30'",
+        ] {
+            let config: Config = toml::from_str(text).expect("parses");
+            assert!(config.validate().is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn rates_activate_on_their_effective_date() {
+        let rate = AgentRate {
+            model: "m".to_owned(),
+            input_per_1k: 1,
+            output_per_1k: 2,
+            since: "2026-03-01".to_owned(),
+        };
+        assert!(!rate.active_on("2026-02-28"));
+        assert!(rate.active_on("2026-03-01"));
+        assert!(rate.active_on("2026-04-30"));
+        let always = AgentRate::default();
+        assert!(always.active_on("1999-01-01"));
+        assert!(is_date("2026-12-31") && is_date("2024-02-29"));
+        assert!(!is_date("2023-02-29") && !is_date("2026-4-1"));
     }
 }
