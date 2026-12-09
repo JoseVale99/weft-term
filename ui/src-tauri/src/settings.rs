@@ -1,0 +1,126 @@
+//! Validated, portable appearance settings for the WebView.
+
+use serde::{Deserialize, Serialize};
+use weft_config::{Config, Desktop};
+
+use crate::SettingsPath;
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Appearance {
+    terminal: TerminalAppearance,
+    desktop: Desktop,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct TerminalAppearance {
+    theme: String,
+    font_size: u16,
+}
+
+impl Default for TerminalAppearance {
+    fn default() -> Self {
+        let terminal = weft_config::Terminal::default();
+        Self {
+            theme: terminal.theme,
+            font_size: terminal.font_size,
+        }
+    }
+}
+
+impl Appearance {
+    fn from_config(config: Config) -> Self {
+        Self {
+            terminal: TerminalAppearance {
+                theme: config.terminal.theme,
+                font_size: config.terminal.font_size,
+            },
+            desktop: config.desktop,
+        }
+    }
+
+    fn apply(self, config: &mut Config) -> Result<(), String> {
+        if crate::themes::resolve(&self.terminal.theme).name != self.terminal.theme {
+            return Err(format!("Tema desconocido: {}", self.terminal.theme));
+        }
+        config.terminal.theme = self.terminal.theme;
+        config.terminal.font_size = self.terminal.font_size;
+        config.desktop = self.desktop;
+        config.validate().map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
+pub fn settings_load(path: tauri::State<'_, SettingsPath>) -> Result<Appearance, String> {
+    Config::load(&path.0)
+        .map(Appearance::from_config)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn settings_save(
+    path: tauri::State<'_, SettingsPath>,
+    appearance: Appearance,
+) -> Result<(), String> {
+    let mut config = Config::load(&path.0).map_err(|error| error.to_string())?;
+    appearance.apply(&mut config)?;
+    config.save(&path.0).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn settings_import(text: String) -> Result<Appearance, String> {
+    if text.len() > 64 * 1024 {
+        return Err("La configuración supera los 64 KiB".into());
+    }
+    let imported: Config = toml::from_str(&text).map_err(|error| error.to_string())?;
+    let mut config = Config::default();
+    Appearance::from_config(imported).apply(&mut config)?;
+    Ok(Appearance::from_config(config))
+}
+
+#[tauri::command]
+pub fn settings_export(appearance: Appearance) -> Result<String, String> {
+    let mut config = Config::default();
+    appearance.apply(&mut config)?;
+    toml::to_string_pretty(&Appearance::from_config(config)).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_appearance_round_trips_and_preserves_unrelated_config() {
+        let mut config = Config::default();
+        config.terminal.shell = Some("custom-shell".into());
+        config.agent.provider = Some("custom-provider".into());
+        let original = settings_import(
+            "[terminal]\nfont_size = 21\n[desktop]\nfont_family = 'Cascadia Mono'\ncursor = 'bar'\ndensity = 'compact'\n[desktop.shortcuts]\nsearch = 'KeyS'\n[agent]\nprovider = 'ignored'".into(),
+        ).expect("portable appearance");
+        let text = settings_export(original).expect("export");
+        assert!(!text.contains("agent") && !text.contains("shell"));
+        settings_import(text)
+            .expect("import")
+            .apply(&mut config)
+            .expect("apply");
+        assert_eq!(config.terminal.font_size, 21);
+        assert_eq!(config.desktop.cursor, weft_config::Cursor::Bar);
+        assert_eq!(config.desktop.shortcuts.search, "KeyS");
+        assert_eq!(config.terminal.shell.as_deref(), Some("custom-shell"));
+        assert_eq!(config.agent.provider.as_deref(), Some("custom-provider"));
+    }
+
+    #[test]
+    fn imports_report_invalid_options_and_conflicting_shortcuts() {
+        for text in [
+            "[terminal]\nfont_size = 99",
+            "[terminal]\ntheme = 'missing'",
+            "[desktop]\ncursor = 'missing'",
+            "[desktop.shortcuts]\nsearch = 'KeyT'",
+            "[desktop.shortcuts]\nsearch = 'KeyC'",
+        ] {
+            assert!(settings_import(text.into()).is_err(), "{text}");
+        }
+    }
+}

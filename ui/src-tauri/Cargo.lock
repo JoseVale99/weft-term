@@ -3862,6 +3862,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "toml 1.2.3+spec-1.1.0",
  "weft-config",
  "weft-store",
  "weft-term",

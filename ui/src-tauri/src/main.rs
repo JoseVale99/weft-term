@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod project;
 mod session;
+mod settings;
+mod themes;
 mod workspaces;
 
 use session::{DesktopSessions, Snapshot};
@@ -10,35 +13,21 @@ use std::sync::Arc;
 struct SettingsPath(std::path::PathBuf);
 
 #[tauri::command]
-fn settings_load(path: tauri::State<'_, SettingsPath>) -> Result<weft_config::Config, String> {
-    weft_config::Config::load(&path.0).map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn settings_save(
-    path: tauri::State<'_, SettingsPath>,
-    theme: String,
-    font_size: u16,
-) -> Result<(), String> {
-    let mut config = weft_config::Config::load(&path.0).map_err(|error| error.to_string())?;
-    config.terminal.theme = theme;
-    config.terminal.font_size = font_size;
-    config.save(&path.0).map_err(|error| error.to_string())
-}
-
-#[tauri::command]
 async fn terminal_create(
     state: tauri::State<'_, Arc<DesktopSessions>>,
     settings: tauri::State<'_, SettingsPath>,
     cols: usize,
     rows: usize,
     cwd: Option<String>,
+    parent: Option<u64>,
 ) -> Result<u64, String> {
     let sessions = Arc::clone(state.inner());
     let path = settings.0.clone();
     background(move || {
         let config = weft_config::Config::load(path).map_err(|error| error.to_string())?;
-        if config.terminal.shell.is_none() && cwd.is_none() {
+        if let Some(parent) = parent {
+            sessions.create_child(parent, cols, rows, config.terminal.shell.as_deref())
+        } else if config.terminal.shell.is_none() && cwd.is_none() {
             sessions.create(cols, rows)
         } else {
             sessions.create_in(
@@ -79,9 +68,18 @@ async fn terminal_snapshot(
     id: u64,
     revision: Option<u64>,
     scroll: Option<usize>,
+    theme: Option<String>,
 ) -> Result<Option<Snapshot>, String> {
     let sessions = Arc::clone(state.inner());
-    background(move || sessions.snapshot_scrolled(id, revision, scroll.unwrap_or(0))).await
+    background(move || {
+        sessions.snapshot_themed(
+            id,
+            revision,
+            scroll.unwrap_or(0),
+            theme.as_deref().unwrap_or("weft-dark"),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -113,14 +111,36 @@ fn main() {
         .manage(Arc::new(workspaces::DesktopStore(std::sync::Mutex::new(
             store,
         ))))
+        .setup(|app| {
+            let window = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .expect("the configuration has a main window");
+            tauri::WebviewWindowBuilder::from_config(app, window)?
+                .enable_clipboard_access()
+                .build()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             terminal_create,
             terminal_input,
             terminal_resize,
             terminal_snapshot,
             terminal_close,
-            settings_load,
-            settings_save,
+            project::project_roots,
+            project::project_list,
+            project::project_preview,
+            project::terminal_blocks,
+            settings::settings_load,
+            settings::settings_save,
+            settings::settings_import,
+            settings::settings_export,
+            workspaces::pane_change,
+            workspaces::tab_close,
+            workspaces::tab_reopen,
             workspaces::workspace_list,
             workspaces::workspace_save,
             workspaces::workspace_open
