@@ -5,7 +5,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use crate::themes::{self, Palette};
 use serde::Serialize;
@@ -20,7 +21,7 @@ pub struct CursorDto {
     pub visible: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CellDto {
     pub text: String,
     pub fg: Option<[u8; 3]>,
@@ -40,7 +41,8 @@ pub struct Snapshot {
     pub rows: usize,
     pub title: String,
     pub cursor: CursorDto,
-    pub lines: Vec<Vec<CellDto>>,
+    /// A `null` row is unchanged since the previous snapshot of this session.
+    pub lines: Vec<Option<Vec<CellDto>>>,
     pub exited: bool,
     pub history_len: usize,
     pub scroll: usize,
@@ -67,6 +69,16 @@ struct Screen {
     exited: bool,
     cwd: Option<String>,
     error: Option<String>,
+    /// The last grid sent to the interface, so a continuation can omit unchanged rows.
+    sent: Option<SentGrid>,
+}
+
+/// Rows already delivered for one palette, scroll offset and revision.
+struct SentGrid {
+    palette: String,
+    scroll: usize,
+    revision: u64,
+    rows: Vec<Vec<CellDto>>,
 }
 
 impl Screen {
@@ -83,12 +95,89 @@ impl Screen {
         self.revision = self.revision.saturating_add(1);
         replies
     }
+
+    /// Builds a snapshot. `expected` is the revision the interface already has: only
+    /// then can the rows it still holds be omitted from the payload.
+    fn snapshot(
+        &mut self,
+        id: u64,
+        scroll: usize,
+        expected: Option<u64>,
+        palette: &Palette,
+    ) -> Snapshot {
+        let bracketed_paste = self.terminal.bracketed_paste();
+        let (cols, rows, title, cursor_x, cursor_y, cursor_visible, history_len, scroll, cells) = {
+            let grid = &self.terminal.grid;
+            let scroll = scroll.min(grid.history_len());
+            let cells: Vec<Vec<CellDto>> = (0..grid.rows())
+                .map(|row| {
+                    (0..grid.cols())
+                        .map(|column| cell(&grid.view_cell(column, row, scroll), palette))
+                        .collect()
+                })
+                .collect();
+            let cursor = grid.cursor();
+            (
+                grid.cols(),
+                grid.rows(),
+                grid.title.clone(),
+                cursor.x,
+                cursor.y,
+                grid.cursor_visible,
+                grid.history_len(),
+                scroll,
+                cells,
+            )
+        };
+        let previous = self.sent.as_ref().filter(|sent| {
+            Some(sent.revision) == expected
+                && sent.scroll == scroll
+                && sent.palette == palette.name
+                && sent.rows.len() == cells.len()
+                && sent.rows.iter().zip(&cells).all(|(old, new)| old.len() == new.len())
+        });
+        let lines = cells
+            .iter()
+            .enumerate()
+            .map(|(index, row)| match previous {
+                Some(sent) if sent.rows[index] == *row => None,
+                _ => Some(row.clone()),
+            })
+            .collect();
+        self.sent = Some(SentGrid {
+            palette: palette.name.clone(),
+            scroll,
+            revision: self.revision,
+            rows: cells,
+        });
+        Snapshot {
+            id,
+            revision: self.revision,
+            cols,
+            rows,
+            title,
+            cursor: CursorDto {
+                x: cursor_x,
+                y: cursor_y,
+                visible: cursor_visible && !self.exited && scroll == 0,
+            },
+            lines,
+            exited: self.exited,
+            history_len,
+            scroll,
+            bracketed_paste,
+            cwd: self.cwd.clone(),
+            error: self.error.clone(),
+        }
+    }
 }
 
 struct RunningSession {
     process: Mutex<Option<Session>>,
     project_root: PathBuf,
     screen: Mutex<Screen>,
+    /// Wakes the waiting snapshot calls whenever the screen changes.
+    changed: Condvar,
     input: SyncSender<Vec<u8>>,
     stopped: AtomicBool,
 }
@@ -99,6 +188,7 @@ impl RunningSession {
         if !screen.exited {
             screen.exited = true;
             screen.revision = screen.revision.saturating_add(1);
+            self.changed.notify_all();
         }
         Ok(())
     }
@@ -120,6 +210,7 @@ impl RunningSession {
         {
             screen.error = Some(format!("could not write to terminal: {error}"));
             screen.revision = screen.revision.saturating_add(1);
+            self.changed.notify_all();
         }
         let _ = self.terminate();
     }
@@ -245,7 +336,9 @@ impl DesktopSessions {
                 exited: false,
                 cwd,
                 error: None,
+                sent: None,
             }),
+            changed: Condvar::new(),
             input,
             stopped: AtomicBool::new(false),
         });
@@ -292,7 +385,11 @@ impl DesktopSessions {
                         Ok(0) => break,
                         Ok(count) => {
                             let replies = match lock(&background.screen) {
-                                Ok(mut screen) => screen.feed(&buffer[..count]),
+                                Ok(mut screen) => {
+                                    let replies = screen.feed(&buffer[..count]);
+                                    background.changed.notify_all();
+                                    replies
+                                }
                                 Err(_) => break,
                             };
                             if !replies.is_empty() {
@@ -350,6 +447,8 @@ impl DesktopSessions {
         if screen.terminal.grid.cols() != cols || screen.terminal.grid.rows() != rows {
             screen.terminal.resize(cols, rows);
             screen.revision = screen.revision.saturating_add(1);
+            screen.sent = None;
+            session.changed.notify_all();
         }
         Ok(())
     }
@@ -411,64 +510,50 @@ impl DesktopSessions {
         revision: Option<u64>,
         scroll: usize,
     ) -> Result<Option<Snapshot>, String> {
-        self.snapshot_themed(id, revision, scroll, "weft-dark")
+        self.snapshot_themed(id, revision, scroll, "weft-dark", Duration::ZERO)
     }
 
     /// A theme change requires a fresh snapshot with no previous revision.
+    /// `wait` lets the call block until output arrives instead of polling.
     pub fn snapshot_themed(
         &self,
         id: u64,
         revision: Option<u64>,
         scroll: usize,
         theme: &str,
+        wait: Duration,
     ) -> Result<Option<Snapshot>, String> {
         let palette = themes::resolve(theme);
         let session = self.session(id)?;
-        let exited = {
-            let mut process = lock(&session.process)?;
-            process
-                .as_mut()
-                .map(|process| process.try_wait())
-                .transpose()
-                .map_err(|error| error.to_string())?
-                .flatten()
-                .is_some()
-        };
-        if exited {
-            session.mark_exited()?;
+        let deadline = Instant::now() + wait;
+        loop {
+            let exited = {
+                let mut process = lock(&session.process)?;
+                process
+                    .as_mut()
+                    .map(|process| process.try_wait())
+                    .transpose()
+                    .map_err(|error| error.to_string())?
+                    .flatten()
+                    .is_some()
+            };
+            if exited {
+                session.mark_exited()?;
+            }
+            let mut screen = lock(&session.screen)?;
+            if revision != Some(screen.revision) {
+                return Ok(Some(screen.snapshot(id, scroll, revision, palette)));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            let (guard, _) = session
+                .changed
+                .wait_timeout(screen, remaining)
+                .map_err(|_| "session state is unavailable".to_owned())?;
+            drop(guard);
         }
-        let screen = lock(&session.screen)?;
-        if revision == Some(screen.revision) {
-            return Ok(None);
-        }
-        let grid = &screen.terminal.grid;
-        let scroll = scroll.min(grid.history_len());
-        let cursor = grid.cursor();
-        Ok(Some(Snapshot {
-            id,
-            revision: screen.revision,
-            cols: grid.cols(),
-            rows: grid.rows(),
-            title: grid.title.clone(),
-            cursor: CursorDto {
-                x: cursor.x,
-                y: cursor.y,
-                visible: grid.cursor_visible && !screen.exited && scroll == 0,
-            },
-            lines: (0..grid.rows())
-                .map(|row| {
-                    (0..grid.cols())
-                        .map(|column| cell(&grid.view_cell(column, row, scroll), palette))
-                        .collect()
-                })
-                .collect(),
-            exited: screen.exited,
-            history_len: grid.history_len(),
-            scroll,
-            bracketed_paste: screen.terminal.bracketed_paste(),
-            cwd: screen.cwd.clone(),
-            error: screen.error.clone(),
-        }))
     }
 
     pub fn close(&self, id: u64) -> Result<(), String> {
@@ -628,6 +713,23 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// One row of a full snapshot; diffs never reach the tests.
+    fn row(snapshot: &Snapshot, index: usize) -> &Vec<CellDto> {
+        snapshot.lines[index]
+            .as_ref()
+            .expect("a full snapshot has every row")
+    }
+
+    fn text(snapshot: &Snapshot) -> String {
+        snapshot
+            .lines
+            .iter()
+            .flatten()
+            .flat_map(|line| line.iter())
+            .map(|cell| cell.text.as_str())
+            .collect()
+    }
+
     fn wait_for(sessions: &DesktopSessions, id: u64, needle: &str) -> Snapshot {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -635,12 +737,7 @@ mod tests {
                 .snapshot(id, None)
                 .expect("snapshot")
                 .expect("initial snapshot");
-            let text: String = snapshot
-                .lines
-                .iter()
-                .flat_map(|line| line.iter())
-                .map(|cell| cell.text.as_str())
-                .collect();
+            let text = text(&snapshot);
             if text.contains(needle) {
                 return snapshot;
             }
@@ -724,18 +821,95 @@ mod tests {
             .expect("screen")
             .feed(b"\x1b[34mA\x1b[38;2;1;2;3mB");
         let dark = sessions
-            .snapshot_themed(id, None, 0, "weft-dark")
+            .snapshot_themed(id, None, 0, "weft-dark", Duration::ZERO)
             .expect("dark")
             .expect("snapshot");
         let ocean = sessions
-            .snapshot_themed(id, None, 0, "weft-ocean")
+            .snapshot_themed(id, None, 0, "weft-ocean", Duration::ZERO)
             .expect("ocean")
             .expect("snapshot");
         assert_eq!(dark.revision, ocean.revision);
-        assert_eq!(dark.lines[0][0].text, ocean.lines[0][0].text);
-        assert_ne!(dark.lines[0][0].fg, ocean.lines[0][0].fg);
-        assert_eq!(dark.lines[0][1].fg, Some([1, 2, 3]));
-        assert_eq!(dark.lines[0][1].fg, ocean.lines[0][1].fg);
+        assert_eq!(row(&dark, 0)[0].text, row(&ocean, 0)[0].text);
+        assert_ne!(row(&dark, 0)[0].fg, row(&ocean, 0)[0].fg);
+        assert_eq!(row(&dark, 0)[1].fg, Some([1, 2, 3]));
+        assert_eq!(row(&dark, 0)[1].fg, row(&ocean, 0)[1].fg);
+        sessions.close(id).expect("close");
+    }
+
+    #[test]
+    fn unchanged_rows_are_omitted_from_a_continuation() {
+        let palette = themes::resolve("weft-dark");
+        let mut screen = Screen {
+            terminal: Terminal::new(20, 3),
+            revision: 1,
+            exited: false,
+            cwd: None,
+            error: None,
+            sent: None,
+        };
+        screen.feed(b"one\r\ntwo\r\nthree");
+        let first = screen.snapshot(1, 0, None, palette);
+        assert!(first.lines.iter().all(Option::is_some));
+        screen.feed(b"X");
+        let next = screen.snapshot(1, 0, Some(first.revision), palette);
+        let changed: Vec<usize> = next
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(row, line)| line.is_some().then_some(row))
+            .collect();
+        assert_eq!(changed, [2], "only the written row travels");
+        // A client that lost the previous frame gets every row again.
+        let stale = screen.snapshot(1, 0, Some(first.revision), palette);
+        assert!(stale.lines.iter().all(Option::is_some));
+        // A theme change recolors every row.
+        let other = screen.snapshot(1, 0, Some(next.revision), themes::resolve("weft-ocean"));
+        assert!(other.lines.iter().all(Option::is_some));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_waiting_snapshot_returns_when_output_arrives_and_times_out_when_quiet() {
+        let sessions = DesktopSessions::default();
+        let id = sessions
+            .create_program("/bin/sh", &["-c", "exec sleep 30"], 20, 2)
+            .expect("shell");
+        let session = sessions.session(id).expect("session");
+        let first = sessions
+            .snapshot(id, None)
+            .expect("snapshot")
+            .expect("initial");
+        let writer = Arc::downgrade(&session);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            if let Some(session) = writer.upgrade()
+                && let Ok(mut screen) = lock(&session.screen)
+            {
+                screen.feed(b"late");
+                session.changed.notify_all();
+            }
+        });
+        let started = Instant::now();
+        let next = sessions
+            .snapshot_themed(id, Some(first.revision), 0, "weft-dark", Duration::from_secs(5))
+            .expect("waiting snapshot")
+            .expect("changed while waiting");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(text(&next).contains("late"));
+        let started = Instant::now();
+        assert!(
+            sessions
+                .snapshot_themed(
+                    id,
+                    Some(next.revision),
+                    0,
+                    "weft-dark",
+                    Duration::from_millis(120)
+                )
+                .expect("quiet snapshot")
+                .is_none()
+        );
+        assert!(started.elapsed() >= Duration::from_millis(100));
         sessions.close(id).expect("close");
     }
 
@@ -747,6 +921,7 @@ mod tests {
             exited: false,
             cwd: Some("initial".to_owned()),
             error: None,
+            sent: None,
         };
         screen.feed(b"\x1b]7;file://localhost/tmp/hello%20");
         assert_eq!(screen.cwd.as_deref(), Some("initial"));
@@ -788,19 +963,14 @@ mod tests {
             .expect("changed");
         assert_eq!((resized.cols, resized.rows), (90, 30));
         assert_eq!(resized.lines.len(), 30);
-        assert_eq!(resized.lines[0].len(), 90);
+        assert_eq!(row(&resized, 0).len(), 90);
         assert!(sessions.input(id, &"x".repeat(INPUT_LIMIT + 1)).is_err());
         sessions.close(id).expect("close");
         assert!(sessions.snapshot(id, None).is_err());
 
         let reply = sessions.create_program("/bin/sh", &["-c", "stty raw -echo; printf '\\033[6n'; dd bs=1 count=6 2>/dev/null | od -An -tx1; printf 'REPLY-END\\r\\n'"], 80, 24).expect("reply session");
         let snapshot = wait_for(&sessions, reply, "REPLY-END");
-        let text: String = snapshot
-            .lines
-            .iter()
-            .flat_map(|line| line.iter())
-            .map(|cell| cell.text.as_str())
-            .collect();
+        let text = text(&snapshot);
         // BSD od (macOS) pads hex bytes with more spaces than GNU od, so the
         // check ignores whitespace instead of matching one exact layout.
         let hex: String = text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -844,8 +1014,8 @@ mod tests {
             .expect("screen")
             .feed(b"one\r\ntwo\r\nthree\r\nfour");
         let live = sessions.snapshot(id, None).expect("live").expect("initial");
-        let text = |snapshot: &Snapshot, row: usize| {
-            snapshot.lines[row]
+        let text = |snapshot: &Snapshot, index: usize| {
+            row(snapshot, index)
                 .iter()
                 .map(|cell| cell.text.as_str())
                 .collect::<String>()
@@ -873,7 +1043,7 @@ mod tests {
             .snapshot_scrolled(id, None, usize::MAX)
             .expect("resized")
             .expect("snapshot");
-        assert_eq!(resized.lines[0].len(), 30);
+        assert_eq!(row(&resized, 0).len(), 30);
         lock(&session.screen)
             .expect("screen")
             .feed(b"\x1b[?1049hALT");

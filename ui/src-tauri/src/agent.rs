@@ -148,6 +148,26 @@ fn last_user_prompt(messages: &[Message]) -> Option<String> {
         .map(|message| message.content.clone())
 }
 
+/// Drops usage records older than the configured retention.
+///
+/// The host calls this on a background thread, so the window does not wait
+/// for the ledger before it opens.
+pub fn prune_usage(store: &Mutex<weft_store::Store>, config: &Path) {
+    let days = Config::load(config)
+        .ok()
+        .and_then(|config| config.agent.retention_days)
+        .map_or(0, |days| days * 86_400);
+    if days == 0 {
+        return;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    if let Ok(store) = store.lock() {
+        let _ = store.prune_usage(now.saturating_sub(days));
+    }
+}
+
 /// Shared state of the desktop assistant.
 pub struct DesktopAgent {
     turns: Mutex<HashMap<u64, Arc<Turn>>>,
@@ -170,24 +190,6 @@ impl DesktopAgent {
             store,
             config,
             sessions,
-        }
-    }
-
-    /// Drops usage records older than the configured retention.
-    pub fn prune_usage(&self) {
-        let days = self
-            .load_config()
-            .ok()
-            .and_then(|config| config.agent.retention_days)
-            .map_or(0, |days| days * 86_400);
-        if days == 0 {
-            return;
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        if let Ok(store) = self.store.lock() {
-            let _ = store.prune_usage(now.saturating_sub(days));
         }
     }
 

@@ -70,14 +70,20 @@ async fn terminal_snapshot(
     revision: Option<u64>,
     scroll: Option<usize>,
     theme: Option<String>,
+    wait: Option<u64>,
 ) -> Result<Option<Snapshot>, String> {
     let sessions = Arc::clone(state.inner());
+    // A waiting call returns as soon as the screen changes, so typing never
+    // lands in a polling gap. The cap keeps a stalled pane from holding a
+    // worker thread for long.
+    let wait = std::time::Duration::from_millis(wait.unwrap_or(0).min(1_000));
     background(move || {
         sessions.snapshot_themed(
             id,
             revision,
             scroll.unwrap_or(0),
             theme.as_deref().unwrap_or("weft-dark"),
+            wait,
         )
     })
     .await
@@ -92,7 +98,7 @@ async fn terminal_close(
     background(move || sessions.close(id)).await
 }
 
-async fn background<T: Send + 'static>(
+pub(crate) async fn background<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(task)
@@ -120,7 +126,14 @@ fn main() {
         Arc::new(SettingsPath(config_path.clone())),
         Arc::clone(&sessions),
     );
-    assistant.prune_usage();
+    // Opening the ledger and pruning it must not delay the first frame.
+    {
+        let store = Arc::clone(&store);
+        let path = config_path.clone();
+        let _ = std::thread::Builder::new()
+            .name("weft-usage-prune".to_owned())
+            .spawn(move || agent::prune_usage(&store, &path));
+    }
     tauri::Builder::default()
         .manage(sessions)
         .manage(SettingsPath(config_path))

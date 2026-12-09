@@ -51,21 +51,31 @@ impl Appearance {
     }
 }
 
+// Both commands touch the disk, so they run off the main thread: a slow read
+// must not stall the first frame of the window.
 #[tauri::command]
-pub fn settings_load(path: tauri::State<'_, SettingsPath>) -> Result<Appearance, String> {
-    Config::load(&path.0)
-        .map(Appearance::from_config)
-        .map_err(|error| error.to_string())
+pub async fn settings_load(path: tauri::State<'_, SettingsPath>) -> Result<Appearance, String> {
+    let path = path.0.clone();
+    crate::background(move || {
+        Config::load(&path)
+            .map(Appearance::from_config)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn settings_save(
+pub async fn settings_save(
     path: tauri::State<'_, SettingsPath>,
     appearance: Appearance,
 ) -> Result<(), String> {
-    let mut config = Config::load(&path.0).map_err(|error| error.to_string())?;
-    appearance.apply(&mut config)?;
-    config.save(&path.0).map_err(|error| error.to_string())
+    let path = path.0.clone();
+    crate::background(move || {
+        let mut config = Config::load(&path).map_err(|error| error.to_string())?;
+        appearance.apply(&mut config)?;
+        config.save(&path).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
