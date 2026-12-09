@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, type Snapshot } from './desktop'
+  import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, type CellPoint, type Snapshot } from './desktop'
 
   let {
     id,
@@ -22,6 +22,14 @@
   let input: HTMLTextAreaElement
   let error = $state('')
   let screenText = $state('')
+  let scrollLabel = $state(0)
+  let hasSelection = $state(false)
+  let scrollOffset = 0
+  let selection: { anchor: CellPoint; focus: CellPoint } | null = null
+  let frozen: Snapshot | null = null
+  let returnLive = () => {}
+  let scrollBy = (_rows: number) => {}
+  let clearSelection = () => {}
   let composing = false
   let snapshot: Snapshot | null = null
   let inputQueue: Promise<void> = Promise.resolve()
@@ -29,7 +37,9 @@
   const padding = 12
 
   function write(text: string) {
-    if (!text || snapshot?.exited) return
+    if (!text) return
+    returnLive()
+    if (snapshot?.exited) return
     const target = id
     inputQueue = inputQueue.then(async () => {
       if (target !== id) return
@@ -38,8 +48,35 @@
     }).catch((reason: unknown) => { if (target === id) error = String(reason) })
   }
 
+  async function copySelection() {
+    const target = id
+    const text = selection && frozen ? selectionText(frozen.lines, selection.anchor, selection.focus) : ''
+    if (!text) return
+    try { await navigator.clipboard.writeText(text) }
+    catch (reason) { if (target === id) error = `No se pudo copiar: ${String(reason)}` }
+  }
+
   function keydown(event: KeyboardEvent) {
     if (composing || event.isComposing || event.getModifierState('AltGraph')) return
+    if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'c') {
+      event.preventDefault()
+      event.stopPropagation()
+      void copySelection()
+      return
+    }
+    if (event.shiftKey && ['PageUp', 'PageDown'].includes(event.key)) {
+      event.preventDefault()
+      event.stopPropagation()
+      scrollBy((event.key === 'PageUp' ? 1 : -1) * Math.max(1, (snapshot?.rows ?? 24) - 1))
+      return
+    }
+    if ((event.key === 'End' && scrollOffset > 0) || (event.key === 'Escape' && hasSelection)) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'End') returnLive()
+      else clearSelection()
+      return
+    }
     const encoded = encodeTerminalKey(event)
     if (encoded !== null) {
       event.preventDefault()
@@ -75,6 +112,9 @@
     let revision: number | null = null
     let polling = false
     let wakeRequested = false
+    let viewEpoch = 0
+    let dragging = false
+    let wheelRemainder = 0
     let exited = false
     let title: string | undefined
     let cellWidth = size * 0.6
@@ -86,6 +126,11 @@
     let height = 0
     if (snapshot?.id !== target) {
       snapshot = null
+      frozen = null
+      selection = null
+      hasSelection = false
+      scrollOffset = 0
+      scrollLabel = 0
       screenText = ''
       composing = false
       if (input) input.value = ''
@@ -108,9 +153,15 @@
       context.fillStyle = defaultBackground
       context.fillRect(0, 0, width, height)
       context.textBaseline = 'alphabetic'
-      if (!snapshot || snapshot.id !== target) return
-      for (let row = 0; row < snapshot.lines.length; row++) {
-        const cells = snapshot.lines[row]
+      const view = frozen ?? snapshot
+      if (!view || view.id !== target) return
+      screenText = view.lines.map((line) => line.map((cell) => cell.text).join('')).join('\n')
+      const anchor = selection ? selection.anchor.row * view.cols + selection.anchor.column : 0
+      const focus = selection ? selection.focus.row * view.cols + selection.focus.column : 0
+      const selectionStart = Math.min(anchor, focus)
+      const selectionEnd = Math.max(anchor, focus)
+      for (let row = 0; row < view.lines.length; row++) {
+        const cells = view.lines[row]
         for (let column = 0; column < cells.length; column++) {
           const cell = cells[column]
           if (cell.wide === 0) continue
@@ -128,9 +179,16 @@
           context.fillText(cell.text, x, y + size)
           if (cell.underline) context.fillRect(x, y + size + 2, cellWidth * span, 1)
           context.restore()
+          const index = row * view.cols + column
+          if (selection && index < selectionEnd && index + span > selectionStart) {
+            context.fillStyle = defaultForeground
+            context.globalAlpha = 0.25
+            context.fillRect(x, y, cellWidth * span, lineHeight)
+            context.globalAlpha = 1
+          }
         }
       }
-      if (snapshot.cursor.visible && !snapshot.exited) {
+      if (snapshot && snapshot.cursor.visible && !snapshot.exited && scrollOffset === 0 && selectionStart === selectionEnd) {
         const x = padding + snapshot.cursor.x * cellWidth
         const y = padding + snapshot.cursor.y * lineHeight
         context.fillStyle = defaultForeground
@@ -156,6 +214,8 @@
           await resizeTerminal(target, next.cols, next.rows)
           if (!active || target !== id) return
           appliedSize = key
+          clearSelection()
+          viewEpoch += 1
           revision = null
         }
       } catch (reason) {
@@ -185,12 +245,18 @@
       polling = true
       let delay = 250
       try {
-        const next = await snapshotTerminal(target, revision)
+        const epoch = viewEpoch
+        const requestedScroll = scrollOffset
+        const next = await snapshotTerminal(target, revision, requestedScroll)
         if (!active || target !== id) return
-        if (next) {
+        if (epoch !== viewEpoch) {
+          wakeRequested = true
+        } else if (next) {
           snapshot = next
+          if (next.error) error = next.error
+          scrollOffset = next.scroll ?? Math.min(scrollOffset, next.history_len)
+          scrollLabel = scrollOffset
           revision = next.revision
-          screenText = next.lines.map((line) => line.map((cell) => cell.text).join('')).join('\n')
           if (next.title !== title) { title = next.title; onTitle?.(next.title) }
           if (next.exited && !exited) { exited = true; onExit?.() }
           draw()
@@ -212,6 +278,74 @@
       if (timer) clearTimeout(timer)
       void poll()
     }
+    clearSelection = () => {
+      selection = null
+      frozen = null
+      hasSelection = false
+      dragging = false
+      draw()
+    }
+    function setScroll(offset: number) {
+      clearSelection()
+      const next = Math.max(0, Math.min(snapshot?.history_len ?? 0, offset))
+      if (next === scrollOffset) return
+      scrollOffset = next
+      scrollLabel = next
+      revision = null
+      viewEpoch += 1
+      wake()
+    }
+    scrollBy = (rows) => setScroll(scrollOffset + rows)
+    returnLive = () => { clearSelection(); setScroll(0) }
+
+    function point(event: PointerEvent): CellPoint {
+      const bounds = canvas.getBoundingClientRect()
+      const view = frozen ?? snapshot
+      return {
+        column: Math.max(0, Math.min(view?.cols ?? 0, Math.round((event.clientX - bounds.left - padding) / cellWidth))),
+        row: Math.max(0, Math.min((view?.rows ?? 1) - 1, Math.floor((event.clientY - bounds.top - padding) / lineHeight))),
+      }
+    }
+    function pointerdown(event: PointerEvent) {
+      if (event.button !== 0 || !snapshot) return
+      event.preventDefault()
+      input?.focus({ preventScroll: true })
+      frozen = snapshot
+      const anchor = point(event)
+      selection = { anchor, focus: anchor }
+      dragging = true
+      canvas.setPointerCapture(event.pointerId)
+      draw()
+    }
+    function pointermove(event: PointerEvent) {
+      if (!dragging || !selection) return
+      selection.focus = point(event)
+      hasSelection = selectionText(frozen?.lines ?? [], selection.anchor, selection.focus).length > 0
+      draw()
+    }
+    function pointerup(event: PointerEvent) {
+      if (!dragging) return
+      pointermove(event)
+      dragging = false
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
+      if (!hasSelection) clearSelection()
+    }
+    function wheel(event: WheelEvent) {
+      if (event.ctrlKey || event.metaKey || !snapshot) return
+      event.preventDefault()
+      const lines = event.deltaMode === 1 ? event.deltaY : event.deltaMode === 2 ? event.deltaY * snapshot.rows : event.deltaY / lineHeight
+      wheelRemainder += lines
+      const steps = Math.trunc(wheelRemainder)
+      if (steps !== 0) {
+        wheelRemainder -= steps
+        scrollBy(-steps)
+      }
+    }
+    canvas.addEventListener('pointerdown', pointerdown)
+    canvas.addEventListener('pointermove', pointermove)
+    canvas.addEventListener('pointerup', pointerup)
+    canvas.addEventListener('pointercancel', pointerup)
+    canvas.addEventListener('wheel', wheel, { passive: false })
     const observer = new ResizeObserver(measure)
     observer.observe(container)
     window.addEventListener('resize', measure)
@@ -224,6 +358,14 @@
     return () => {
       active = false
       wake = () => {}
+      scrollBy = () => {}
+      returnLive = () => {}
+      clearSelection = () => {}
+      canvas.removeEventListener('pointerdown', pointerdown)
+      canvas.removeEventListener('pointermove', pointermove)
+      canvas.removeEventListener('pointerup', pointerup)
+      canvas.removeEventListener('pointercancel', pointerup)
+      canvas.removeEventListener('wheel', wheel)
       if (timer) clearTimeout(timer)
       observer.disconnect()
       window.removeEventListener('resize', measure)
@@ -233,10 +375,11 @@
   })
 </script>
 
-<div bind:this={container} class="terminal-viewport" role="group" aria-label="Sesión de terminal" onpointerdown={() => input?.focus({ preventScroll: true })}>
-  <canvas bind:this={canvas} aria-hidden="true"></canvas>
+<div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label="Sesión de terminal" onpointerdown={() => input?.focus({ preventScroll: true })}>
+  <canvas bind:this={canvas} class="block h-full w-full cursor-text touch-none select-none" aria-hidden="true"></canvas>
   <textarea
     bind:this={input}
+    class="absolute h-[22px] w-[2px] resize-none overflow-hidden border-0 bg-transparent p-0 text-transparent caret-transparent opacity-[0.01] outline-none"
     aria-label="Entrada del terminal"
     aria-describedby={`terminal-help-${id}`}
     autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false}
@@ -246,15 +389,13 @@
     oncompositionend={() => { composing = false; queueMicrotask(commitInput) }}
     onpaste={paste}
   ></textarea>
-  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo.</p>
+  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar y pulsa Control Shift C para copiar. Shift PageUp y PageDown recorren el historial y End vuelve a la salida actual.</p>
   <pre class="sr-only" aria-label="Contenido del terminal">{screenText}</pre>
-  {#if error}<p class="terminal-error" role="alert">{error}</p>{/if}
+  {#if scrollLabel > 0 || hasSelection}
+    <div class="absolute right-3 bottom-3 flex gap-3 rounded-md bg-black/70 px-3 py-1.5 text-xs text-white">
+      {#if hasSelection}<span>Selección · Ctrl-Shift-C copiar · Esc volver</span>{/if}
+      {#if scrollLabel > 0}<button class="cursor-pointer underline underline-offset-2" onclick={() => returnLive()}>Historial · {scrollLabel} líneas · End volver</button>{/if}
+    </div>
+  {/if}
+  {#if error}<p class="absolute right-3 bottom-3 left-3 rounded-lg border border-red-400/40 bg-red-950 px-3.5 py-2.5 text-[13px] leading-relaxed break-words text-red-200" role="alert">{error}</p>{/if}
 </div>
-
-<style>
-  .terminal-viewport { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
-  canvas { display: block; width: 100%; height: 100%; }
-  textarea { position: absolute; width: 2px; height: 22px; padding: 0; border: 0; outline: 0; resize: none; opacity: 0.01; color: transparent; background: transparent; caret-color: transparent; overflow: hidden; }
-  .terminal-error { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 10px 14px; border: 1px solid #ef444466; border-radius: 8px; background: #301b20; color: #fecaca; font: 13px/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
-  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-</style>
