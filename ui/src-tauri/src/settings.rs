@@ -5,6 +5,14 @@ use weft_config::{Config, Desktop};
 
 use crate::SettingsPath;
 
+static CONFIG_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn config_write_lock() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    CONFIG_WRITE
+        .lock()
+        .map_err(|_| "No se pudo bloquear la configuración".into())
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
@@ -71,6 +79,7 @@ pub async fn settings_save(
 ) -> Result<(), String> {
     let path = path.0.clone();
     crate::background(move || {
+        let _write = config_write_lock()?;
         let mut config = Config::load(&path).map_err(|error| error.to_string())?;
         appearance.apply(&mut config)?;
         config.save(&path).map_err(|error| error.to_string())
