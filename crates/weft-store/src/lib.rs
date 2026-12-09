@@ -1000,7 +1000,7 @@ mod tests {
 
     #[test]
     fn usage_writes_survive_an_abrupt_close() {
-        let (store, root) = store("crash");
+        let (store, root) = store("usage-crash");
         store.append_usage(&usage(1, "m", "ok", Some(1))).unwrap();
         drop(store);
         let reopened = Store::open(&root).unwrap();
