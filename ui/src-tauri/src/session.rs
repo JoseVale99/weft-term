@@ -422,6 +422,20 @@ mod tests {
     #[test]
     fn a_real_pty_reports_output_replies_resize_and_close() {
         let sessions = DesktopSessions::default();
+        let quiet = sessions
+            .create_program("/bin/sh", &["-c", "sleep 30"], 80, 24)
+            .expect("quiet shell");
+        let first = sessions
+            .snapshot(quiet, None)
+            .expect("snapshot")
+            .expect("first");
+        assert!(
+            sessions
+                .snapshot(quiet, Some(first.revision))
+                .expect("unchanged snapshot")
+                .is_none()
+        );
+        sessions.close(quiet).expect("close quiet shell");
         let id = sessions
             .create_program("/bin/sh", &[], 80, 24)
             .expect("shell");
@@ -430,12 +444,6 @@ mod tests {
             .expect("input");
         let snapshot = wait_for(&sessions, id, "weft-native-ready");
         assert_eq!(snapshot.cols, 80);
-        assert!(
-            sessions
-                .snapshot(id, Some(snapshot.revision))
-                .expect("poll")
-                .is_none()
-        );
         sessions.resize(id, 90, 30).expect("resize");
         let resized = sessions
             .snapshot(id, Some(snapshot.revision))
