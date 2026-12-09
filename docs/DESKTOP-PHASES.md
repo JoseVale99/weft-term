@@ -4,7 +4,7 @@
 
 - [x] Host Tauri compilable en Fedora.
 - [x] Svelte y Tailwind conectados con el motor Rust por IPC tipado.
-- [ ] Abrir, escribir, leer salida, redimensionar y cerrar una sesión PTY real.
+- [x] Abrir, escribir, leer salida, redimensionar y cerrar una sesión PTY real.
 - [x] Mantener parser VT, grid y respuestas del terminal en Rust.
 - [x] Pruebas del puente con PTY real y validación de tamaño e identificadores.
 
@@ -16,22 +16,25 @@ el proceso. La interfaz informa fallos de conexión y ejecución.
 
 - [x] Navegación lateral, pestañas con nombre, fijación y cierre.
 - [x] Reordenación con controles y reapertura de la última pestaña cerrada.
-- [ ] Arrastre para reordenar y comprobación de atajos en la ventana nativa.
+- [x] Arrastre para reordenar y comprobación de atajos en la ventana nativa de Fedora.
 - [x] Selección, copiar/pegar y scrollback desde el estado Rust.
-- [ ] Certificar IME, portapapeles y selección en la ventana Tauri nativa.
-- [ ] Splits con foco y resize, nuevos shells con directorio correcto.
+- [x] Verificar composición Unicode, portapapeles y selección en la ventana Tauri nativa de Fedora.
+- [x] Splits con foco y resize, nuevos shells con directorio correcto.
 - [x] Espacios de pestañas guardados y restaurados mediante redb.
-- [ ] Restauración de espacios con splits anteriores.
+- [x] Restauración de espacios con splits anteriores.
 
 Aceptación: recuperar un espacio con varias pestañas y paneles y usarlo con
 teclado y ratón. Persistencia y procesos pertenecen al backend Rust.
 
 ## Fase 3 — Apariencia y bloques
 
-- [ ] Temas, fuentes, cursor, densidad y atajos desde ajustes Svelte.
-- [ ] Vista previa, guardar/cancelar e importación/exportación.
-- [ ] Bloques de comandos con copiar, contraer, buscar y estado de ejecución.
-- [ ] Explorador de proyecto y búsqueda global acotados al espacio actual.
+- [x] Galería de doce temas propios con búsqueda, filtros oscuro/claro y paletas ANSI compartidas con Rust.
+- [x] Iconografía Lucide coherente en navegación, pestañas y acciones con nombres accesibles.
+
+- [x] Temas, fuentes, cursor, densidad y atajos desde ajustes Svelte.
+- [x] Vista previa, guardar/cancelar e importación/exportación TOML de apariencia.
+- [x] Bloques de comandos con copiar, contraer, buscar y estado de ejecución.
+- [x] Explorador de proyecto y búsqueda global acotados al espacio actual.
 
 Aceptación: las pantallas de terminal, ajustes y espacio restaurado tienen
 un diseño propio coherente, legible y accesible a diferentes escalas.
@@ -63,13 +66,24 @@ regresiones durante la migración.
 
 ## Comprobaciones locales de esta entrega
 
-El host se compila con WebKitGTK de Fedora. Cinco pruebas iniciales del puente
-usan PTY real. La interfaz pasa comprobación de tipos y compilación de Vite,
-y el codificador de teclado y pegado tiene pruebas ejecutables con Node.
-La página de apariencia fue revisada en el navegador con selección de temas
-y cancelación de cambios. El binario nativo falla al inicializar GTK en la
-sesión del agente, que carece de DISPLAY y WAYLAND_DISPLAY. La comprobación
-interactiva de entrada y salida desde la ventana nativa sigue pendiente.
+La ventana nativa de Fedora se probó con WebKitGTK sobre un compositor virtual
+y un perfil temporal. Se comprobó entrada y salida del PTY, el directorio de
+un nuevo panel después de un `cd`, el cambio de foco por teclado y el ajuste del
+PTY de 39 a 27 columnas al arrastrar. La selección de salida llegó al
+portapapeles del sistema. El pegado ejecutado desde el terminal escribió el texto
+esperado en un archivo. GTK compuso y envió `日` al PTY mediante su entrada Unicode.
+Se verificó que cerrar el panel termina su proceso, que arrastrar una pestaña
+cambia su posición y que restaurar el espacio recupera las dos pestañas y
+sus paneles con el foco guardado. En la misma ventana se localizaron archivos
+por nombre y se expandió un bloque real para ver su comando, salida y estado.
+La importación TOML cambió la vista previa y el atajo de búsqueda. Se comprobó
+que la exportación al portapapeles contiene los mismos valores que quedaron
+guardados en el perfil.
+
+Las comprobaciones automatizadas incluyen 12 pruebas de interfaz y 20 del
+host Tauri, con PTY y redb reales. También pasaron la comprobación de tipos
+de Svelte, Clippy, el build con recursos embebidos y `cargo xtask gate`.
+La certificación en macOS y Windows pertenece a la fase 5.
 
 Para abrir la aplicación desde una sesión gráfica de Fedora:
 
@@ -78,14 +92,6 @@ cd ui
 npm run desktop -- dev
 ```
 
-El servidor `npm run dev` permite revisar la interfaz en el navegador. Las
-sesiones reales se ejecutan a través del host Tauri, iniciado con `desktop dev`.
-Cerrar otras instancias de Weft libera el acceso exclusivo a la base redb.
-
-Actualización de verificación: las pruebas del host incluyen ocho casos de
-sesiones y cinco de espacios con PTY/redb reales. La escritura PTY usa una
-cola acotada y un writer independiente para mantener cierre y snapshots
-responsivos cuando el hijo deja de leer. La interfaz tiene seis pruebas de
-teclas, pegado y extracción de selección. Los builds frontend y del host
-con assets embebidos compilan en Fedora. Las fases 3–5 siguen pendientes de
-sus entregas y de la certificación nativa.
+El servidor `npm run dev` sirve la interfaz en un navegador. Las sesiones
+reales se ejecutan en el host Tauri. Solo una instancia puede abrir la
+misma base redb.

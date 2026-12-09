@@ -21,6 +21,7 @@ First release candidate: a working terminal on Linux, macOS and Windows
 | Full-screen front-end with status bar | Implemented (Unix) |
 | Block shell front-end | Implemented (all platforms) |
 | Shell integration scripts (bash, zsh, fish) | Implemented, loadable today |
+| Desktop window (Tauri, Svelte, Tailwind) | Implemented; CI runs npm checks and the desktop tests on all three OS |
 | GPU window (winit, wgpu, glyphon) | Implemented, falls back to the TUI |
 | Input editor (undo/redo, IME, completion) | Implemented, covered by tests |
 | Agent panel with approval and cancellation | Implemented (GPU and TUI) |
@@ -61,9 +62,33 @@ same semantic-prompt protocol used by iTerm2 and VS Code (OSC 133), so blocks
 are exact with `vim`, `tmux`, multiline commands and `ssh`. When the shell does
 not report a boundary, Weft says so instead of inventing one.
 
-Everything that runs is Rust. There is no JavaScript runtime, no embedded
-browser and no Python at runtime. The only non-Rust code in a user session is
-the shell integration script the user sources in their own shell.
+The command-line front-ends are Rust. The desktop window runs the interface in
+the system WebView with JavaScript for the UI only; the terminal engine, PTY
+driver and persistence stay in Rust. The only other non-Rust code in a user
+session is the shell integration script the user sources in their own shell.
+
+## Desktop window (Tauri + Svelte + Tailwind)
+
+The desktop front-end lives in `ui/`:
+
+```sh
+cd ui
+npm ci        # install the frontend toolchain (Node, npm)
+npm run check # svelte-check and TypeScript
+npm test      # key, paste and selection tests
+npm run build # build the Vite assets into ui/dist
+npm run desktop -- dev # run the Tauri window against Vite
+```
+
+The Tauri host is `ui/src-tauri`. It exposes typed Rust commands for terminal
+sessions and exposes the UI through IPC; the Svelte side renders the terminal
+snapshot and sends input and resize requests. The UI supports workspaces
+(saved tab groups with names), themes from `ui/src/lib/themes.json` (Carbon,
+Midnight, Forest, Paper and more, dark and light), and the appearance view to
+pick a theme, adjust the terminal font size and save the choice in
+`weft-config`. CI checks the frontend (`npm run check`, `npm test`, `npm run
+build`) and the desktop host (format, Clippy, tests, build) on Linux, macOS and
+Windows. Building the host also needs the WebView/GTK system libraries on Linux.
 
 ## Principles
 
@@ -111,6 +136,7 @@ crates/weft-term    PTY sessions, VT grid, scrollback, block model
 crates/weft-config  configuration, themes, workflows and keys
 crates/weft-store   redb database: history, sessions, blocks, workflows
 crates/weft-agent   conversation, providers, tools, approval gate
+ui/                 desktop window: Tauri host, Svelte and Tailwind UI
 shell/              bash, zsh and fish integration
 docs/               architecture and stack
 ```
@@ -128,6 +154,8 @@ Requirements:
 - Windows: MSVC toolchain for the block shell
 - Linux: X11 or Wayland and a Vulkan/GL driver for the GPU window (the TUI
   needs none)
+- Desktop window: Node and npm for the UI, and the WebKitGTK system libraries
+  on Linux (see `docs/DESKTOP-PHASES.md`)
 
 The build fetches crates from crates.io once; after that it works offline:
 
@@ -136,6 +164,16 @@ cargo build
 cargo test # engine, block model, front-end state and a real PTY
 cargo xtask gate # format, clippy -D warnings, tests and parity
 cargo xtask record # re-record crates/weft-term/tests/corpus from this host
+```
+
+The desktop window also has a frontend toolchain (Node and npm) and the
+system WebView libraries for Tauri. Its checks are:
+
+```sh
+npm --prefix ui ci
+npm --prefix ui run check
+npm --prefix ui test
+npm --prefix ui run build
 ```
 
 The recorded PTY corpus under `crates/weft-term/tests/corpus` is the executable
