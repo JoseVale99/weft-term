@@ -423,7 +423,7 @@ mod tests {
     fn a_real_pty_reports_output_replies_resize_and_close() {
         let sessions = DesktopSessions::default();
         let quiet = sessions
-            .create_program("/bin/sh", &["-c", "sleep 30"], 80, 24)
+            .create_program("/bin/sh", &["-c", "exec sleep 30"], 80, 24)
             .expect("quiet shell");
         let first = sessions
             .snapshot(quiet, None)
@@ -469,5 +469,24 @@ mod tests {
             "device status response missing: {text}"
         );
         sessions.close(reply).expect("close reply session");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_real_conpty_reports_output_resize_and_close() {
+        let sessions = DesktopSessions::default();
+        let id = sessions.create(80, 24).expect("shell");
+        sessions
+            .input(id, "echo weft-native-ready\r")
+            .expect("input");
+        wait_for(&sessions, id, "weft-native-ready");
+        sessions.resize(id, 90, 30).expect("resize");
+        let snapshot = sessions
+            .snapshot(id, None)
+            .expect("snapshot")
+            .expect("grid");
+        assert_eq!((snapshot.cols, snapshot.rows), (90, 30));
+        sessions.close(id).expect("close");
+        assert!(sessions.snapshot(id, None).is_err());
     }
 }

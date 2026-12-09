@@ -25,6 +25,7 @@
   let composing = false
   let snapshot: Snapshot | null = null
   let inputQueue: Promise<void> = Promise.resolve()
+  let wake = () => {}
   const padding = 12
 
   function write(text: string) {
@@ -33,6 +34,7 @@
     inputQueue = inputQueue.then(async () => {
       if (target !== id) return
       await inputTerminal(target, text)
+      if (target === id) wake()
     }).catch((reason: unknown) => { if (target === id) error = String(reason) })
   }
 
@@ -71,6 +73,8 @@
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let revision: number | null = null
+    let polling = false
+    let wakeRequested = false
     let exited = false
     let title: string | undefined
     let cellWidth = size * 0.6
@@ -80,11 +84,13 @@
     let resizing = false
     let width = 0
     let height = 0
-    snapshot = null
+    if (snapshot?.id !== target) {
+      snapshot = null
+      screenText = ''
+      composing = false
+      if (input) input.value = ''
+    }
     error = ''
-    screenText = ''
-    composing = false
-    if (input) input.value = ''
 
     const rgb = (color: number[] | null, fallback: string) =>
       color ? `rgb(${color[0]}, ${color[1]}, ${color[2]})` : fallback
@@ -175,6 +181,8 @@
 
     async function poll() {
       if (!active) return
+      if (polling) { wakeRequested = true; return }
+      polling = true
       let delay = 250
       try {
         const next = await snapshotTerminal(target, revision)
@@ -192,9 +200,18 @@
         if (active) error = String(reason)
         delay = 1000
       }
-      if (active) timer = setTimeout(poll, delay)
+      polling = false
+      if (active) {
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(poll, wakeRequested ? 0 : delay)
+        wakeRequested = false
+      }
     }
 
+    wake = () => {
+      if (timer) clearTimeout(timer)
+      void poll()
+    }
     const observer = new ResizeObserver(measure)
     observer.observe(container)
     window.addEventListener('resize', measure)
@@ -206,6 +223,7 @@
     input?.focus({ preventScroll: true })
     return () => {
       active = false
+      wake = () => {}
       if (timer) clearTimeout(timer)
       observer.disconnect()
       window.removeEventListener('resize', measure)
