@@ -11,10 +11,18 @@ description = "Weft desktop host"
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
+rustls = { version = "0.23", default-features = false, features = [
+    "ring",
+    "std",
+    "tls12",
+    "logging",
+] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tauri = "2.13.0"
 toml = "1.2.3"
+webpki-roots = "0.26"
+weft-agent = { version = "0.1.0", path = "../../crates/weft-agent" }
 weft-config = { version = "0.1.0", path = "../../crates/weft-config" }
 weft-store = { version = "0.1.0", path = "../../crates/weft-store" }
 weft-term = { version = "0.1.0", path = "../../crates/weft-term" }
