@@ -992,9 +992,9 @@ mod tests {
         assert_eq!(records[0].at, 30);
         assert_eq!(store.prune_usage(20).unwrap(), 0);
         assert_eq!(store.prune_usage(31).unwrap(), 2);
-        assert!(store.usage_records(10).unwrap().is_empty());
+        assert_eq!(store.usage_records(10).unwrap(), [] as [UsageRecord; 0]);
         store.clear_usage().unwrap();
-        assert!(store.usage_records(10).unwrap().is_empty());
+        assert_eq!(store.usage_records(10).unwrap(), [] as [UsageRecord; 0]);
         let _ = fs::remove_dir_all(root);
     }
 
