@@ -20,6 +20,7 @@ export const shortcutKeyLabel = (code: string) => ({
 export const defaultAppearance = {
   terminal: { theme: 'weft-dark', font_size: 15 },
   desktop: {
+    follow_system_theme: false,
     font_family: '',
     cursor: 'underline' as 'underline' | 'bar' | 'block',
     density: 'normal' as 'compact' | 'normal' | 'comfortable',

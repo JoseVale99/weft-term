@@ -334,5 +334,61 @@
       "#0d5c67",
       "#20333d"
     ]
+  },
+  {
+    "name": "weft-copper",
+    "label": "Cobre",
+    "kind": "dark",
+    "surface": "#181514",
+    "panel": "#26201e",
+    "text": "#fbede4",
+    "muted": "#c4aea0",
+    "accent": "#ffc08c",
+    "ansi": [
+      "#26201e",
+      "#f28f91",
+      "#a6d7aa",
+      "#f3cd84",
+      "#a1c6f7",
+      "#dbb0f2",
+      "#8fd5ce",
+      "#fbede4",
+      "#b39a8c",
+      "#ffb0ab",
+      "#c0e9bd",
+      "#ffe0a6",
+      "#c2dcff",
+      "#ecd0fc",
+      "#b9e9e2",
+      "#ffffff"
+    ]
+  },
+  {
+    "name": "weft-ink",
+    "label": "Tinta",
+    "kind": "light",
+    "surface": "#f5f2e9",
+    "panel": "#e9e5d9",
+    "text": "#242829",
+    "muted": "#525b55",
+    "accent": "#245e51",
+    "ansi": [
+      "#343b37",
+      "#9b293d",
+      "#29604f",
+      "#79500f",
+      "#244e83",
+      "#6d3d75",
+      "#285e64",
+      "#e5e1d8",
+      "#626960",
+      "#a83849",
+      "#34705a",
+      "#825617",
+      "#315d8e",
+      "#764981",
+      "#306772",
+      "#ffffff"
+    ]
   }
 ]

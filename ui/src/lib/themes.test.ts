@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { themes, filterThemes } from './themes.ts'
+import { themes, filterThemes, resolveTheme } from './themes.ts'
 
 function luminance(hex: string): number {
   const values = [1, 3, 5].map(offset => {
@@ -43,4 +43,10 @@ test('gallery search and dark/light filters compose', () => {
   assert.ok(filterThemes('', 'light').length >= 3)
   assert.ok(filterThemes('', 'dark').every(theme => theme.kind === 'dark'))
   assert.equal(filterThemes('missing-theme', 'all').length, 0)
+})
+
+test('system theme keeps a matching preset and falls back when the mode changes', () => {
+  assert.equal(resolveTheme('weft-ocean', true, true).name, 'weft-ocean')
+  assert.equal(resolveTheme('weft-ocean', true, false).name, 'weft-light')
+  assert.equal(resolveTheme('weft-ocean', false, false).name, 'weft-ocean')
 })

@@ -1,0 +1,93 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { invoke } from '@tauri-apps/api/core'
+  import { KeyRound, Save } from '@lucide/svelte'
+
+  let { desktop }: { desktop: boolean } = $props()
+  const providers = [
+    { id: 'openai', name: 'OpenAI', endpoint: 'https://api.openai.com/v1' },
+    { id: 'opencode', name: 'OpenCode Console', endpoint: 'https://opencode.ai/inference/openai/v1' },
+    { id: 'openrouter', name: 'OpenRouter', endpoint: 'https://openrouter.ai/api/v1' },
+    { id: 'groq', name: 'Groq', endpoint: 'https://api.groq.com/openai/v1' },
+    { id: 'ollama', name: 'Ollama', endpoint: 'http://localhost:11434/v1' },
+    { id: 'custom', name: 'Servidor compatible', endpoint: 'https://servidor.example/v1' },
+  ]
+  let provider = $state('openai')
+  let model = $state('')
+  let baseUrl = $state('')
+  let key = $state('')
+  let keyPresent = $state(false)
+  let busy = $state(false)
+  let ready = $state(false)
+  let error = $state('')
+  let status = $state('')
+  let selected = $derived(providers.find(option => option.id === provider))
+
+  async function load() {
+    const info = await invoke<{ provider: string | null; model: string | null; base_url: string | null; key_present: boolean }>('agent_info')
+    provider = info.provider ?? 'openai'
+    model = info.model ?? ''
+    baseUrl = info.base_url ?? ''
+    keyPresent = info.key_present
+    ready = true
+  }
+
+  onMount(() => {
+    if (desktop) void load().catch(reason => error = String(reason))
+  })
+
+  async function save(removeKey = false) {
+    busy = true
+    error = ''
+    status = ''
+    try {
+      await invoke('agent_connection_save', {
+        connection: { provider, model, base_url: baseUrl },
+        key: removeKey ? null : key || null,
+        removeKey,
+      })
+      key = ''
+      await load()
+      status = removeKey ? 'Clave de sesión eliminada.' : 'Conexión guardada.'
+    } catch (reason) {
+      error = String(reason)
+    } finally {
+      busy = false
+    }
+  }
+</script>
+
+<section class="mx-auto w-full max-w-4xl overflow-auto px-6 py-8 lg:px-12">
+  <h1 class="text-3xl font-semibold tracking-tight">Proveedor de IA</h1>
+  <p class="mt-2 text-muted">Elige el servicio y el modelo que usa el asistente.</p>
+  <form class="settings-card mt-7" onsubmit={event => { event.preventDefault(); void save() }}>
+    <fieldset disabled={!ready || busy} class="grid gap-5 disabled:opacity-60">
+      <legend class="mb-4 flex items-center gap-2 font-semibold"><KeyRound size={17} aria-hidden="true" /> Conexión</legend>
+      <div class="grid gap-5 sm:grid-cols-2">
+        <label class="grid gap-2">Proveedor
+          <select class="settings-input" bind:value={provider} onchange={() => { baseUrl = ''; model = ''; key = ''; keyPresent = false }}>
+            {#if !selected}<option value={provider}>{provider}</option>{/if}
+            {#each providers as option}<option value={option.id}>{option.name}</option>{/each}
+          </select>
+        </label>
+        <label class="grid gap-2">Identificador de modelo
+          <input class="settings-input" bind:value={model} required spellcheck="false" />
+        </label>
+      </div>
+      <label class="grid gap-2">URL base de Chat Completions
+        <input class="settings-input font-mono" type="url" bind:value={baseUrl} oninput={() => keyPresent = false} required={provider === 'custom'} placeholder={selected?.endpoint ?? ''} spellcheck="false" />
+      </label>
+      <label class="grid gap-2">Clave API
+        <input class="settings-input" type="password" bind:value={key} autocomplete="off" placeholder={keyPresent ? 'Clave disponible' : 'Introduce tu clave'} />
+      </label>
+      <p class="text-xs leading-relaxed text-muted">La clave introducida aquí dura hasta cerrar Weft. Para conservarla entre sesiones, usa una variable de entorno del proveedor o WEFT_API_KEY.</p>
+      <div class="flex flex-wrap items-center gap-3">
+        <button class="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 font-medium text-surface"><Save size={16} aria-hidden="true" />Guardar conexión</button>
+        {#if keyPresent}<button type="button" class="rounded-lg px-4 py-2 text-muted hover:text-content" onclick={() => void save(true)}>Quitar clave de sesión</button>{/if}
+      </div>
+    </fieldset>
+    {#if !desktop}<p class="mt-4 text-muted">Abre Weft en Tauri para guardar la conexión.</p>{/if}
+    {#if error}<p class="mt-4 text-red-400" role="alert">{error}</p>{/if}
+    {#if status}<p class="mt-4 text-accent" role="status">{status}</p>{/if}
+  </form>
+</section>
