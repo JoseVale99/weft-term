@@ -544,6 +544,96 @@ pub async fn agent_connection_save(
     .await
 }
 
+#[tauri::command]
+pub async fn agent_connection_test(
+    agent: tauri::State<'_, DesktopAgent>,
+) -> Result<String, String> {
+    let path = agent.config.0.clone();
+    let keys = Arc::clone(&agent.keys);
+    crate::background(move || {
+        let config = Config::load(&path).map_err(|_| "No se pudo leer la configuración de IA")?;
+        let provider = turn_provider(&config.agent)?;
+        let key = api_key(&keys, &provider);
+        probe_models(&provider, key.as_deref(), config.agent.ca_file.as_deref())
+    })
+    .await
+}
+
+fn probe_models(
+    provider: &Provider,
+    key: Option<&str>,
+    ca_file: Option<&str>,
+) -> Result<String, String> {
+    let base = provider.base_url.trim_end_matches('/');
+    let endpoint = Endpoint::parse(&format!("{base}/models"))
+        .map_err(|_| "Servidor: revisa la URL del proveedor")?;
+    if base.contains(['@', '?', '#'])
+        || base.chars().any(char::is_whitespace)
+        || (endpoint.scheme == Scheme::Http
+            && !matches!(endpoint.host.as_str(), "localhost" | "127.0.0.1"))
+    {
+        return Err("Servidor: usa una URL base válida y HTTPS para conexiones remotas".into());
+    }
+    if key.is_some_and(|value| !value.bytes().all(|byte| byte.is_ascii_graphic())) {
+        return Err("Credencial: la clave contiene caracteres no válidos".into());
+    }
+    let network = |_| "Servidor: no se pudo conectar o la respuesta quedó incompleta";
+    let cancel = AtomicBool::new(false);
+    let mut stream = connect_provider(&endpoint, ca_file, &cancel).map_err(network)?;
+    let mut head = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n",
+        endpoint.path, endpoint.host
+    );
+    if let Some(key) = key {
+        head.push_str(&format!("Authorization: Bearer {key}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes()).map_err(network)?;
+    stream.flush().map_err(network)?;
+    let mut reader = io::BufReader::new(CancellableReader {
+        stream,
+        cancel: &cancel,
+        last_read: Instant::now(),
+    });
+    let head = read_response_headers(&mut reader).map_err(network)?;
+    let status = response_status(&head);
+    match status {
+        401 | 403 => {
+            return Err(format!(
+                "Credencial: el servidor rechazó el acceso (HTTP {status})"
+            ));
+        }
+        200 => {}
+        _ => {
+            return Err(format!(
+                "Servidor: la consulta de modelos devolvió HTTP {status}"
+            ));
+        }
+    }
+    let body = HttpBody::new(reader, &head).map_err(network)?;
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    body.take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(network)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Servidor: la lista de modelos supera el tamaño admitido".into());
+    }
+    let document: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "Servidor: la lista de modelos no es JSON válido")?;
+    let models = document["data"]
+        .as_array()
+        .ok_or("Servidor: la respuesta no contiene una lista de modelos compatible")?;
+    if models
+        .iter()
+        .any(|item| item["id"].as_str() == Some(provider.model.as_str()))
+    {
+        Ok("Conexión correcta. El servidor lista el modelo configurado.".into())
+    } else {
+        Err("Modelo: el servidor respondió, pero no lista el modelo configurado".into())
+    }
+}
+
 /// Runs one turn: request, stream, tools, repeat. Ends on `Done`, on a
 /// proposal waiting for approval, on cancellation or on error.
 fn run_turn(
@@ -961,6 +1051,25 @@ trait ReadWrite: Read + Write {}
 impl ReadWrite for TcpStream {}
 impl ReadWrite for rustls::StreamOwned<rustls::ClientConnection, TcpStream> {}
 
+fn connect_provider(
+    endpoint: &Endpoint,
+    ca_file: Option<&str>,
+    cancel: &AtomicBool,
+) -> io::Result<Box<dyn ReadWrite>> {
+    match endpoint.scheme {
+        Scheme::Https => Ok(Box::new(connect_tls(endpoint, ca_file, cancel)?)),
+        Scheme::Http => Ok(Box::new(connect_tcp(endpoint)?)),
+    }
+}
+
+fn response_status(head: &str) -> u16 {
+    head.lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(0)
+}
+
 fn send_stream(
     request: &Request,
     key: Option<&str>,
@@ -970,10 +1079,7 @@ fn send_stream(
 ) -> io::Result<Option<TokenUsage>> {
     check_cancel(cancel)?;
     let endpoint = Endpoint::parse(&request.endpoint())?;
-    let mut stream: Box<dyn ReadWrite> = match endpoint.scheme {
-        Scheme::Https => Box::new(connect_tls(&endpoint, ca_file, cancel)?),
-        Scheme::Http => Box::new(connect_tcp(&endpoint)?),
-    };
+    let mut stream = connect_provider(&endpoint, ca_file, cancel)?;
     let body = request_body(request);
     let mut head = format!(
         "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nAccept: text/event-stream\r\n",
@@ -995,12 +1101,7 @@ fn send_stream(
     };
     let mut reader = io::BufReader::new(guarded);
     let head = read_response_headers(&mut reader)?;
-    let status = head
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse::<u16>().ok())
-        .unwrap_or(0);
+    let status = response_status(&head);
     let mut body = HttpBody::new(reader, &head)?;
     if status != 200 {
         let mut message = Vec::new();
@@ -1503,6 +1604,23 @@ pub fn agent_info(agent: tauri::State<'_, DesktopAgent>) -> Result<AgentInfo, St
 /// Holds the emitter built around the main window's `AppHandle`.
 pub struct EmitterState(pub Emitter);
 
+impl EmitterState {
+    pub fn for_app(app: tauri::AppHandle) -> Self {
+        use tauri::Emitter as _;
+
+        #[derive(Clone, Serialize)]
+        struct Envelope {
+            turn: u64,
+            #[serde(flatten)]
+            event: AgentEvent,
+        }
+
+        Self(Arc::new(move |turn, event| {
+            let _ = app.emit_to("main", "agent", Envelope { turn, event });
+        }))
+    }
+}
+
 /// Starts or continues a conversation with one user prompt and returns the
 /// turn identifier the events will carry.
 // The IPC signature stays flat so the WebView sends plain JSON fields.
@@ -1642,6 +1760,43 @@ mod tests {
             conversation("hello"),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn connection_probe_classifies_responses_without_echoing_credentials() {
+        for (status, body, category) in [
+            (200, r#"{"data":[{"id":"test-model"}]}"#, "ok"),
+            (200, r#"{"data":[{"id":"different-model"}]}"#, "Modelo:"),
+            (401, "secret-for-this-test", "Credencial:"),
+            (503, "secret-for-this-test", "Servidor:"),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let provider = Provider {
+                base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+                model: "test-model".into(),
+            };
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_response_headers(&mut io::BufReader::new(&mut stream)).unwrap();
+                assert!(request.starts_with("GET /v1/models HTTP/1.1"));
+                assert!(request.contains("Authorization: Bearer secret-for-this-test"));
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            });
+            let result = probe_models(&provider, Some("secret-for-this-test"), None);
+            server.join().unwrap();
+            if category == "ok" {
+                assert!(result.is_ok());
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.starts_with(category));
+                assert!(!error.contains("secret-for-this-test"));
+            }
+        }
     }
 
     #[test]
