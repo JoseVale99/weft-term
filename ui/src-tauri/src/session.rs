@@ -1171,6 +1171,7 @@ mod tests {
             .expect("snapshot")
             .expect("grid");
         assert_eq!((snapshot.cols, snapshot.rows), (90, 30));
+        assert_eq!(row(&snapshot, 0).len(), 90);
         sessions.close(id).expect("close");
         assert!(sessions.snapshot(id, None).is_err());
     }
