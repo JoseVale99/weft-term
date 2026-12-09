@@ -152,6 +152,7 @@ fn saving_and_loading_round_trips_every_field() {
             font_size: 18,
         },
         desktop: weft_config::Desktop {
+            follow_system_theme: true,
             font_family: "DejaVu Sans Mono".into(),
             cursor: weft_config::Cursor::Bar,
             density: weft_config::Density::Compact,
