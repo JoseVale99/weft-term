@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { themes, filterThemes } from './themes.ts'
+
+function luminance(hex: string): number {
+  const values = [1, 3, 5].map(offset => {
+    const value = parseInt(hex.slice(offset, offset + 2), 16) / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  return values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722
+}
+
+function contrast(a: string, b: string): number {
+  const values = [luminance(a), luminance(b)].sort((a, b) => a - b)
+  return (values[1] + 0.05) / (values[0] + 0.05)
+}
+
+test('presets have unique stable names, valid colors and complete ANSI palettes', () => {
+  assert.equal(new Set(themes.map(theme => theme.name)).size, themes.length)
+  assert.ok(themes.length >= 12)
+  for (const theme of themes) {
+    assert.equal(theme.ansi.length, 16)
+    for (const color of [theme.surface, theme.panel, theme.text, theme.muted, theme.accent, ...theme.ansi]) {
+      assert.match(color, /^#[0-9a-f]{6}$/i)
+    }
+  }
+})
+
+test('all presets keep readable text, muted labels and action colors', () => {
+  for (const theme of themes) {
+    for (const background of [theme.surface, theme.panel]) {
+      assert.ok(contrast(theme.text, background) >= 7, `${theme.name} text`)
+      assert.ok(contrast(theme.muted, background) >= 4.5, `${theme.name} muted`)
+      assert.ok(contrast(theme.accent, background) >= 4.5, `${theme.name} accent`)
+    }
+  }
+})
+
+test('gallery search and dark/light filters compose', () => {
+  assert.equal(filterThemes('  oCeAn ', 'dark')[0]?.name, 'weft-ocean')
+  assert.equal(filterThemes('ocean', 'light').length, 0)
+  assert.equal(filterThemes('', 'all').length, themes.length)
+  assert.ok(filterThemes('', 'light').length >= 3)
+  assert.ok(filterThemes('', 'dark').every(theme => theme.kind === 'dark'))
+  assert.equal(filterThemes('missing-theme', 'all').length, 0)
+})
