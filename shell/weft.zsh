@@ -9,14 +9,27 @@
 __weft_precmd() {
     local code=$?
     printf '\033]133;D;%s\007' "$code"
-    printf '\033]7;file://%s%s\007' "${HOST:-localhost}" "$PWD"
+    local directory=${PWD//%/%25}
+    directory=${directory//;/%3B}
+    directory=${directory//$'\e'/%1B}
+    directory=${directory//$'\a'/%07}
+    printf '\033]7;file://%s%s\007' "${HOST:-localhost}" "$directory"
     printf '\033]133;A\007'
 }
 
 __weft_preexec() {
     # zsh cannot mark the end of the prompt, so B and C are emitted together
     # right before the command runs.
-    printf '\033]133;B\007\033]133;C\007'
+    local command=$1
+    command=${command//\\/\\\\}
+    command=${command//;/\\x3b}
+    command=${command// /\\x20}
+    command=${command//$'\t'/\\x09}
+    command=${command//$'\n'/\\x0a}
+    command=${command//$'\r'/\\x0d}
+    command=${command//$'\e'/\\x1b}
+    command=${command//$'\a'/\\x07}
+    printf '\033]133;B\007\033]633;E;%s\007\033]133;C\007' "$command"
 }
 
 autoload -Uz add-zsh-hook

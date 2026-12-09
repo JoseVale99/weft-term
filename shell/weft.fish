@@ -9,7 +9,15 @@ function __weft_prompt_start --on-event fish_prompt
 end
 
 function __weft_preexec --on-event fish_preexec
-    printf '\e]133;B\a\e]133;C\a'
+    set -l command (string replace -a '\\' '\\\\' -- "$argv[1]" | string collect)
+    set command (string replace -a ';' '\x3b' -- "$command" | string collect)
+    set command (string replace -a ' ' '\x20' -- "$command" | string collect)
+    set command (string replace -a \t '\x09' -- "$command" | string collect)
+    set command (string replace -a \n '\x0a' -- "$command" | string collect)
+    set command (string replace -a \r '\x0d' -- "$command" | string collect)
+    set command (string replace -a \e '\x1b' -- "$command" | string collect)
+    set command (string replace -a \a '\x07' -- "$command" | string collect)
+    printf '\e]133;B\a\e]633;E;%s\a\e]133;C\a' "$command"
 end
 
 function __weft_postexec --on-event fish_postexec
@@ -17,5 +25,11 @@ function __weft_postexec --on-event fish_postexec
 end
 
 function __weft_cwd --on-variable PWD
-    printf '\e]7;file://%s%s\a' (hostname) $PWD
+    set -l directory (string replace -a '%' '%25' -- "$PWD" | string collect)
+    set directory (string replace -a ';' '%3B' -- "$directory" | string collect)
+    set directory (string replace -a \e '%1B' -- "$directory" | string collect)
+    set directory (string replace -a \a '%07' -- "$directory" | string collect)
+    printf '\e]7;file://%s%s\a' (hostname) "$directory"
 end
+
+__weft_cwd

@@ -12,10 +12,15 @@
 
 __weft_prompt_command() {
     local code=$?
+    __weft_prompt_history=$HISTCMD
     # `D` for the previous command, with its real exit code. On the very first
     # prompt Weft ignores the stray report instead of inventing a block.
     printf '\033]133;D;%s\007' "$code"
-    printf '\033]7;file://%s%s\007' "${HOSTNAME:-localhost}" "$PWD"
+    local directory=${PWD//%/%25}
+    directory=${directory//;/%3B}
+    directory=${directory//$'\e'/%1B}
+    directory=${directory//$'\a'/%07}
+    printf '\033]7;file://%s%s\007' "${HOSTNAME:-localhost}" "$directory"
     printf '\033]133;A\007'
 }
 
@@ -26,7 +31,31 @@ case "${PROMPT_COMMAND-}" in
     *) PROMPT_COMMAND="__weft_prompt_command;${PROMPT_COMMAND}" ;;
 esac
 
-# PS0 is expanded immediately before a command runs, i.e. exactly at the
-# prompt-end / output-start boundary. `\e` (ESC) and `\a` (BEL) are bash prompt
-# escapes, and \[ \] mark them as non-printing.
-PS0='\[\e]133;B\a\e]133;C\a\]'
+__weft_preexec() {
+    printf '\033]133;B\007'
+    # Commands omitted by Bash history must not reuse the previous command.
+    if [[ ${HISTCMD-} != "${__weft_prompt_history-}" ]]; then
+        local line
+        line=$(HISTTIMEFORMAT= builtin history 1)
+        if [[ $line =~ ^[[:blank:]]*[[:digit:]]+[\ *]\ (.*)$ ]]; then
+            line=${BASH_REMATCH[1]}
+            line=${line//\\/\\\\}
+            line=${line//;/\\x3b}
+            line=${line// /\\x20}
+            line=${line//$'\t'/\\x09}
+            line=${line//$'\n'/\\x0a}
+            line=${line//$'\r'/\\x0d}
+            line=${line//$'\e'/\\x1b}
+            line=${line//$'\a'/\\x07}
+            printf '\033]633;E;%s\007' "$line"
+        fi
+    fi
+    printf '\033]133;C\007'
+}
+
+# PS0 is expanded after Bash has read the complete command and before it runs.
+# Retain any existing prompt expansion. Re-sourcing must not duplicate markers.
+case "${PS0-}" in
+    *'$( __weft_preexec )'*) ;;
+    *) PS0="${PS0-}"'$( __weft_preexec )' ;;
+esac
