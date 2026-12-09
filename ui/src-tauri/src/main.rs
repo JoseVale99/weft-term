@@ -70,6 +70,7 @@ async fn terminal_snapshot(
     revision: Option<u64>,
     scroll: Option<usize>,
     theme: Option<String>,
+    palette: Option<themes::Palette>,
     wait: Option<u64>,
 ) -> Result<Option<Snapshot>, String> {
     let sessions = Arc::clone(state.inner());
@@ -82,7 +83,9 @@ async fn terminal_snapshot(
             id,
             revision,
             scroll.unwrap_or(0),
-            theme.as_deref().unwrap_or("weft-dark"),
+            palette
+                .as_ref()
+                .unwrap_or_else(|| themes::resolve(theme.as_deref().unwrap_or("weft-dark"))),
             wait,
         )
     })
