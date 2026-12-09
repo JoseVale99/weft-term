@@ -10,6 +10,7 @@ mod workspaces;
 
 use session::{DesktopSessions, Snapshot};
 use std::sync::Arc;
+use tauri::Manager as _;
 
 struct SettingsPath(std::path::PathBuf);
 
@@ -143,6 +144,7 @@ fn main() {
         .manage(Arc::new(workspaces::DesktopStore(store)))
         .manage(assistant)
         .setup(|app| {
+            app.manage(agent::EmitterState::for_app(app.handle().clone()));
             let window = app
                 .config()
                 .app
@@ -178,6 +180,7 @@ fn main() {
             workspaces::workspace_open,
             agent::agent_info,
             agent::agent_connection_save,
+            agent::agent_connection_test,
             agent::agent_prompt,
             agent::agent_cancel,
             agent::agent_decision,

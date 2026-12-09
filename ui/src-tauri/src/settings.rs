@@ -18,6 +18,7 @@ pub(crate) fn config_write_lock() -> Result<std::sync::MutexGuard<'static, ()>, 
 pub struct Appearance {
     terminal: TerminalAppearance,
     desktop: Desktop,
+    themes: Vec<weft_config::Theme>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -45,16 +46,23 @@ impl Appearance {
                 font_size: config.terminal.font_size,
             },
             desktop: config.desktop,
+            themes: config.themes,
         }
     }
 
     fn apply(self, config: &mut Config) -> Result<(), String> {
-        if crate::themes::resolve(&self.terminal.theme).name != self.terminal.theme {
+        if crate::themes::resolve(&self.terminal.theme).name != self.terminal.theme
+            && !self
+                .themes
+                .iter()
+                .any(|theme| theme.name == self.terminal.theme)
+        {
             return Err(format!("Tema desconocido: {}", self.terminal.theme));
         }
         config.terminal.theme = self.terminal.theme;
         config.terminal.font_size = self.terminal.font_size;
         config.desktop = self.desktop;
+        config.themes = self.themes;
         config.validate().map_err(|error| error.to_string())
     }
 }
@@ -128,6 +136,22 @@ mod tests {
         assert_eq!(config.desktop.shortcuts.search, "KeyS");
         assert_eq!(config.terminal.shell.as_deref(), Some("custom-shell"));
         assert_eq!(config.agent.provider.as_deref(), Some("custom-provider"));
+    }
+
+    #[test]
+    fn custom_theme_and_explorer_visibility_survive_export_and_reload() {
+        let text = "[terminal]\ntheme = 'My theme'\n[desktop]\nshow_explorer = true\nfollow_system_theme = true\n[[themes]]\nname = 'My theme'\n[themes.terminal]\nbackground = '#23193f'\n[themes.normal]\nred = '#ff002c'";
+        let appearance = settings_import(text.into()).expect("custom appearance");
+        let portable = settings_export(appearance).expect("export custom theme");
+        let config: Config = toml::from_str(&portable).expect("reload exported settings");
+        assert_eq!(config.terminal.theme, "My theme");
+        assert!(config.desktop.show_explorer);
+        assert!(config.desktop.follow_system_theme);
+        assert_eq!(config.themes[0].terminal.background, "#23193f");
+        assert_eq!(config.themes[0].normal.red, "#ff002c");
+        assert!(settings_import(portable.replace("#23193f", "#oops")).is_err());
+        assert!(settings_import(portable.replace("My theme", "weft-dark")).is_err());
+        assert!(settings_import(portable.replace("My theme", "weft-ocean")).is_ok());
     }
 
     #[test]
