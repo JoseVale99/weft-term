@@ -78,12 +78,118 @@ pub struct Agent {
     pub auto_approve: bool,
 }
 
+/// Presentation preferences used by the desktop `WebView`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Desktop {
+    /// Preferred monospace font family, with platform fallback.
+    pub font_family: String,
+    /// Cursor geometry.
+    pub cursor: Cursor,
+    /// Spacing around and between terminal rows.
+    pub density: Density,
+    /// Physical key codes for desktop actions, using Control or Command + Shift.
+    pub shortcuts: Shortcuts,
+}
+
+/// Available terminal cursor shapes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cursor {
+    /// Thin line beneath the current cell.
+    #[default]
+    Underline,
+    /// Vertical line on the left of the cell.
+    Bar,
+    /// Filled cell.
+    Block,
+}
+
+/// Available terminal spacing presets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    /// Reduced spacing.
+    Compact,
+    /// Default spacing.
+    #[default]
+    Normal,
+    /// Increased spacing.
+    Comfortable,
+}
+
+/// Desktop shortcuts, expressed as physical keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shortcuts {
+    /// Open a new terminal tab.
+    pub new_tab: String,
+    /// Close the active tab.
+    pub close_tab: String,
+    /// Split the focused pane to the right.
+    pub split_right: String,
+    /// Split the focused pane below.
+    pub split_down: String,
+    /// Focus the next pane.
+    pub next_pane: String,
+    /// Find files and command blocks in the workspace.
+    pub search: String,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self {
+            new_tab: "KeyT".into(),
+            close_tab: "KeyW".into(),
+            split_right: "ArrowRight".into(),
+            split_down: "ArrowDown".into(),
+            next_pane: "ArrowLeft".into(),
+            search: "KeyF".into(),
+        }
+    }
+}
+
+impl Desktop {
+    fn validate(&self) -> Result<(), Error> {
+        if self.font_family.chars().count() > 80 || self.font_family.chars().any(char::is_control) {
+            return Err(Error::Invalid {
+                field: "desktop.font_family",
+                reason: "must have at most 80 printable characters".into(),
+            });
+        }
+        let mut used = std::collections::BTreeSet::new();
+        for code in [
+            &self.shortcuts.new_tab,
+            &self.shortcuts.close_tab,
+            &self.shortcuts.split_right,
+            &self.shortcuts.split_down,
+            &self.shortcuts.next_pane,
+            &self.shortcuts.search,
+        ] {
+            let valid = matches!(code.as_bytes(), [b'K', b'e', b'y', b'A'..=b'Z'])
+                || matches!(
+                    code.as_str(),
+                    "ArrowLeft" | "ArrowRight" | "ArrowDown" | "ArrowUp"
+                );
+            if !valid || matches!(code.as_str(), "KeyC" | "KeyV") || !used.insert(code) {
+                return Err(Error::Invalid {
+                    field: "desktop.shortcuts",
+                    reason: format!("invalid, reserved or duplicate key {code}"),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The whole configuration file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Terminal settings.
     pub terminal: Terminal,
+    /// Desktop presentation and shortcut preferences.
+    pub desktop: Desktop,
     /// Editor settings.
     pub editor: Editor,
     /// Assistant settings.
@@ -452,6 +558,7 @@ impl Config {
                 reason: "must be between 8 and 48 logical pixels".to_owned(),
             });
         }
+        self.desktop.validate()?;
         self.store.validate()?;
         if !(100..=1_000_000).contains(&self.terminal.scrollback) {
             return Err(Error::Invalid {
