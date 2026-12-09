@@ -21,7 +21,8 @@ espacios, configuración y agente. La decisión previa de controles GPU propios
 queda reemplazada. La arquitectura de limusic sirve como referencia técnica.
 El diseño de Weft y sus recursos se desarrollan de forma propia.
 
-[Decisión y migración](ADR-TAURI-UI.md).
+[Decisión y migración](ADR-TAURI-UI.md). El orden de trabajo y el estado
+por fase se mantienen en [DESKTOP-PHASES.md](DESKTOP-PHASES.md).
 
 ### Prioridad de migración
 
