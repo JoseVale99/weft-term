@@ -22,9 +22,10 @@ pub(crate) const BLOCKS: TableDefinition<&str, &str> = TableDefinition::new("blo
 pub(crate) const WORKFLOWS: TableDefinition<&str, &str> = TableDefinition::new("workflows");
 pub(crate) const LAYOUT: TableDefinition<&str, &str> = TableDefinition::new("layout");
 pub(crate) const WORKSPACES: TableDefinition<&str, &str> = TableDefinition::new("workspaces");
+pub(crate) const USAGE: TableDefinition<&str, &str> = TableDefinition::new("usage");
 
 /// Schema version this build writes.
-pub const SCHEMA: u64 = 2;
+pub const SCHEMA: u64 = 3;
 
 const IMPORTED: &str = "imported";
 
@@ -111,6 +112,11 @@ fn migrate(database: &Database, target: u64) -> io::Result<()> {
         2 => {
             let write = database.begin_write().map_err(failure)?;
             write.open_table(WORKSPACES).map_err(failure)?;
+            write.commit().map_err(failure)
+        }
+        3 => {
+            let write = database.begin_write().map_err(failure)?;
+            write.open_table(USAGE).map_err(failure)?;
             write.commit().map_err(failure)
         }
         other => Err(io::Error::other(format!("no migration for schema {other}"))),
@@ -375,6 +381,49 @@ pub(crate) fn trim(
         }
     }
     write.commit().map_err(failure)
+}
+
+/// Removes usage rows stamped before `before` unix seconds.
+///
+/// Rows carry their timestamp in the first field of the value, so the scan is
+/// a full pass; usage writes are rare and the table is bounded by retention.
+pub(crate) fn prune_before(
+    database: &Database,
+    table: TableDefinition<'static, &'static str, &'static str>,
+    before: u64,
+) -> io::Result<usize> {
+    let read = database.begin_read().map_err(failure)?;
+    let open = match read.open_table(table) {
+        Ok(open) => open,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(0),
+        Err(error) => return Err(io::Error::other(error.to_string())),
+    };
+    let stale: Vec<String> = open
+        .iter()
+        .map_err(failure)?
+        .filter_map(|row| {
+            row.ok().and_then(|(key, value)| {
+                let value = value.value();
+                let at = value.split('\t').next()?.parse::<u64>().ok()?;
+                (at < before).then(|| key.value().to_owned())
+            })
+        })
+        .collect();
+    drop(open);
+    drop(read);
+    let count = stale.len();
+    if count == 0 {
+        return Ok(0);
+    }
+    let write = database.begin_write().map_err(failure)?;
+    {
+        let mut open = write.open_table(table).map_err(failure)?;
+        for key in stale {
+            open.remove(key.as_str()).map_err(failure)?;
+        }
+    }
+    write.commit().map_err(failure)?;
+    Ok(count)
 }
 
 /// Empties a table.

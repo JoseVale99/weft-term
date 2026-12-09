@@ -87,6 +87,40 @@ pub struct WorkflowRecord {
     pub command: String,
 }
 
+/// One agent request recorded for the usage view.
+///
+/// Every field a provider did not report stays `None`, so the interface can
+/// show an explicit unknown state instead of inventing a zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageRecord {
+    /// Unix timestamp in seconds.
+    pub at: u64,
+    /// Provider name, for example `openai` or `ollama`.
+    pub provider: String,
+    /// Model name sent with the request.
+    pub model: String,
+    /// Identifier of the conversation the request belonged to.
+    pub conversation: String,
+    /// Project directory the turn was scoped to.
+    pub project: String,
+    /// `ok`, `error` or `cancelled`.
+    pub status: String,
+    /// Input tokens reported by the provider.
+    pub input_tokens: Option<u64>,
+    /// Output tokens reported by the provider.
+    pub output_tokens: Option<u64>,
+    /// Cached input tokens reported by the provider.
+    pub cached_tokens: Option<u64>,
+    /// Wall-clock latency of the request in milliseconds.
+    pub latency_ms: u64,
+    /// Estimated cost in micro-US dollars, when both tokens and a rate exist.
+    pub cost_micro_usd: Option<u64>,
+}
+
+/// Upper bound of stored usage rows, so an unattended install cannot grow
+/// the database without end.
+const USAGE_LIMIT: usize = 20_000;
+
 impl Store {
     /// Opens or creates a store rooted at `root`.
     ///
@@ -326,6 +360,49 @@ impl Store {
         db::delete_workspace(&self.database, workspace_name(name)?)
     }
 
+    /// Appends one usage record and keeps at most [`USAGE_LIMIT`] rows.
+    pub fn append_usage(&self, record: &UsageRecord) -> io::Result<()> {
+        let line = format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            record.at,
+            encode(&record.provider),
+            encode(&record.model),
+            encode(&record.conversation),
+            encode(&record.project),
+            record.status,
+            option_field(record.input_tokens),
+            option_field(record.output_tokens),
+            option_field(record.cached_tokens),
+            record.latency_ms,
+            option_field(record.cost_micro_usd),
+        );
+        db::append_record(&self.database, db::USAGE, &line)?;
+        db::trim(&self.database, db::USAGE, USAGE_LIMIT)
+    }
+
+    /// Newest `limit` usage records, newest first.
+    pub fn usage_records(&self, limit: usize) -> io::Result<Vec<UsageRecord>> {
+        // `recent` yields the newest rows oldest first; the usage view reads
+        // newest first.
+        Ok(db::recent(&self.database, db::USAGE, limit)?
+            .into_iter()
+            .rev()
+            .filter_map(|line| decode_usage(&line))
+            .collect())
+    }
+
+    /// Removes usage records stamped before `before` unix seconds.
+    ///
+    /// Returns how many rows were removed.
+    pub fn prune_usage(&self, before: u64) -> io::Result<usize> {
+        db::prune_before(&self.database, db::USAGE, before)
+    }
+
+    /// Deletes every usage record.
+    pub fn clear_usage(&self) -> io::Result<()> {
+        db::clear(&self.database, db::USAGE)
+    }
+
     /// Every saved workflow, ordered by name.
     pub fn workflows(&self) -> io::Result<Vec<WorkflowRecord>> {
         let records = db::all(&self.database, db::WORKFLOWS)?;
@@ -476,6 +553,62 @@ fn decode_workflow(name: &str, line: &str) -> Option<WorkflowRecord> {
         name: name.to_owned(),
         description: decode(description),
         command: decode(command),
+    })
+}
+
+fn option_field(value: Option<u64>) -> String {
+    value.map_or_else(String::new, |value| value.to_string())
+}
+
+fn optional(line: &str) -> Option<u64> {
+    (!line.is_empty()).then(|| line.parse().ok()).flatten()
+}
+
+fn decode_usage(line: &str) -> Option<UsageRecord> {
+    let mut fields = line.splitn(11, '\t');
+    let (
+        Some(at),
+        Some(provider),
+        Some(model),
+        Some(conversation),
+        Some(project),
+        Some(status),
+        Some(input),
+        Some(output),
+        Some(cached),
+        Some(latency),
+        Some(cost),
+    ) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    )
+    else {
+        return None;
+    };
+    let (Ok(at), Ok(latency_ms)) = (at.parse(), latency.parse()) else {
+        return None;
+    };
+    Some(UsageRecord {
+        at,
+        provider: decode(provider),
+        model: decode(model),
+        conversation: decode(conversation),
+        project: decode(project),
+        status: status.to_owned(),
+        input_tokens: optional(input),
+        output_tokens: optional(output),
+        cached_tokens: optional(cached),
+        latency_ms,
+        cost_micro_usd: optional(cost),
     })
 }
 
@@ -803,6 +936,75 @@ mod tests {
         store.append_history("ls").unwrap();
         store.clear_history().unwrap();
         assert_eq!(store.load_history(10).unwrap().len(), 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn usage(at: u64, model: &str, status: &str, input: Option<u64>) -> UsageRecord {
+        UsageRecord {
+            at,
+            provider: "openai".to_owned(),
+            model: model.to_owned(),
+            conversation: "conv-1".to_owned(),
+            project: "/tmp/proyecto".to_owned(),
+            status: status.to_owned(),
+            input_tokens: input,
+            output_tokens: Some(20),
+            cached_tokens: Some(5),
+            latency_ms: 1_234,
+            cost_micro_usd: Some(9_999_999),
+        }
+    }
+
+    #[test]
+    fn usage_records_round_trip_with_unknown_fields() {
+        let (store, root) = store("usage");
+        store
+            .append_usage(&usage(100, "gpt-4.1", "ok", Some(50)))
+            .unwrap();
+        let mut unknown = usage(200, "llama3", "error", None);
+        unknown.output_tokens = None;
+        unknown.cached_tokens = None;
+        unknown.cost_micro_usd = None;
+        store.append_usage(&unknown).unwrap();
+        let records = store.usage_records(10).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].at, 200);
+        assert_eq!(records[0].input_tokens, None);
+        assert_eq!(records[1].input_tokens, Some(50));
+        assert_eq!(records[1].cost_micro_usd, Some(9_999_999));
+        assert_eq!(records[0].conversation, "conv-1");
+        drop(store);
+        let reopened = Store::open(&root).unwrap();
+        assert_eq!(reopened.usage_records(10).unwrap(), records);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn usage_pruning_keeps_only_recent_rows() {
+        let (store, root) = store("prune");
+        store.append_usage(&usage(10, "m", "ok", Some(1))).unwrap();
+        store.append_usage(&usage(20, "m", "ok", Some(1))).unwrap();
+        store.append_usage(&usage(30, "m", "ok", Some(1))).unwrap();
+        // `before` is exclusive: a row stamped exactly at the boundary stays.
+        assert_eq!(store.prune_usage(20).unwrap(), 1);
+        let records = store.usage_records(10).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].at, 30);
+        assert_eq!(store.prune_usage(20).unwrap(), 0);
+        assert_eq!(store.prune_usage(31).unwrap(), 2);
+        assert!(store.usage_records(10).unwrap().is_empty());
+        store.clear_usage().unwrap();
+        assert!(store.usage_records(10).unwrap().is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn usage_writes_survive_an_abrupt_close() {
+        let (store, root) = store("crash");
+        store.append_usage(&usage(1, "m", "ok", Some(1))).unwrap();
+        drop(store);
+        let reopened = Store::open(&root).unwrap();
+        assert_eq!(reopened.usage_records(10).unwrap().len(), 1);
         let _ = fs::remove_dir_all(root);
     }
 }
