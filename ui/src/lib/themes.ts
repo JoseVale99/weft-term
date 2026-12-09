@@ -21,3 +21,10 @@ export function filterThemes(query: string, kind: 'all' | 'dark' | 'light'): rea
     `${theme.label} ${theme.name}`.toLocaleLowerCase().includes(needle),
   )
 }
+
+export function resolveTheme(name: string, followSystem: boolean, systemDark: boolean): ThemePreset {
+  const selected = themes.find(theme => theme.name === name) ?? themes[0]
+  if (!followSystem || (selected.kind === 'dark') === systemDark) return selected
+  const fallback = systemDark ? 'weft-dark' : 'weft-light'
+  return themes.find(theme => theme.name === fallback) ?? selected
+}
