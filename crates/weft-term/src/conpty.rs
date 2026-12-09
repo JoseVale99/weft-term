@@ -242,7 +242,7 @@ fn push_quoted(out: &mut Vec<u16>, text: &str) {
 mod tests {
     use super::*;
 
-    /// The console spawns, echoes input and can be killed without hanging.
+    /// The console starts in the requested directory, reports output, and exits normally.
     #[test]
     fn a_session_spawns_and_reports_output() {
         let directory =
@@ -274,35 +274,36 @@ mod tests {
                 }
             }
         });
-        // The deadline shrinks once the child dies: its last bytes may still be
-        // in the pipe, so the reader gets a brief window before the test gives
-        // up instead of waiting out the whole ten seconds.
-        let mut drain = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // Output can arrive before exit, and the final bytes can arrive after
+        // exit. Observe both before releasing the process handle.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut drain = deadline;
         let mut output = Vec::new();
         let mut exit = None;
         while let Some(left) = drain.checked_duration_since(std::time::Instant::now()) {
-            // Poll in short slices so a child that dies without writing
-            // anything fails the test at once.
             let slice = left.min(std::time::Duration::from_millis(100));
+            if exit.is_none() {
+                exit = session.try_wait().expect("try_wait");
+                if exit.is_some() {
+                    drain = deadline
+                        .min(std::time::Instant::now() + std::time::Duration::from_millis(500));
+                }
+            }
+            if exit.is_some() {
+                let text = String::from_utf8_lossy(&output);
+                if text.contains("conpty-ok") && text.contains(&expected) {
+                    break;
+                }
+            }
             match receiver.recv_timeout(slice) {
-                Ok(chunk) => {
-                    output.extend_from_slice(&chunk);
-                    if String::from_utf8_lossy(&output).contains("conpty-ok")
-                        && String::from_utf8_lossy(&output).contains(&expected)
-                    {
+                Ok(chunk) => output.extend_from_slice(&chunk),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    if exit.is_some() {
                         break;
                     }
+                    std::thread::sleep(slice);
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if exit.is_none() {
-                        exit = session.try_wait().expect("try_wait");
-                        if exit.is_some() {
-                            drain =
-                                std::time::Instant::now() + std::time::Duration::from_millis(500);
-                        }
-                    }
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
         let output = String::from_utf8_lossy(&output).into_owned();
@@ -315,9 +316,9 @@ mod tests {
         assert!(
             output.contains("conpty-ok"),
             "output was {output:?} (child {})",
-            describe(exit.or_else(|| session.try_wait().ok().flatten()))
+            describe(exit)
         );
-        let exit = exit.unwrap_or_else(|| wait_for_exit(&mut session));
+        let exit = exit.expect("cmd.exe did not exit");
         assert_eq!(exit.code(), Some(0), "cmd.exe failed");
     }
 
@@ -381,17 +382,5 @@ mod tests {
                 None => format!("status {status:?}"),
             },
         )
-    }
-
-    /// Waits for the child to finish, failing the test if it never does.
-    fn wait_for_exit(session: &mut Session) -> ExitStatus {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
-            if let Some(status) = session.try_wait().expect("try_wait") {
-                return status;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        panic!("cmd.exe did not exit");
     }
 }
