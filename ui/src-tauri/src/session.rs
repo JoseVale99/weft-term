@@ -1,0 +1,465 @@
+//! Native PTY sessions and incremental terminal snapshots for the desktop host.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use serde::Serialize;
+use weft_term::{Cell, Color, Session, Terminal, Wide};
+
+const INPUT_LIMIT: usize = 64 * 1024;
+const DEFAULT_FG: [u8; 3] = [214, 217, 224];
+const DEFAULT_BG: [u8; 3] = [18, 21, 26];
+const PALETTE: [[u8; 3]; 16] = [
+    [23, 28, 36],
+    [224, 108, 117],
+    [152, 195, 121],
+    [229, 192, 123],
+    [97, 175, 239],
+    [198, 120, 221],
+    [86, 182, 194],
+    [214, 217, 224],
+    [92, 99, 112],
+    [239, 127, 136],
+    [173, 213, 145],
+    [240, 207, 145],
+    [126, 190, 245],
+    [213, 151, 234],
+    [119, 203, 213],
+    [245, 247, 250],
+];
+
+#[derive(Debug, Serialize)]
+pub struct CursorDto {
+    pub x: usize,
+    pub y: usize,
+    pub visible: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CellDto {
+    pub text: String,
+    pub fg: Option<[u8; 3]>,
+    pub bg: Option<[u8; 3]>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    /// One for an ordinary cell, two for a wide leading cell, zero for its tail.
+    pub wide: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Snapshot {
+    pub id: u64,
+    pub revision: u64,
+    pub cols: usize,
+    pub rows: usize,
+    pub title: String,
+    pub cursor: CursorDto,
+    pub lines: Vec<Vec<CellDto>>,
+    pub exited: bool,
+    pub history_len: usize,
+    pub bracketed_paste: bool,
+}
+
+struct Screen {
+    terminal: Terminal,
+    revision: u64,
+    exited: bool,
+}
+
+struct RunningSession {
+    process: Mutex<Option<Session>>,
+    screen: Mutex<Screen>,
+}
+
+impl RunningSession {
+    fn mark_exited(&self) -> Result<(), String> {
+        let mut screen = lock(&self.screen)?;
+        if !screen.exited {
+            screen.exited = true;
+            screen.revision = screen.revision.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    fn terminate(&self) -> Result<(), String> {
+        // Release the mutex before waiting for the child to terminate.
+        let process = lock(&self.process)?.take();
+        if let Some(mut process) = process {
+            process.kill();
+        }
+        self.mark_exited()
+    }
+}
+
+#[derive(Default)]
+struct Registry {
+    next_id: u64,
+    sessions: BTreeMap<u64, Arc<RunningSession>>,
+}
+
+#[derive(Default)]
+pub struct DesktopSessions {
+    registry: Mutex<Registry>,
+}
+
+impl DesktopSessions {
+    pub fn create(&self, cols: usize, rows: usize) -> Result<u64, String> {
+        self.create_program(&platform::shell(), &[], cols, rows)
+    }
+
+    fn create_program(
+        &self,
+        program: &str,
+        args: &[&str],
+        cols: usize,
+        rows: usize,
+    ) -> Result<u64, String> {
+        dimensions(cols, rows)?;
+        let process = Session::spawn(program, args, cols, rows)
+            .map_err(|error| format!("could not start shell: {error}"))?;
+        let mut reader = process
+            .try_clone_master()
+            .map_err(|error| error.to_string())?;
+        let session = Arc::new(RunningSession {
+            process: Mutex::new(Some(process)),
+            screen: Mutex::new(Screen {
+                terminal: Terminal::new(cols, rows),
+                revision: 1,
+                exited: false,
+            }),
+        });
+        let mut registry = lock(&self.registry)?;
+        let id = registry
+            .next_id
+            .checked_add(1)
+            .ok_or("session identifiers exhausted")?;
+        registry.next_id = id;
+        registry.sessions.insert(id, Arc::clone(&session));
+        drop(registry);
+        let background = Arc::clone(&session);
+        if let Err(error) = std::thread::Builder::new()
+            .name(format!("weft-pty-{id}"))
+            .spawn(move || {
+                let mut buffer = [0; 8192];
+                loop {
+                    // Reading can block indefinitely, so no session/model lock is held here.
+                    match reader.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(count) => {
+                            let replies = match lock(&background.screen) {
+                                Ok(mut screen) => {
+                                    let replies = screen.terminal.feed(&buffer[..count]);
+                                    screen.revision = screen.revision.saturating_add(1);
+                                    replies
+                                }
+                                Err(_) => break,
+                            };
+                            if !replies.is_empty() {
+                                let Ok(mut process) = lock(&background.process) else {
+                                    break;
+                                };
+                                if let Some(process) = process.as_mut() {
+                                    if process.write(&replies).is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
+                let _ = background.mark_exited();
+            })
+        {
+            let _ = self.close(id);
+            return Err(format!("could not start PTY reader: {error}"));
+        }
+        Ok(id)
+    }
+
+    pub fn input(&self, id: u64, text: &str) -> Result<(), String> {
+        if text.len() > INPUT_LIMIT {
+            return Err("input exceeds 64 KiB".to_owned());
+        }
+        let session = self.session(id)?;
+        let mut process = lock(&session.process)?;
+        process
+            .as_mut()
+            .ok_or("session is closed")?
+            .write(text.as_bytes())
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn resize(&self, id: u64, cols: usize, rows: usize) -> Result<(), String> {
+        dimensions(cols, rows)?;
+        let session = self.session(id)?;
+        {
+            let process = lock(&session.process)?;
+            process
+                .as_ref()
+                .ok_or("session is closed")?
+                .resize(cols, rows)
+                .map_err(|error| error.to_string())?;
+        }
+        let mut screen = lock(&session.screen)?;
+        if screen.terminal.grid.cols() != cols || screen.terminal.grid.rows() != rows {
+            screen.terminal.resize(cols, rows);
+            screen.revision = screen.revision.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    pub fn snapshot(&self, id: u64, revision: Option<u64>) -> Result<Option<Snapshot>, String> {
+        let session = self.session(id)?;
+        let exited = {
+            let mut process = lock(&session.process)?;
+            process
+                .as_mut()
+                .map(|process| process.try_wait())
+                .transpose()
+                .map_err(|error| error.to_string())?
+                .flatten()
+                .is_some()
+        };
+        if exited {
+            session.mark_exited()?;
+        }
+        let screen = lock(&session.screen)?;
+        if revision == Some(screen.revision) {
+            return Ok(None);
+        }
+        let grid = &screen.terminal.grid;
+        let cursor = grid.cursor();
+        Ok(Some(Snapshot {
+            id,
+            revision: screen.revision,
+            cols: grid.cols(),
+            rows: grid.rows(),
+            title: grid.title.clone(),
+            cursor: CursorDto {
+                x: cursor.x,
+                y: cursor.y,
+                visible: grid.cursor_visible && !screen.exited,
+            },
+            lines: (0..grid.rows())
+                .map(|row| grid.row(row).iter().map(cell).collect())
+                .collect(),
+            exited: screen.exited,
+            history_len: grid.history_len(),
+            bracketed_paste: screen.terminal.bracketed_paste(),
+        }))
+    }
+
+    pub fn close(&self, id: u64) -> Result<(), String> {
+        let session = lock(&self.registry)?
+            .sessions
+            .remove(&id)
+            .ok_or("unknown session")?;
+        session.terminate()
+    }
+
+    fn session(&self, id: u64) -> Result<Arc<RunningSession>, String> {
+        lock(&self.registry)?
+            .sessions
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| "unknown session".to_owned())
+    }
+}
+
+impl Drop for DesktopSessions {
+    fn drop(&mut self) {
+        // A poisoned registry must still release its child processes.
+        let registry = self
+            .registry
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for session in registry.sessions.values() {
+            let _ = session.terminate();
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
+    mutex
+        .lock()
+        .map_err(|_| "session state is unavailable".to_owned())
+}
+
+fn dimensions(cols: usize, rows: usize) -> Result<(), String> {
+    if !(2..=300).contains(&cols) || !(1..=160).contains(&rows) {
+        return Err("terminal size must be 2–300 columns and 1–160 rows".to_owned());
+    }
+    Ok(())
+}
+
+fn color(color: Color) -> Option<[u8; 3]> {
+    match color {
+        Color::Default => None,
+        Color::Rgb(red, green, blue) => Some([red, green, blue]),
+        Color::Indexed(index @ 0..=15) => Some(PALETTE[usize::from(index)]),
+        Color::Indexed(index @ 16..=231) => {
+            let index = index - 16;
+            let levels = [0, 95, 135, 175, 215, 255];
+            Some([
+                levels[usize::from(index / 36)],
+                levels[usize::from(index / 6 % 6)],
+                levels[usize::from(index % 6)],
+            ])
+        }
+        Color::Indexed(index) => Some([8 + (index - 232) * 10; 3]),
+    }
+}
+
+fn cell(cell: &Cell) -> CellDto {
+    let mut fg = color(cell.fg);
+    let mut bg = color(cell.bg);
+    if cell.attrs.reverse {
+        (fg, bg) = (
+            Some(bg.unwrap_or(DEFAULT_BG)),
+            Some(fg.unwrap_or(DEFAULT_FG)),
+        );
+    }
+    if cell.attrs.dim {
+        fg = Some(fg.unwrap_or(DEFAULT_FG).map(|channel| channel / 2));
+    }
+    let wide = match cell.wide {
+        Wide::No => 1,
+        Wide::Leading => 2,
+        Wide::Trailing => 0,
+    };
+    CellDto {
+        text: if cell.attrs.hidden || wide == 0 {
+            String::new()
+        } else {
+            cell.ch.to_string()
+        },
+        fg,
+        bg,
+        bold: cell.attrs.bold,
+        italic: cell.attrs.italic,
+        underline: cell.attrs.underline,
+        wide,
+    }
+}
+
+mod platform {
+    #[cfg(unix)]
+    pub fn shell() -> String {
+        std::env::var("SHELL")
+            .ok()
+            .filter(|shell| !shell.is_empty())
+            .unwrap_or_else(|| "/bin/sh".to_owned())
+    }
+
+    #[cfg(windows)]
+    pub fn shell() -> String {
+        std::env::var("COMSPEC")
+            .ok()
+            .filter(|shell| !shell.is_empty())
+            .unwrap_or_else(|| "cmd.exe".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn wait_for(sessions: &DesktopSessions, id: u64, needle: &str) -> Snapshot {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let snapshot = sessions
+                .snapshot(id, None)
+                .expect("snapshot")
+                .expect("initial snapshot");
+            let text: String = snapshot
+                .lines
+                .iter()
+                .flat_map(|line| line.iter())
+                .map(|cell| cell.text.as_str())
+                .collect();
+            if text.contains(needle) {
+                return snapshot;
+            }
+            assert!(Instant::now() < deadline, "missing {needle:?} in {text:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn invalid_sessions_and_sizes_are_rejected() {
+        let sessions = DesktopSessions::default();
+        assert!(sessions.create(1, 24).is_err());
+        assert!(sessions.create(80, 161).is_err());
+        assert!(sessions.input(999, "test").is_err());
+        assert!(sessions.resize(999, 80, 24).is_err());
+        assert!(sessions.snapshot(999, None).is_err());
+        assert!(sessions.close(999).is_err());
+    }
+
+    #[test]
+    fn cell_dtos_preserve_colors_and_wide_character_positions() {
+        let mut terminal = Terminal::new(20, 2);
+        terminal.feed("\x1b[1;3;4;38;5;196m界\x1b[0m\x1b[7mR".as_bytes());
+        let first = cell(&terminal.grid.cell(0, 0));
+        assert_eq!(first.fg, Some([255, 0, 0]));
+        assert!(first.bold && first.italic && first.underline);
+        assert_eq!(first.wide, 2);
+        let trailing = cell(&terminal.grid.cell(1, 0));
+        assert_eq!(trailing.wide, 0);
+        assert!(trailing.text.is_empty());
+        let reverse = cell(&terminal.grid.cell(2, 0));
+        assert_eq!(reverse.fg, Some(DEFAULT_BG));
+        assert_eq!(reverse.bg, Some(DEFAULT_FG));
+        assert_eq!(color(Color::Indexed(255)), Some([238; 3]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_real_pty_reports_output_replies_resize_and_close() {
+        let sessions = DesktopSessions::default();
+        let id = sessions
+            .create_program("/bin/sh", &[], 80, 24)
+            .expect("shell");
+        sessions
+            .input(id, "printf '\\033[31mweft-native-ready\\033[0m\\n'\r")
+            .expect("input");
+        let snapshot = wait_for(&sessions, id, "weft-native-ready");
+        assert_eq!(snapshot.cols, 80);
+        assert!(
+            sessions
+                .snapshot(id, Some(snapshot.revision))
+                .expect("poll")
+                .is_none()
+        );
+        sessions.resize(id, 90, 30).expect("resize");
+        let resized = sessions
+            .snapshot(id, Some(snapshot.revision))
+            .expect("snapshot")
+            .expect("changed");
+        assert_eq!((resized.cols, resized.rows), (90, 30));
+        assert_eq!(resized.lines.len(), 30);
+        assert_eq!(resized.lines[0].len(), 90);
+        assert!(sessions.input(id, &"x".repeat(INPUT_LIMIT + 1)).is_err());
+        sessions.close(id).expect("close");
+        assert!(sessions.snapshot(id, None).is_err());
+
+        let reply = sessions.create_program("/bin/sh", &["-c", "stty raw -echo; printf '\\033[6n'; dd bs=1 count=6 2>/dev/null | od -An -tx1; printf 'REPLY-END\\r\\n'"], 80, 24).expect("reply session");
+        let snapshot = wait_for(&sessions, reply, "REPLY-END");
+        let text: String = snapshot
+            .lines
+            .iter()
+            .flat_map(|line| line.iter())
+            .map(|cell| cell.text.as_str())
+            .collect();
+        assert!(
+            text.contains("1b 5b 31 3b 31 52"),
+            "device status response missing: {text}"
+        );
+        sessions.close(reply).expect("close reply session");
+    }
+}

@@ -10,6 +10,9 @@ description = "Weft desktop host"
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
 tauri = "2.13.0"
+weft-config = { version = "0.1.0", path = "../../crates/weft-config" }
+weft-store = { version = "0.1.0", path = "../../crates/weft-store" }
+weft-term = { version = "0.1.0", path = "../../crates/weft-term" }
 
 [build-dependencies]
 tauri-build = "2.8.0"
