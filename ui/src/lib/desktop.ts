@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { terminalPalette } from './themes'
 
 export interface Cell {
   text: string
@@ -38,8 +39,8 @@ export const inputTerminal = (id: number, text: string) =>
 export const resizeTerminal = (id: number, cols: number, rows: number) =>
   invoke<void>('terminal_resize', { id, cols, rows })
 /** `wait` blocks in the host until the screen changes, so no polling gap delays a keystroke echo. */
-export const snapshotTerminal = (id: number, revision: number | null, scroll = 0, theme = 'weft-dark', wait = 0) =>
-  invoke<SnapshotDto | null>('terminal_snapshot', { id, revision, scroll, theme, wait })
+export const snapshotTerminal = (id: number, revision: number | null, scroll = 0, theme = 'weft-dark', wait = 0, palette?: ReturnType<typeof terminalPalette>) =>
+  invoke<SnapshotDto | null>('terminal_snapshot', { id, revision, scroll, theme, wait, palette })
 export const closeTerminal = (id: number) => invoke<void>('terminal_close', { id })
 
 export interface TerminalKey {

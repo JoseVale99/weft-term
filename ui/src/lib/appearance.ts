@@ -1,3 +1,5 @@
+import type { CustomTheme } from './themes'
+
 export const shortcutLabels = {
   new_tab: 'Nueva pestaña',
   close_tab: 'Cerrar pestaña',
@@ -19,8 +21,10 @@ export const shortcutKeyLabel = (code: string) => ({
 
 export const defaultAppearance = {
   terminal: { theme: 'weft-dark', font_size: 15 },
+  themes: [] as CustomTheme[],
   desktop: {
     follow_system_theme: false,
+    show_explorer: false,
     font_family: '',
     cursor: 'underline' as 'underline' | 'bar' | 'block',
     density: 'normal' as 'compact' | 'normal' | 'comfortable',

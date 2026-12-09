@@ -1,6 +1,7 @@
 <script lang="ts">
   import { spacing, terminalFont, type Appearance } from './appearance'
   import { untrack } from 'svelte'
+  import { terminalPalette, type ThemePreset } from './themes'
   import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, type Cell, type CellPoint, type Snapshot } from './desktop'
 
   let {
@@ -10,6 +11,7 @@
     cursor = 'underline',
     density = 'normal',
     themeName = 'weft-dark',
+    customTheme,
     background = '#12151a',
     foreground = '#d6d9e0',
     focused = true,
@@ -25,6 +27,7 @@
     cursor?: Appearance['desktop']['cursor']
     density?: Appearance['desktop']['density']
     themeName?: string
+    customTheme?: ThemePreset
     background?: string
     foreground?: string
     focused?: boolean
@@ -144,6 +147,7 @@
     const target = id
     const size = Math.max(8, Math.min(48, fontSize))
     const selectedTheme = themeName
+    const palette = customTheme ? terminalPalette(customTheme) : undefined
     const font = terminalFont(fontFamily)
     const cursorShape = cursor
     const { padding, height: heightRatio } = spacing[density]
@@ -336,7 +340,7 @@
       try {
         const epoch = viewEpoch
         const requestedScroll = scrollOffset
-        const next = await snapshotTerminal(target, revision, requestedScroll, selectedTheme, 200)
+        const next = await snapshotTerminal(target, revision, requestedScroll, selectedTheme, 200, palette)
         if (!active || target !== id) return
         if (epoch !== viewEpoch) {
           wakeRequested = true
