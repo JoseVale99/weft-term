@@ -1,5 +1,7 @@
 # Plan de cierre de la interfaz y de la aplicación
 
+Las entregas de mejora visual se siguen en el [plan de rediseño de Weft](UI-REDESIGN.md).
+
 ## Objetivo de producto y referencia visual
 
 Entregar una terminal de escritorio profesional, con espacios de proyecto,

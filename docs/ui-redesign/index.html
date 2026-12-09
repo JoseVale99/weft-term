@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weft · Propuesta de rediseño</title>
+<style>
+:root { color-scheme:dark; --base:#171a20; --rail:#1d2129; --panel:#21262f; --line:#363e4c; --text:#eef1f6; --muted:#aab4c4; --accent:#a5ebcd; --active:#2a3d39; font:14px/1.5 system-ui,sans-serif; color:var(--text); background:var(--base); }
+* { box-sizing:border-box; }
+body { margin:0; }
+.app { display:grid; grid-template-columns:232px minmax(0,1fr); min-height:100vh; }
+.sidebar { display:flex; flex-direction:column; background:var(--rail); border-right:1px solid var(--line); min-height:100vh; }
+.brand, .top { min-height:72px; display:flex; align-items:center; gap:12px; padding:12px 22px; border-bottom:1px solid var(--line); }
+.brand { font-size:20px; font-weight:750; }
+.mark { display:grid; place-items:center; width:32px; height:32px; color:var(--base); background:var(--accent); border-radius:8px; font:bold 16px monospace; }
+.sidebar nav { display:grid; gap:6px; padding:16px 12px; }
+.sidebar .foot { margin-top:auto; border-top:1px solid var(--line); }
+.label { margin:4px 10px; color:var(--muted); font-size:12px; font-weight:650; }
+a { color:inherit; text-decoration:none; }
+.session, .destination { display:block; padding:9px 11px; border:1px solid transparent; border-radius:7px; }
+.session strong, .session small { display:block; }
+.session small { margin-top:2px; }
+[aria-current="page"], .selected { background:var(--active); color:var(--accent); border-color:#51736b; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+small, .muted { color:var(--muted); }
+code, pre, .mono { font-family:ui-monospace,"DejaVu Sans Mono",monospace; }
+h1,h2,p,pre { margin:0; }
+h1 { font-size:21px; letter-spacing:-.025em; line-height:1.25; }
+h2 { font-size:14px; }
+.top { justify-content:space-between; flex-wrap:wrap; }
+.tools { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.control { display:inline-flex; align-items:center; padding:6px 10px; border:1px solid var(--line); border-radius:6px; white-space:nowrap; }
+.primary { background:var(--accent); color:var(--base); border-color:var(--accent); font-weight:650; }
+.view { display:none; }
+.view:target { display:block; }
+body:not(:has(.view:target)) #trabajo { display:block; }
+.workspace { display:grid; grid-template-columns:minmax(0,1fr) 228px; min-height:calc(100vh - 107px); }
+.terminal { margin:14px; min-width:0; border:1px solid #6a9d8c; border-radius:8px; display:flex; flex-direction:column; background:#12151b; }
+.pane-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:10px 14px; background:#1e292b; border-bottom:1px solid #466258; border-radius:8px 8px 0 0; }
+.focus, .success { color:var(--accent); }
+.block { margin:18px; border:1px solid var(--line); border-radius:7px; overflow:hidden; }
+.block-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:9px 12px; background:var(--rail); }
+pre { padding:12px; font-size:13px; overflow:auto; line-height:1.7; }
+.prompt { padding:0 20px 20px; }
+.cursor { display:inline-block; width:8px; height:15px; vertical-align:middle; background:var(--accent); }
+.tree { background:var(--rail); border-left:1px solid var(--line); padding:15px 12px; }
+.tree h2 { padding:0 8px 10px; }
+.tree ul { list-style:none; padding-left:12px; margin:0; }
+.tree > ul { padding:0; }
+.tree li { padding-top:3px; }
+.tree span { display:block; padding:4px 8px; border-radius:4px; }
+.status { display:flex; justify-content:space-between; gap:12px; padding:7px 16px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; }
+.content { max-width:980px; margin:auto; padding:24px 28px; }
+.card { background:var(--rail); border:1px solid var(--line); border-radius:8px; padding:16px; }
+.row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.card + .card, .section { margin-top:16px; }
+.gallery { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:12px; }
+.theme { border:1px solid var(--line); border-radius:7px; padding:9px; }
+.theme.selected { border-color:#6a9d8c; }
+.sample { margin-bottom:8px; border-radius:5px; background:#12151b; color:#eef1f6; }
+.sample.blue { background:#182a48; }
+.sample.light { background:#edf0f5; color:#253042; }
+.chat { max-width:790px; }
+.message { max-width:86%; }
+.user { margin-left:auto; background:#253531; }
+.proposal { border-color:#6e6042; }
+.pending { color:#f2d693; }
+.command { background:#12151b; margin:10px 0; border-radius:5px; }
+.composer { min-height:85px; align-items:start; }
+@media(max-width:760px) {
+  .app { grid-template-columns:minmax(0,1fr); }
+  .sidebar { min-height:0; }
+  .sidebar nav { display:flex; flex-wrap:wrap; }
+  .workspace { grid-template-columns:minmax(0,1fr); }
+  .tree { border-top:1px solid var(--line); }
+  .gallery { grid-template-columns:minmax(0,1fr); }
+}
+</style>
+<div class="app">
+<aside class="sidebar">
+  <div class="brand"><span class="mark" aria-hidden="true">&gt;_</span>Weft</div>
+  <nav aria-label="Sesiones">
+    <p class="label">Sesiones</p>
+    <a class="session" href="#trabajo" aria-current="page"><strong>Weft · Desarrollo</strong><small class="mono">~/proyectos/weft</small></a>
+    <div class="session"><strong>Pruebas de interfaz</strong><small class="mono">~/proyectos/weft/ui</small></div>
+  </nav>
+  <nav class="foot" aria-label="Vistas de la propuesta">
+    <a class="destination" href="#apariencia">Apariencia</a>
+    <a class="destination" href="#asistente">Asistente</a>
+  </nav>
+</aside>
+<main>
+  <section id="trabajo" class="view">
+    <header class="top">
+      <div><h1>Weft · Desarrollo</h1><small class="mono">~/proyectos/weft</small></div>
+      <div class="tools" aria-label="Herramientas de trabajo">
+        <span class="control selected">Explorador</span><span class="control">Bloques</span><span class="control">Buscar</span><span class="control">Dividir ▾</span>
+      </div>
+    </header>
+    <div class="workspace">
+      <section class="terminal" aria-label="Terminal enfocada">
+        <header class="pane-head">
+          <span><strong>Terminal</strong> <small class="mono">· zsh</small></span>
+          <small class="focus">● En foco</small>
+        </header>
+        <article class="block">
+          <header class="block-head">
+            <strong class="mono">cargo test -p weft-term</strong>
+            <div class="tools"><small class="success">✓ Código 0 · 0,04 s</small><span class="control">Copiar</span><span class="control">Plegar</span></div>
+          </header>
+          <pre><code>running 3 tests
+test grid_scrolls              ... <span class="success">ok</span>
+test alternate_screen_restores ... <span class="success">ok</span>
+test prompt_marks_block        ... <span class="success">ok</span>
+
+test result: <span class="success">ok</span>. 3 passed; 0 failed</code></pre>
+        </article>
+        <p class="prompt mono"><span class="focus">~/proyectos/weft</span> <span class="muted">(main)</span> $ <span class="cursor" aria-hidden="true"></span></p>
+      </section>
+      <aside class="tree" aria-label="Explorador de archivos">
+        <h2>Explorador</h2>
+        <ul class="mono">
+          <li><span>▾ weft</span><ul>
+            <li><span>▸ crates</span></li>
+            <li><span>▾ docs</span><ul><li><span class="selected">UI-REDESIGN.md</span></li><li><span>ARCHITECTURE.md</span></li></ul></li>
+            <li><span>▸ ui</span></li>
+            <li><span>Cargo.toml</span></li>
+          </ul></li>
+        </ul>
+      </aside>
+    </div>
+    <footer class="status"><span class="mono">main · árbol limpio</span><span>1 panel</span></footer>
+  </section>
+  <section id="apariencia" class="view">
+    <header class="top"><div><small>Ajustes</small><h1>Apariencia</h1></div><div class="tools"><span class="control">Cancelar</span><span class="control primary">Guardar cambios</span></div></header>
+    <div class="content">
+      <div class="card">
+        <div class="row"><h2>Temas</h2><span class="control">Seguir el tema del sistema · No</span></div>
+        <div class="gallery">
+          <div class="theme selected"><pre class="sample">~/weft $ git status
+árbol limpio</pre><strong>Weft oscuro · Activo</strong></div>
+          <div class="theme"><pre class="sample blue">~/weft $ git status
+árbol limpio</pre><strong>Océano</strong></div>
+          <div class="theme"><pre class="sample light">~/weft $ git status
+árbol limpio</pre><strong>Weft claro</strong></div>
+        </div>
+      </div>
+      <div class="card"><div class="row"><h2>Texto y cursor</h2><span class="mono muted">14 px · Cursor de barra</span></div><pre class="command">~/proyectos/weft $ cargo test
+<span class="success">test result: ok</span>
+$ <span class="cursor" aria-hidden="true"></span></pre></div>
+      <div class="card row"><h2>Ventana</h2><span class="control">Densidad normal ▾</span></div>
+      <div class="card row"><h2>Paneles</h2><span class="control">Explorador visible</span></div>
+      <div class="card row"><h2>Atajos</h2><span class="control">Ver atajos</span></div>
+      <div class="tools section"><span class="control">Importar TOML</span><span class="control">Exportar TOML</span></div>
+    </div>
+  </section>
+  <section id="asistente" class="view">
+    <header class="top"><div><h1>Asistente</h1><small class="mono">~/proyectos/weft</small></div><div class="tools"><small>Ollama · <code>qwen2.5-coder</code></small><span class="control">Configurar proveedor</span></div></header>
+    <div class="content chat">
+      <article class="card message user"><h2>Tú</h2><p>¿Puedes comprobar si quedan cambios locales antes de que prepare el commit?</p></article>
+      <article class="card message"><h2>Weft</h2><p>Puedo consultar el estado de Git para identificar archivos modificados y archivos nuevos.</p></article>
+      <article class="card proposal"><h2 class="pending">Orden pendiente de aprobación</h2><pre class="command">git status --short</pre><div class="row"><small>Se ejecutará en <code>~/proyectos/weft</code></small><div class="tools"><span class="control">Rechazar</span><span class="control primary">Aprobar y ejecutar</span></div></div></article>
+      <div class="card row composer"><span class="muted">Escribe un mensaje…</span><span class="control">Enviar</span></div>
+    </div>
+  </section>
+</main>
+</div>
+<script>
+  function markCurrentView() {
+    const active = location.hash || '#trabajo'
+    for (const link of document.querySelectorAll('.sidebar a')) {
+      if (link.hash === active) link.setAttribute('aria-current', 'page')
+      else link.removeAttribute('aria-current')
+    }
+  }
+  addEventListener('hashchange', markCurrentView)
+  markCurrentView()
+</script>
+</html>
