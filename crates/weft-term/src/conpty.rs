@@ -129,6 +129,11 @@ impl Session {
         self.output.try_clone()
     }
 
+    /// Duplicates the input pipe independently of the blocking output reader.
+    pub fn try_clone_writer(&self) -> io::Result<File> {
+        self.input.try_clone()
+    }
+
     /// Informs the child of a new terminal size.
     pub fn resize(&self, cols: usize, rows: usize) -> io::Result<()> {
         self.conpty.resize(cols, rows)

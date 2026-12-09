@@ -107,6 +107,11 @@ impl Session {
         self.master.try_clone()
     }
 
+    /// Duplicates the input side for an independent, serialized writer.
+    pub fn try_clone_writer(&self) -> io::Result<File> {
+        self.master.try_clone()
+    }
+
     /// Informs the child of a new terminal size.
     pub fn resize(&self, cols: usize, rows: usize) -> io::Result<()> {
         sys::set_size(self.master.as_raw_fd(), cols, rows)
