@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { encodeTerminalKey, encodeTerminalPaste, type TerminalKey } from './desktop.ts'
 
+import { moveWithinGroup, panes, splitRatio } from './layout.ts'
+import { defaultAppearance, shortcutAction } from './appearance.ts'
+
 const key = (value: string, overrides: Partial<TerminalKey> = {}) => encodeTerminalKey({
   key: value, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...overrides,
 })
@@ -68,4 +71,32 @@ test('selection includes wide glyphs once even when starting on their trailing c
   assert.equal(selectionText([line], { row: 0, column: 2 }, { row: 0, column: 3 }), '界')
   assert.equal(selectionText([line], { row: 0, column: 3 }, { row: 0, column: 1 }), '界')
   assert.equal(selectionText([line], { row: 0, column: 0 }, { row: 0, column: 4 }), 'a界b')
+})
+
+test('nested panes retain reading order and divider ratios stay representable in the Rust tree', () => {
+  assert.deepEqual(panes({ Split: {
+    orientation: 'SideBySide', ratio: 64, first: { Leaf: 1 },
+    second: { Split: { orientation: 'Stacked', ratio: 40, first: { Leaf: 5 }, second: { Leaf: 9 } } },
+  } }), [1, 5, 9])
+  assert.deepEqual([-1, 32.6, 95].map(splitRatio), [10, 33, 90])
+})
+
+test('tab dragging and keyboard reordering preserve the pinned group', () => {
+  const tabs = [1, 2, 3, 4].map(id => ({ id, pinned: id === 1 }))
+  assert.deepEqual(moveWithinGroup(tabs, 2, 4).map(tab => tab.id), [1, 3, 4, 2])
+  assert.deepEqual(moveWithinGroup(tabs, 4, 2).map(tab => tab.id), [1, 4, 2, 3])
+  assert.deepEqual(moveWithinGroup(tabs, 1, 3), tabs)
+})
+
+test('desktop bindings respect remapping, terminal shortcuts, and native composition', () => {
+  const binding = { ...defaultAppearance.desktop.shortcuts, search: 'KeyS' }
+  const event = {
+    code: 'KeyS', ctrlKey: true, shiftKey: true, metaKey: false,
+    altKey: false, isComposing: false, getModifierState: () => false,
+  }
+  assert.equal(shortcutAction(event, binding), 'search')
+  assert.equal(shortcutAction({ ...event, code: 'KeyF' }, binding), undefined)
+  assert.equal(shortcutAction({ ...event, code: 'KeyC' }, binding), undefined)
+  assert.equal(shortcutAction({ ...event, isComposing: true }, binding), undefined)
+  assert.equal(shortcutAction({ ...event, getModifierState: () => true }, binding), undefined)
 })

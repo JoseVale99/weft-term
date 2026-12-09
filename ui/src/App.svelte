@@ -2,45 +2,70 @@
   import { onMount } from 'svelte'
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import Terminal from './lib/Terminal.svelte'
-  import { createTerminal, closeTerminal, snapshotTerminal } from './lib/desktop'
+  import ProjectTools from './lib/ProjectTools.svelte'
+  import { defaultAppearance, shortcutAction, shortcutKeys, shortcutLabels, shortcutKeyLabel, spacing, terminalFont, type Appearance, type Shortcut } from './lib/appearance'
+  import PaneTree from './lib/PaneTree.svelte'
+  import { moveWithinGroup, panes, type Layout, type Orientation } from './lib/layout'
+  import { themes, filterThemes } from './lib/themes'
+  import { SquareTerminal, Plus, Pin, ArrowUp, ArrowDown, X, FolderOpen, Palette, RotateCcw, Save, Pencil, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Rows2 } from '@lucide/svelte'
+  import { createTerminal } from './lib/desktop'
 
-  type Tab = { id: number; title: string; customTitle: string | null; pinned: boolean; exited: boolean }
-  type Config = { terminal: { theme: string; font_size: number } }
-  const themes = [
-    { name: 'weft-dark', label: 'Carbon', surface: '#12151a', panel: '#191e25', text: '#d6d9e0', muted: '#9ba5b5', accent: '#82c3f5' },
-    { name: 'weft-midnight', label: 'Midnight', surface: '#080d18', panel: '#121b2c', text: '#e6edfa', muted: '#9baec7', accent: '#9ebcfa' },
-    { name: 'weft-forest', label: 'Forest', surface: '#0e1815', panel: '#15251e', text: '#e1eee6', muted: '#9eb8a9', accent: '#a6dcad' },
-    { name: 'weft-light', label: 'Paper', surface: '#f5f6f8', panel: '#e8ebf0', text: '#202733', muted: '#59677b', accent: '#255f99' },
-  ]
+  type OpenedTab = { id: number; custom_title: string | null; pinned: boolean; layout: Layout; focused: number }
+  type Tab = { id: number; title: string; customTitle: string | null; pinned: boolean; space: number; layout: Layout; focused: number }
   let tabs = $state<Tab[]>([])
   let active = $state<number | null>(null)
   let view = $state<'terminal' | 'appearance'>('terminal')
-  let themeName = $state('weft-dark')
-  let fontSize = $state(15)
-  let savedTheme = 'weft-dark'
-  let savedSize = 15
+  let appearance = $state<Appearance>(structuredClone(defaultAppearance))
+  let savedAppearance = structuredClone(defaultAppearance)
+  let transfer = $state<'import' | 'export' | null>(null)
+  let transferText = $state('')
+  let transferError = $state('')
+  let savingAppearance = $state(false)
+  let tools = $state<'files' | 'blocks' | 'search' | null>(null)
+  let toolsFocus = $state(0)
+  let spaceSequence = 0
+  let spaceNames = $state<Partial<Record<number, string>>>({})
+  let paneInfo = $state<Partial<Record<number, { title: string; exited: boolean }>>>({})
+  const themeName = $derived(appearance.terminal.theme)
+  const fontSize = $derived(appearance.terminal.font_size)
+  const shortcutEntries = Object.entries(shortcutLabels) as [Shortcut, string][]
+  const shortcutConflict = $derived(new Set(Object.values(appearance.desktop.shortcuts)).size !== shortcutEntries.length)
+
+  let themeQuery = $state('')
+  let themeKind = $state<'all' | 'dark' | 'light'>('all')
+  const visibleThemes = $derived(filterThemes(themeQuery, themeKind))
   let error = $state('')
   let notice = $state('')
   let creating = $state(false)
+  let paneBusy = $state(false)
+  let draggedTab = $state<number | null>(null)
+  let dropTab = $state<number | null>(null)
+  let dragStart: { id: number; pointer: number; x: number; y: number } | null = null
+  let suppressTabClick = false
   let renaming = $state<number | null>(null)
   let newName = $state('')
   let desktop = $state(false)
   let workspaceNames = $state<string[]>([])
   let savingWorkspace = $state(false)
   let workspaceName = $state('')
-  let closedTabs = $state<{ title: string; customTitle: string | null; pinned: boolean; cwd: string | null }[]>([])
+  let closedTabs = $state<{ space: number; layout: unknown }[]>([])
   const theme = $derived(themes.find(item => item.name === themeName) ?? themes[0])
   const ordered = $derived([...tabs].sort((a, b) => Number(b.pinned) - Number(a.pinned)))
   const current = $derived(tabs.find(tab => tab.id === active))
+  const workspace = $derived(ordered.filter(tab => tab.space === current?.space))
+  const workspacePanes = $derived(workspace.flatMap(tab => panes(tab.layout)))
+  const workspaceRoots = $derived(workspacePanes)
+  const paneTitle = (tab: Tab) => paneInfo[tab.focused]?.title || tab.title
+
 
   onMount(() => {
     desktop = isTauri()
     if (!desktop) return
     let mounted = true
-    void invoke<Config>('settings_load').then(config => {
+    void invoke<Appearance>('settings_load').then(config => {
       if (!mounted) return
-      themeName = savedTheme = config.terminal.theme
-      fontSize = savedSize = config.terminal.font_size
+      savedAppearance = structuredClone(config)
+      appearance = config
     }).catch(reason => { if (mounted) error = String(reason) })
     void addTab()
     void refreshWorkspaces()
@@ -57,26 +82,30 @@
   }
 
   function shortcuts(event: KeyboardEvent) {
-    if (!desktop || event.isComposing || renaming !== null || savingWorkspace) return
+    if (!desktop || event.isComposing || event.getModifierState('AltGraph') ||
+        renaming !== null || savingWorkspace || transfer) return
     const command = event.ctrlKey || event.metaKey
-    if (!command) return
-    const key = event.key.toLowerCase()
-    if (event.shiftKey && event.altKey && key === 't') {
-      event.preventDefault()
-      event.stopPropagation()
-      void reopenTab()
-    } else if (event.shiftKey && key === 't') {
-      event.preventDefault()
-      event.stopPropagation()
-      void addTab()
-    } else if (event.shiftKey && key === 'w' && active !== null) {
-      event.preventDefault()
-      event.stopPropagation()
-      void closeTab(active)
-    } else if (key === ',') {
-      event.preventDefault()
-      event.stopPropagation()
-      view = 'appearance'
+    const action = shortcutAction(event, savedAppearance.desktop.shortcuts)
+    const reopen = command && event.shiftKey && event.altKey && event.code === 'KeyT'
+    const settings = command && !event.shiftKey && !event.altKey && event.code === 'Comma'
+    if (!action && !reopen && !settings) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat) return
+    if (reopen) void reopenTab()
+    else if (settings) view = 'appearance'
+    else if (action === 'new_tab') void addTab()
+    else if (action === 'close_tab' && active !== null) void closeTab(active)
+    else if (current && view === 'terminal') {
+      if (action === 'split_right' || action === 'split_down') {
+        void changePane(action === 'split_right' ? 'SideBySide' : 'Stacked')
+      } else if (action === 'next_pane') {
+        const ids = panes(current.layout)
+        focusPane(current.id, ids[(ids.indexOf(current.focused) + 1) % ids.length])
+      } else if (action === 'search') {
+        tools = 'search'
+        toolsFocus += 1
+      }
     }
   }
 
@@ -85,8 +114,9 @@
     creating = true
     error = ''
     try {
-      const id = await createTerminal(100, 30)
-      tabs = [...tabs, { id, title: 'Terminal', customTitle: null, pinned: false, exited: false }]
+      const space = current?.space ?? ++spaceSequence
+      const id = await createTerminal(100, 30, current?.focused)
+      tabs = [...tabs, { id, title: 'Terminal', customTitle: null, pinned: false, space, layout: { Leaf: id }, focused: id }]
       active = id
       view = 'terminal'
     } catch (reason) { error = String(reason) }
@@ -94,27 +124,60 @@
   }
 
   async function closeTab(id: number) {
+    const closing = tabs.find(tab => tab.id === id)
+    if (!closing || paneBusy) return
+    paneBusy = true
     try {
-      const closing = tabs.find(tab => tab.id === id)
-      const snapshot = await snapshotTerminal(id, null).catch(() => null)
-      await closeTerminal(id)
-      if (closing) closedTabs = [...closedTabs.slice(-9), { title: closing.title, customTitle: closing.customTitle, pinned: closing.pinned, cwd: snapshot?.cwd ?? null }]
+      const layout = await invoke<unknown>('tab_close', { tab: serializeTab(closing) })
+      closedTabs = [...closedTabs.slice(-9), { space: closing.space, layout }]
+      for (const pane of panes(closing.layout)) delete paneInfo[pane]
       const index = ordered.findIndex(tab => tab.id === id)
       const remaining = ordered.filter(tab => tab.id !== id)
       tabs = tabs.filter(tab => tab.id !== id)
       if (active === id) active = remaining[Math.min(index, remaining.length - 1)]?.id ?? null
     } catch (reason) { error = String(reason) }
+    finally { paneBusy = false }
+  }
+
+  function focusPane(tabId: number, focused: number) {
+    const tab = tabs.find(item => item.id === tabId)
+    if (tab && tab.focused !== focused) {
+      tab.focused = focused
+    }
+  }
+
+  async function changePane(orientation?: Orientation) {
+    const tab = current
+    if (!tab || paneBusy) return
+    paneBusy = true
+    error = ''
+    try {
+      const closing = orientation ? null : tab.focused
+      const change = await invoke<{ layout: Layout; focused: number }>('pane_change', {
+        layout: tab.layout,
+        focused: tab.focused,
+        action: orientation ? { Split: orientation } : 'Close',
+      })
+      if (closing !== null) delete paneInfo[closing]
+      // Preserve tab edits that occurred while the PTY was starting.
+      const latest = tabs.find(item => item.id === tab.id)
+      if (latest) {
+        latest.layout = change.layout
+        focusPane(latest.id, change.focused)
+      }
+    } catch (reason) { error = String(reason) }
+    finally { paneBusy = false }
   }
 
   async function reopenTab() {
     const previous = closedTabs.at(-1)
-    if (!previous || creating) return
+    if (!previous || creating || paneBusy) return
     creating = true
     try {
-      const id = await createTerminal(100, 30, previous.cwd)
-      tabs = [...tabs, { id, title: previous.title, customTitle: previous.customTitle, pinned: previous.pinned, exited: false }]
-      closedTabs = closedTabs.slice(0, -1)
-      active = id
+      const reopened = await invoke<OpenedTab>('tab_reopen', { tab: previous.layout })
+      tabs = [...tabs, openedTab(reopened, previous.space)]
+      closedTabs = closedTabs.filter(tab => tab !== previous)
+      active = reopened.id
       view = 'terminal'
     } catch (reason) { error = String(reason) }
     finally { creating = false }
@@ -122,46 +185,102 @@
 
   function moveTab(id: number, direction: number) {
     const index = ordered.findIndex(tab => tab.id === id)
-    const other = index + direction
-    if (index < 0 || other < 0 || other >= ordered.length || ordered[index].pinned !== ordered[other].pinned) return
-    const reordered = [...ordered]
-    const tab = reordered[index]
-    reordered[index] = reordered[other]
-    reordered[other] = tab
-    tabs = reordered
+    const target = ordered[index + direction]
+    if (target) tabs = moveWithinGroup(ordered, id, target.id)
+  }
+
+  function startTabDrag(event: PointerEvent & { currentTarget: HTMLButtonElement }, id: number) {
+    if (event.button !== 0 || !event.isPrimary) return
+    suppressTabClick = false
+    dragStart = { id, pointer: event.pointerId, x: event.clientX, y: event.clientY }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function dragTab(event: PointerEvent) {
+    if (dragStart?.pointer !== event.pointerId) return
+    if (draggedTab === null && Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) < 6) return
+    draggedTab = dragStart.id
+    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-tab-id]')
+    const target = tabs.find(tab => tab.id === Number(row?.dataset.tabId))
+    const source = tabs.find(tab => tab.id === draggedTab)
+    dropTab = source && target && source.id !== target.id && source.pinned === target.pinned ? target.id : null
+  }
+
+  function endTabDrag(event: PointerEvent) {
+    if (dragStart?.pointer !== event.pointerId) return
+    suppressTabClick = draggedTab !== null
+    if (event.type === 'pointerup' && draggedTab !== null && dropTab !== null) {
+      tabs = moveWithinGroup(ordered, draggedTab, dropTab)
+    }
+    dragStart = null
+    draggedTab = dropTab = null
+  }
+
+  function selectTab(event: MouseEvent, id: number) {
+    if (suppressTabClick && event.detail) {
+      suppressTabClick = false
+      return
+    }
+    active = id
+    view = 'terminal'
   }
 
   function rename(tab: Tab) {
-    newName = tab.customTitle ?? tab.title
+    newName = tab.customTitle ?? paneTitle(tab)
     renaming = tab.id
   }
 
   function saveName(event: SubmitEvent) {
     event.preventDefault()
     const title = [...newName].filter(ch => ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) !== 127).slice(0, 64).join('').trim()
-    tabs = tabs.map(tab => tab.id === renaming ? { ...tab, customTitle: title || null } : tab)
+    const tab = tabs.find(item => item.id === renaming)
+    if (tab) tab.customTitle = title || null
     renaming = null
   }
 
-  function updateTitle(id: number, title: string) {
-    tabs = tabs.map(tab => tab.id === id ? { ...tab, title: title || 'Terminal' } : tab)
+  function updatePane(id: number, details: Partial<{ title: string; exited: boolean }>) {
+    paneInfo[id] = { title: 'Terminal', exited: false, ...(paneInfo[id] ?? {}), ...details }
   }
+
+  function showPane(id: number) {
+    const tab = workspace.find(tab => panes(tab.layout).includes(id))
+    if (tab) {
+      active = tab.id
+      focusPane(tab.id, id)
+      tools = null
+      view = 'terminal'
+      terminalFocus += 1
+    }
+  }
+
+  let terminalFocus = $state(0)
 
   async function refreshWorkspaces() {
     try { workspaceNames = await invoke<string[]>('workspace_list') }
     catch (reason) { error = String(reason) }
   }
 
+  const serializeTab = (tab: Tab) => ({
+    id: tab.id, custom_title: tab.customTitle, pinned: tab.pinned, layout: tab.layout, focused: tab.focused,
+  })
+
+  const openedTab = (tab: OpenedTab, space: number): Tab => ({
+    id: tab.id, title: 'Terminal', customTitle: tab.custom_title, pinned: tab.pinned,
+    space, layout: tab.layout, focused: tab.focused,
+  })
+
   async function saveWorkspace(event: SubmitEvent) {
     event.preventDefault()
-    if (active === null) return
+    if (!current || paneBusy) return
+    const space = current.space
     try {
       await invoke('workspace_save', {
         name: workspaceName,
-        tabs: ordered.map(tab => ({ id: tab.id, custom_title: tab.customTitle, pinned: tab.pinned })),
+        tabs: workspace.map(serializeTab),
         active,
       })
       savingWorkspace = false
+      spaceNames[space] = workspaceName.trim()
       notice = `Espacio ${workspaceName.trim()} guardado`
       await refreshWorkspaces()
     } catch (reason) { error = String(reason) }
@@ -169,8 +288,10 @@
 
   async function openWorkspace(name: string) {
     try {
-      const opened = await invoke<{ tabs: { id: number; custom_title: string | null; pinned: boolean }[]; active: number }>('workspace_open', { name })
-      const added = opened.tabs.map(tab => ({ id: tab.id, title: 'Terminal', customTitle: tab.custom_title, pinned: tab.pinned, exited: false }))
+      const opened = await invoke<{ tabs: OpenedTab[]; active: number }>('workspace_open', { name })
+      const space = ++spaceSequence
+      spaceNames[space] = name
+      const added = opened.tabs.map(tab => openedTab(tab, space))
       tabs = [...tabs, ...added]
       active = added[opened.active]?.id ?? active
       view = 'terminal'
@@ -179,44 +300,79 @@
   }
 
   async function saveAppearance() {
+    if (savingAppearance || shortcutConflict) return
+    savingAppearance = true
     error = ''
+    const draft = $state.snapshot(appearance)
     try {
-      await invoke('settings_save', { theme: themeName, fontSize })
-      savedTheme = themeName
-      savedSize = fontSize
+      await invoke('settings_save', { appearance: draft })
+      savedAppearance = draft
       notice = 'Apariencia guardada'
       view = 'terminal'
     } catch (reason) { error = String(reason) }
+    finally { savingAppearance = false }
   }
 
   function cancelAppearance() {
-    themeName = savedTheme
-    fontSize = savedSize
+    appearance = structuredClone(savedAppearance)
     view = 'terminal'
+  }
+
+  async function openTransfer(mode: 'import' | 'export') {
+    transferError = ''
+    transferText = ''
+    transfer = mode
+    if (mode === 'export') {
+      try { transferText = await invoke<string>('settings_export', { appearance: $state.snapshot(appearance) }) }
+      catch (reason) { transferError = String(reason) }
+    }
+  }
+
+  async function importAppearance(event: SubmitEvent) {
+    event.preventDefault()
+    try {
+      appearance = await invoke<Appearance>('settings_import', { text: transferText })
+      transfer = null
+      notice = 'Apariencia importada. Guarda los cambios para conservarla.'
+    } catch (reason) { transferError = String(reason) }
+  }
+
+  function closeTools() {
+    tools = null
+    terminalFocus += 1
+  }
+
+  function toggleTools(mode: 'files' | 'blocks' | 'search') {
+    if (tools === mode) closeTools()
+    else tools = mode
   }
 </script>
 
 <div
   class="flex h-dvh min-h-80 overflow-hidden bg-surface font-sans text-sm text-content"
-  style={`--weft-surface:${theme.surface};--weft-panel:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent}`}
+  style={`--weft-surface:${theme.surface};--weft-panel:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent};color-scheme:${theme.kind}`}
 >
   <aside class="flex w-56 shrink-0 flex-col border-r border-content/10 bg-panel/40 max-sm:w-44" aria-label="Pestañas y navegación">
     <div class="flex h-16 items-center justify-between px-5">
       <span class="text-lg font-semibold tracking-tight">weft<span class="text-accent">.</span></span>
-      <button class="rounded-md px-2 py-1 text-xl text-muted hover:bg-content/5 hover:text-content disabled:opacity-40" aria-label="Nueva pestaña" title="Nueva pestaña" disabled={!desktop || creating} onclick={addTab}>+</button>
+      <button class="rounded-md px-2 py-1 text-xl text-muted hover:bg-content/5 hover:text-content disabled:opacity-40" aria-label="Nueva pestaña" title="Nueva pestaña" disabled={!desktop || creating} onclick={addTab}><Plus size={18} aria-hidden="true" /></button>
     </div>
     <div class="px-5 pb-3 text-[11px] font-medium uppercase tracking-widest text-muted">Terminales</div>
     <div class="min-h-0 flex-1 overflow-auto px-2">
       {#each ordered as tab (tab.id)}
-        <div class={['group mb-1 rounded-lg border', active === tab.id && view === 'terminal' ? 'border-accent/20 bg-accent/10' : 'border-transparent hover:bg-content/5']}>
+        <div data-tab-id={tab.id} class={['group mb-1 rounded-lg border', dropTab === tab.id && 'outline-1 outline-accent', active === tab.id && view === 'terminal' ? 'border-accent/20 bg-accent/10' : 'border-transparent hover:bg-content/5']}>
           <div class="flex items-center gap-1 px-2 py-2">
-            <button class="shrink-0 rounded px-1 text-xs text-muted hover:text-accent" aria-label={tab.pinned ? 'Desfijar pestaña' : 'Fijar pestaña'} onclick={() => tabs = tabs.map(item => item.id === tab.id ? { ...item, pinned: !item.pinned } : item)}>{tab.pinned ? '◆' : '◇'}</button>
-            <button class="min-w-0 flex-1 truncate py-1 text-left" title="Doble clic para renombrar" onclick={() => { active = tab.id; view = 'terminal' }} ondblclick={() => rename(tab)}>{tab.customTitle ?? tab.title}</button>
-            <button class="rounded px-1 text-xs text-muted opacity-0 group-hover:opacity-100 focus:opacity-100" aria-label="Subir pestaña" onclick={() => moveTab(tab.id, -1)}>↑</button>
-            <button class="rounded px-1 text-xs text-muted opacity-0 group-hover:opacity-100 focus:opacity-100" aria-label="Bajar pestaña" onclick={() => moveTab(tab.id, 1)}>↓</button>
-            <button class="rounded px-1 text-muted opacity-0 hover:text-content group-hover:opacity-100 focus:opacity-100" aria-label={`Cerrar ${tab.customTitle ?? tab.title}`} onclick={() => closeTab(tab.id)}>×</button>
+            <button class="shrink-0 rounded px-1 text-xs text-muted hover:text-accent" title={tab.pinned ? 'Desfijar pestaña' : 'Fijar pestaña'} aria-label={tab.pinned ? 'Desfijar pestaña' : 'Fijar pestaña'} onclick={() => tab.pinned = !tab.pinned}>{#if tab.pinned}<Pin size={14} aria-hidden="true" />{:else}<SquareTerminal size={14} aria-hidden="true" />{/if}</button>
+            <button class={['min-w-0 flex-1 touch-none cursor-grab truncate py-1 text-left select-none', draggedTab === tab.id && 'cursor-grabbing opacity-60']}
+              title="Arrastra para reordenar. Doble clic para renombrar."
+              onpointerdown={event => startTabDrag(event, tab.id)} onpointermove={dragTab}
+              onpointerup={endTabDrag} onpointercancel={endTabDrag} onlostpointercapture={endTabDrag}
+              onclick={event => selectTab(event, tab.id)} ondblclick={() => { if (!suppressTabClick) rename(tab) }}>{tab.customTitle ?? paneTitle(tab)}</button>
+            <button class="rounded px-1 text-xs text-muted opacity-0 group-hover:opacity-100 focus:opacity-100" title="Subir pestaña" aria-label="Subir pestaña" onclick={() => moveTab(tab.id, -1)}><ArrowUp size={14} aria-hidden="true" /></button>
+            <button class="rounded px-1 text-xs text-muted opacity-0 group-hover:opacity-100 focus:opacity-100" title="Bajar pestaña" aria-label="Bajar pestaña" onclick={() => moveTab(tab.id, 1)}><ArrowDown size={14} aria-hidden="true" /></button>
+            <button class="rounded px-1 text-muted opacity-0 hover:text-content group-hover:opacity-100 focus:opacity-100" aria-label={`Cerrar ${tab.customTitle ?? paneTitle(tab)}`} onclick={() => closeTab(tab.id)}><X size={14} aria-hidden="true" /></button>
           </div>
-          {#if tab.exited}<p class="px-5 pb-2 text-xs text-muted">Proceso terminado</p>{/if}
+          {#if paneInfo[tab.focused]?.exited}<p class="px-5 pb-2 text-xs text-muted">Proceso terminado</p>{/if}
         </div>
       {/each}
     </div>
@@ -224,62 +380,145 @@
       <div class="max-h-48 overflow-auto border-t border-content/10 px-3 py-4">
         <h2 class="mb-2 px-2 text-[11px] font-medium uppercase tracking-widest text-muted">Espacios guardados</h2>
         {#each workspaceNames as name}
-          <button class="block w-full truncate rounded-lg px-2 py-2 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => openWorkspace(name)}>{name}</button>
+          <button class="flex w-full items-center gap-2 truncate rounded-lg px-2 py-2 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => openWorkspace(name)}><FolderOpen size={16} class="shrink-0" aria-hidden="true" /><span class="truncate">{name}</span></button>
         {/each}
       </div>
     {/if}
     <div class="border-t border-content/10 p-3">
-      <button class="w-full rounded-lg px-3 py-2.5 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => { view = 'appearance'; notice = '' }}>Apariencia</button>
-      {#if closedTabs.length > 0}<button class="w-full rounded-lg px-3 py-2 text-left text-xs text-muted hover:text-content" onclick={reopenTab}>Reabrir última pestaña</button>{/if}
+      <button class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => { view = 'appearance'; notice = '' }}><Palette size={17} aria-hidden="true" />Apariencia</button>
+      {#if closedTabs.length > 0}<button class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-muted hover:text-content" onclick={reopenTab}><RotateCcw size={15} aria-hidden="true" />Reabrir última pestaña</button>{/if}
       <div class="px-3 pt-3 text-[11px] text-muted">Weft Desktop · 0.1</div>
     </div>
   </aside>
 
   <main class="flex min-w-0 flex-1 flex-col">
-    <header class="flex h-16 shrink-0 items-center justify-between border-b border-content/10 px-6">
-      <div class="min-w-0 truncate font-medium">{view === 'appearance' ? 'Apariencia' : (current?.customTitle ?? current?.title ?? 'Terminal')}</div>
+    <header class="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-content/10 px-4 py-2">
+      <div class="min-w-0 truncate font-medium">{view === 'appearance' ? 'Apariencia' : (current ? current.customTitle ?? paneTitle(current) : 'Terminal')}{#if current && view === 'terminal' && spaceNames[current.space]}<span class="ml-2 text-xs text-muted">{spaceNames[current.space]}</span>{/if}</div>
       {#if view === 'terminal' && current}
-        <div class="flex items-center gap-2">
-          <button class="rounded-md border border-content/10 px-3 py-1.5 text-xs text-muted hover:text-content" onclick={() => { workspaceName = ''; savingWorkspace = true }}>Guardar espacio</button>
-        <button class="ml-4 rounded-md border border-content/10 px-3 py-1.5 text-xs text-muted hover:text-content" onclick={() => rename(current)}>Renombrar</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="rounded-md px-2 py-1.5 text-xs hover:text-accent" aria-pressed={tools === 'files'} onclick={() => toggleTools('files')}>Explorador</button>
+          <button class="rounded-md px-2 py-1.5 text-xs hover:text-accent" aria-pressed={tools === 'blocks'} onclick={() => toggleTools('blocks')}>Bloques</button>
+          <button class="rounded-md px-2 py-1.5 text-xs hover:text-accent" aria-pressed={tools === 'search'} onclick={() => toggleTools('search')}>Buscar</button>
+          <button class="rounded-md border border-content/10 p-2 hover:text-accent disabled:opacity-40" title="Dividir a la derecha" aria-label="Dividir a la derecha" disabled={paneBusy} onclick={() => changePane('SideBySide')}><Columns2 size={16} aria-hidden="true" /></button>
+          <button class="rounded-md border border-content/10 p-2 hover:text-accent disabled:opacity-40" title="Dividir abajo" aria-label="Dividir abajo" disabled={paneBusy} onclick={() => changePane('Stacked')}><Rows2 size={16} aria-hidden="true" /></button>
+          {#if 'Split' in current.layout}<button class="rounded-md border border-content/10 p-2 hover:text-accent disabled:opacity-40" title="Cerrar panel" aria-label="Cerrar panel" disabled={paneBusy} onclick={() => changePane()}><X size={16} aria-hidden="true" /></button>{/if}
+          <button class="inline-flex items-center gap-2 rounded-md border border-content/10 px-3 py-1.5 text-xs text-muted hover:text-content" onclick={() => { workspaceName = spaceNames[current.space] ?? ''; savingWorkspace = true }}><Save size={14} aria-hidden="true" />Guardar espacio</button>
+        <button class="inline-flex items-center gap-2 rounded-md border border-content/10 px-3 py-1.5 text-xs text-muted hover:text-content" onclick={() => rename(current)}><Pencil size={14} aria-hidden="true" />Renombrar</button>
         </div>
       {/if}
     </header>
-    {#if error}<div role="alert" class="border-b border-red-400/20 bg-red-400/10 px-6 py-3 text-red-400">{error}</div>{/if}
-    {#if notice}<div role="status" class="px-6 py-2 text-xs text-accent">{notice}</div>{/if}
+    {#if error}<div role="alert" class="flex items-start gap-2 border-b border-red-400/20 bg-red-400/10 px-6 py-3 text-red-400"><CircleAlert size={16} class="mt-0.5 shrink-0" aria-hidden="true" />{error}</div>{/if}
+    {#if notice}<div role="status" class="flex items-center gap-2 px-6 py-2 text-xs text-accent"><CircleCheck size={15} aria-hidden="true" />{notice}</div>{/if}
     {#if view === 'appearance'}
       <section class="mx-auto w-full max-w-3xl overflow-auto px-8 py-10">
         <h1 class="text-2xl font-semibold tracking-tight">Hazlo tuyo</h1>
         <p class="mt-2 text-muted">Colores y tipografía para tu espacio de trabajo.</p>
-        <fieldset class="mt-10"><legend class="mb-4 font-medium">Tema</legend>
-          <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {#each themes as option}
-              <button aria-pressed={themeName === option.name} class={['rounded-xl border p-3 text-left transition-colors', themeName === option.name ? 'border-accent' : 'border-content/10 hover:border-content/30']} onclick={() => themeName = option.name}>
-                <span class="mb-3 block rounded-md p-3 font-mono text-xs" style={`background:${option.surface};color:${option.text}`}><span style={`color:${option.accent}`}>~/weft</span><br />$ cargo run</span>
-                <span class="text-xs font-medium">{option.label}</span>
+        <fieldset class="mt-8">
+          <legend class="mb-4 flex items-center gap-2 font-medium"><Palette size={17} aria-hidden="true" />Temas</legend>
+          <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div class="relative min-w-40 flex-1">
+              <Search size={16} class="pointer-events-none absolute top-3 left-3 text-muted" aria-hidden="true" />
+              <input aria-label="Buscar temas" type="search" bind:value={themeQuery} placeholder="Buscar un tema…" class="w-full rounded-lg border border-content/15 bg-panel py-2.5 pr-3 pl-9 text-sm outline-accent placeholder:text-muted" />
+            </div>
+            <div role="group" aria-label="Filtrar temas" class="flex rounded-lg border border-content/10 p-1">
+              {#each [{ value: 'all', label: 'Todos' }, { value: 'dark', label: 'Oscuros' }, { value: 'light', label: 'Claros' }] as filter}
+                <button aria-pressed={themeKind === filter.value} class={['rounded-md px-3 py-1.5 text-xs', themeKind === filter.value ? 'bg-accent/15 text-accent' : 'text-muted hover:text-content']} onclick={() => themeKind = filter.value as typeof themeKind}>{filter.label}</button>
+              {/each}
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-3 lg:grid-cols-3">
+            {#each visibleThemes as option}
+              <button aria-label={option.label} aria-pressed={themeName === option.name} class={['rounded-xl border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent', themeName === option.name ? 'border-accent bg-accent/5' : 'border-content/10 hover:border-content/30']} onclick={() => appearance.terminal.theme = option.name}>
+                <span class="mb-3 block rounded-md p-3 font-mono text-[11px] leading-relaxed" style={`background:${option.surface};color:${option.text}`}>
+                  <span style={`color:${option.accent}`}>~/weft</span><span style={`color:${option.muted}`}>{' $ '}</span>git status<br />
+                  <span style={`color:${option.ansi[2]}`}>working tree clean</span>
+                  <span class="mt-3 flex gap-1" aria-hidden="true">{#each option.ansi.slice(1, 7) as color}<span class="h-1.5 flex-1 rounded-sm" style:background={color}></span>{/each}</span>
+                </span>
+                <span class="flex items-center justify-between gap-2"><span class="text-xs font-medium">{option.label}</span>{#if themeName === option.name}<Check size={15} class="text-accent" aria-hidden="true" />{/if}</span>
               </button>
             {/each}
           </div>
+          {#if visibleThemes.length === 0}<p role="status" class="py-6 text-sm text-muted">Ningún tema coincide con la búsqueda.</p>{/if}
         </fieldset>
         <div class="mt-8 flex items-center justify-between gap-6 border-y border-content/10 py-6">
-          <label for="font" class="font-medium">Tamaño de letra</label>
-          <div class="flex items-center gap-4"><input id="font" type="range" min="8" max="48" bind:value={fontSize} class="w-32 accent-accent" /><output for="font" class="w-12 text-right text-muted tabular-nums">{fontSize} px</output></div>
+          <label for="font" class="flex items-center gap-2 font-medium"><Type size={17} aria-hidden="true" />Tamaño de letra</label>
+          <div class="flex items-center gap-4"><input id="font" type="range" min="8" max="48" bind:value={appearance.terminal.font_size} class="w-32 accent-accent" /><output for="font" class="w-12 text-right text-muted tabular-nums">{fontSize} px</output></div>
         </div>
-        <div class="mt-6 overflow-auto rounded-xl border border-content/10 bg-panel p-6 font-mono leading-relaxed" style:font-size={`${fontSize}px`}><span class="text-accent">~/projects</span><span class="text-muted">{' $ '}</span>cargo test<br /><span class="text-muted">Vista previa tipográfica</span></div>
-        <div class="mt-8 flex justify-end gap-3"><button class="rounded-lg px-4 py-2 text-muted hover:bg-content/5" onclick={cancelAppearance}>Cancelar</button><button disabled={!desktop} class="rounded-lg bg-accent px-5 py-2 font-medium text-surface disabled:opacity-40" onclick={saveAppearance}>Guardar cambios</button></div>
+        <div class="mt-5 grid gap-4 sm:grid-cols-3">
+          <label class="grid gap-2">Familia monoespaciada
+            <input class="rounded-md border border-content/15 bg-panel p-2" placeholder="Fuente del sistema" maxlength="80" bind:value={appearance.desktop.font_family} />
+          </label>
+          <label class="grid gap-2">Cursor
+            <select class="rounded-md border border-content/15 bg-panel p-2" bind:value={appearance.desktop.cursor}>
+              <option value="underline">Subrayado</option><option value="bar">Barra</option><option value="block">Bloque</option>
+            </select>
+          </label>
+          <label class="grid gap-2">Densidad
+            <select class="rounded-md border border-content/15 bg-panel p-2" bind:value={appearance.desktop.density}>
+              <option value="compact">Compacta</option><option value="normal">Normal</option><option value="comfortable">Amplia</option>
+            </select>
+          </label>
+        </div>
+        <div class="mt-6 overflow-auto rounded-xl border border-content/10 bg-panel" aria-label="Vista previa del terminal"
+          style:font-size={`${fontSize}px`} style:font-family={terminalFont(appearance.desktop.font_family)}
+          style:line-height={spacing[appearance.desktop.density].height} style:padding={`${spacing[appearance.desktop.density].padding}px`}>
+          <span class="text-accent">~/projects</span><span class="text-muted">{' $ '}</span>cargo test<br />
+          <span style:color={`${theme.ansi[2]}`}>ok</span><br />
+          <span class="text-muted">{'$ '}</span><span aria-hidden="true" class={['inline-block w-[1ch] border-accent align-middle',
+            appearance.desktop.cursor === 'block' ? 'h-[1em] bg-accent/60' : appearance.desktop.cursor === 'bar' ? 'h-[1em] border-l-2' : 'h-[1em] border-b-2']}></span>
+        </div>
+        <fieldset class="mt-8 grid gap-3">
+          <legend class="mb-3 font-medium">Atajos</legend>
+          {#each shortcutEntries as [action, label]}
+            <label class="flex items-center justify-between gap-4">{label}
+              <span class="flex items-center gap-2 text-muted">Ctrl / Cmd + Shift
+                <select class="rounded-md border border-content/15 bg-panel p-2 text-content" bind:value={appearance.desktop.shortcuts[action]}>
+                  {#each shortcutKeys as code}<option value={code}>{shortcutKeyLabel(code)}</option>{/each}
+                </select>
+              </span>
+            </label>
+          {/each}
+          {#if shortcutConflict}<p role="alert" class="text-red-400">Cada acción debe tener un atajo distinto.</p>{/if}
+        </fieldset>
+        <div class="mt-8 flex flex-wrap justify-between gap-3">
+          <div class="flex flex-wrap gap-3">
+            <button class="rounded-lg px-3 py-2 text-muted hover:bg-content/5 disabled:opacity-40" disabled={!desktop} onclick={() => openTransfer('import')}>Importar TOML</button>
+            <button class="rounded-lg px-3 py-2 text-muted hover:bg-content/5 disabled:opacity-40" disabled={!desktop || shortcutConflict} onclick={() => openTransfer('export')}>Exportar TOML</button>
+          </div>
+          <div class="flex gap-3">
+            <button class="rounded-lg px-4 py-2 text-muted hover:bg-content/5" disabled={savingAppearance} onclick={cancelAppearance}>Cancelar</button>
+            <button disabled={!desktop || shortcutConflict || savingAppearance} class="inline-flex items-center gap-2 rounded-lg bg-accent px-5 py-2 font-medium text-surface disabled:opacity-40" onclick={saveAppearance}><Save size={16} aria-hidden="true" />Guardar cambios</button>
+          </div>
+        </div>
       </section>
-    {:else if active !== null}
-      <div class="min-h-0 flex-1 p-3">
-        {#key active}
-          {@const sessionId = active}
-          <Terminal id={sessionId} {fontSize} background={theme.surface} foreground={theme.text} onTitle={title => updateTitle(sessionId, title)} onExit={() => tabs = tabs.map(tab => tab.id === sessionId ? { ...tab, exited: true } : tab)} />
+    {:else if current}
+      <div class="relative flex min-h-0 flex-1 overflow-hidden">
+      <div class="min-h-0 min-w-0 flex-1 overflow-hidden p-3">
+        {#key current.id}
+          {@const tab = current}
+          {#snippet pane(id: number)}
+            <div class={['h-full min-h-0 min-w-0 overflow-hidden border', tab.focused === id ? 'border-accent/50' : 'border-transparent']}>
+              <Terminal {id} {fontSize} {themeName} background={theme.surface} foreground={theme.text}
+                fontFamily={appearance.desktop.font_family} cursor={appearance.desktop.cursor} density={appearance.desktop.density}
+                focused={tab.focused === id} focusRequest={terminalFocus} onFocus={() => focusPane(tab.id, id)}
+                onTitle={title => updatePane(id, { title: title || 'Terminal' })}
+                onExit={() => updatePane(id, { exited: true })} />
+            </div>
+          {/snippet}
+          <PaneTree layout={tab.layout} {pane} update={layout => { if (!paneBusy) tab.layout = layout }} />
         {/key}
+      </div>
+      {#if tools}
+        {#key current.space}
+          <ProjectTools mode={tools} focused={current.focused} roots={workspaceRoots} focusRequest={toolsFocus} onClose={closeTools} onPane={showPane} onMode={mode => tools = mode} />
+        {/key}
+      {/if}
       </div>
     {:else}
       <section class="flex flex-1 items-center justify-center p-8"><div class="max-w-sm">
         <h1 class="text-2xl font-semibold">Tu espacio, listo para trabajar</h1>
         <p class="mt-3 leading-relaxed text-muted">{desktop ? 'Abre una terminal para empezar una sesión con tu shell.' : 'Abre Weft mediante Tauri para conectar esta interfaz con el motor Rust.'}</p>
-        <button disabled={!desktop || creating} class="mt-6 rounded-lg bg-accent px-5 py-2.5 font-medium text-surface disabled:opacity-40" onclick={addTab}>{creating ? 'Abriendo…' : 'Nueva terminal'}</button>
+        <button disabled={!desktop || creating} class="mt-6 inline-flex items-center gap-2 rounded-lg bg-accent px-5 py-2.5 font-medium text-surface disabled:opacity-40" onclick={addTab}><Plus size={17} aria-hidden="true" />{creating ? 'Abriendo…' : 'Nueva terminal'}</button>
       </div></section>
     {/if}
   </main>
@@ -288,7 +527,7 @@
       <form class="w-full max-w-md rounded-2xl border border-content/15 bg-panel p-6" onsubmit={saveWorkspace}>
         <label for="workspace-name" class="text-lg font-semibold">Guardar espacio</label>
         <input id="workspace-name" required bind:value={workspaceName} maxlength="80" class="mt-4 w-full rounded-lg border border-content/20 bg-surface px-3 py-2 outline-accent" />
-        <p class="mt-2 text-xs text-muted">Guarda las pestañas, sus nombres y directorios. Un nombre existente actualiza ese espacio.</p>
+        <p class="mt-2 text-xs text-muted">Guarda las pestañas de este espacio, sus divisiones y directorios. Un nombre existente actualiza ese espacio.</p>
         <div class="mt-6 flex justify-end gap-3"><button type="button" class="px-3 py-2 text-muted" onclick={() => savingWorkspace = false}>Cancelar</button><button class="rounded-lg bg-accent px-4 py-2 text-surface">Guardar</button></div>
       </form>
     </dialog>
@@ -300,6 +539,38 @@
         <input id="tab-name" bind:value={newName} maxlength="128" class="mt-4 w-full rounded-lg border border-content/20 bg-surface px-3 py-2 outline-accent" />
         <p class="mt-2 text-xs text-muted">Un nombre vacío recupera el título del shell.</p>
         <div class="mt-6 flex justify-end gap-3"><button type="button" class="px-3 py-2 text-muted" onclick={() => renaming = null}>Cancelar</button><button class="rounded-lg bg-accent px-4 py-2 text-surface">Guardar</button></div>
+      </form>
+    </dialog>
+  {/if}
+  {#if transfer}
+    <dialog use:openDialog class="m-auto w-full max-w-lg rounded-2xl bg-panel p-0 text-content backdrop:bg-black/50" oncancel={() => transfer = null}>
+      <form class="grid gap-4 rounded-2xl border border-content/15 p-6" onsubmit={importAppearance}>
+        <label for="appearance-toml" class="text-lg font-semibold">{transfer === 'import' ? 'Importar apariencia' : 'Exportar apariencia'}</label>
+        <textarea id="appearance-toml" class="min-h-48 resize-y rounded-md border border-content/15 bg-surface p-3 font-mono"
+          placeholder="Pega el TOML" bind:value={transferText} readonly={transfer === 'export'} required></textarea>
+        {#if transfer === 'import'}
+          <label class="grid gap-2 text-muted">O selecciona un archivo TOML
+            <input type="file" accept=".toml,text/plain" onchange={async event => {
+              const file = event.currentTarget.files?.[0]
+              if (!file) return
+              if (file.size > 64 * 1024) { transferError = 'El archivo supera los 64 KiB.'; return }
+              try { transferText = await file.text(); transferError = '' }
+              catch (reason) { transferError = String(reason) }
+            }} />
+          </label>
+        {/if}
+        {#if transferError}<p role="alert" class="text-red-400">{transferError}</p>{/if}
+        <div class="flex justify-end gap-3">
+          <button type="button" class="rounded-md px-3 py-2" onclick={() => transfer = null}>Cerrar</button>
+          {#if transfer === 'import'}
+            <button class="rounded-md bg-accent px-3 py-2 text-surface">Cargar vista previa</button>
+          {:else if transferText}
+            <button type="button" class="rounded-md bg-accent px-3 py-2 text-surface" onclick={async () => {
+              try { await navigator.clipboard.writeText(transferText); transfer = null; notice = 'TOML copiado' }
+              catch (reason) { transferError = String(reason) }
+            }}>Copiar TOML</button>
+          {/if}
+        </div>
       </form>
     </dialog>
   {/if}

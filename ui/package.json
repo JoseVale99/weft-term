@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "desktop": "tauri",
-    "test": "node --experimental-strip-types src/lib/desktop.test.ts"
+    "test": "node --experimental-strip-types src/lib/desktop.test.ts && node --experimental-strip-types src/lib/themes.test.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
