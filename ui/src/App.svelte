@@ -3,18 +3,20 @@
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import Terminal from './lib/Terminal.svelte'
   import ProjectTools from './lib/ProjectTools.svelte'
+  import Assistant from './lib/Assistant.svelte'
+  import Usage from './lib/Usage.svelte'
   import { defaultAppearance, shortcutAction, shortcutKeys, shortcutLabels, shortcutKeyLabel, spacing, terminalFont, type Appearance, type Shortcut } from './lib/appearance'
   import PaneTree from './lib/PaneTree.svelte'
   import { moveWithinGroup, panes, type Layout, type Orientation } from './lib/layout'
   import { themes, filterThemes } from './lib/themes'
-  import { SquareTerminal, Plus, Pin, ArrowUp, ArrowDown, X, FolderOpen, Palette, RotateCcw, Save, Pencil, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Rows2 } from '@lucide/svelte'
+  import { SquareTerminal, Plus, Pin, ArrowUp, ArrowDown, X, FolderOpen, Palette, RotateCcw, Save, Pencil, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Rows2, Bot, ChartPie } from '@lucide/svelte'
   import { createTerminal } from './lib/desktop'
 
   type OpenedTab = { id: number; custom_title: string | null; pinned: boolean; layout: Layout; focused: number }
   type Tab = { id: number; title: string; customTitle: string | null; pinned: boolean; space: number; layout: Layout; focused: number }
   let tabs = $state<Tab[]>([])
   let active = $state<number | null>(null)
-  let view = $state<'terminal' | 'appearance'>('terminal')
+  let view = $state<'terminal' | 'appearance' | 'assistant' | 'usage'>('terminal')
   let appearance = $state<Appearance>(structuredClone(defaultAppearance))
   let savedAppearance = structuredClone(defaultAppearance)
   let transfer = $state<'import' | 'export' | null>(null)
@@ -254,6 +256,30 @@
   }
 
   let terminalFocus = $state(0)
+  let assistantProject = $state<string | null>(null)
+  let assistantTerminal = $state<number | null>(null)
+  let assistantRecent = $state<string[]>([])
+
+  async function openAssistant() {
+    view = 'assistant'
+    notice = ''
+    const tab = current
+    if (!tab || !desktop) return
+    assistantTerminal = tab.focused
+    assistantRecent = []
+    assistantProject = null
+    try {
+      const roots = await invoke<{ id: number; root: string }[]>('project_roots', { ids: workspacePanes })
+      assistantProject = roots[0]?.root ?? null
+      const blocks = await invoke<{ command: string }[]>('terminal_blocks', { ids: [tab.focused], query: '' })
+      assistantRecent = blocks.map(block => block.command).filter(Boolean).slice(0, 100)
+    } catch (reason) { error = String(reason) }
+  }
+
+  function openUsage() {
+    view = 'usage'
+    notice = ''
+  }
 
   async function refreshWorkspaces() {
     try { workspaceNames = await invoke<string[]>('workspace_list') }
@@ -387,13 +413,17 @@
     <div class="border-t border-content/10 p-3">
       <button class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => { view = 'appearance'; notice = '' }}><Palette size={17} aria-hidden="true" />Apariencia</button>
       {#if closedTabs.length > 0}<button class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-muted hover:text-content" onclick={reopenTab}><RotateCcw size={15} aria-hidden="true" />Reabrir última pestaña</button>{/if}
+      <div class="mt-1 border-t border-content/10 p-3">
+      <button class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => void openAssistant()}><Bot size={17} aria-hidden="true" />Asistente</button>
+      <button class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-muted hover:bg-content/5 hover:text-content" onclick={openUsage}><ChartPie size={17} aria-hidden="true" />Consumo de IA</button>
+      </div>
       <div class="px-3 pt-3 text-[11px] text-muted">Weft Desktop · 0.1</div>
     </div>
   </aside>
 
   <main class="flex min-w-0 flex-1 flex-col">
     <header class="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-content/10 px-4 py-2">
-      <div class="min-w-0 truncate font-medium">{view === 'appearance' ? 'Apariencia' : (current ? current.customTitle ?? paneTitle(current) : 'Terminal')}{#if current && view === 'terminal' && spaceNames[current.space]}<span class="ml-2 text-xs text-muted">{spaceNames[current.space]}</span>{/if}</div>
+      <div class="min-w-0 truncate font-medium">{view === 'appearance' ? 'Apariencia' : view === 'assistant' ? 'Asistente' : view === 'usage' ? 'Consumo de IA' : (current ? current.customTitle ?? paneTitle(current) : 'Terminal')}{#if current && view === 'terminal' && spaceNames[current.space]}<span class="ml-2 text-xs text-muted">{spaceNames[current.space]}</span>{/if}</div>
       {#if view === 'terminal' && current}
         <div class="flex flex-wrap items-center gap-2">
           <button class="rounded-md px-2 py-1.5 text-xs hover:text-accent" aria-pressed={tools === 'files'} onclick={() => toggleTools('files')}>Explorador</button>
@@ -491,6 +521,12 @@
           </div>
         </div>
       </section>
+    {:else if view === 'assistant'}
+      <div class="min-h-0 flex-1 overflow-hidden">
+        <Assistant project={assistantProject} terminal={assistantTerminal} recent={assistantRecent} />
+      </div>
+    {:else if view === 'usage'}
+      <Usage />
     {:else if current}
       <div class="relative flex min-h-0 flex-1 overflow-hidden">
       <div class="min-h-0 min-w-0 flex-1 overflow-hidden p-3">
