@@ -162,6 +162,84 @@ pub struct ProjectRoot {
     root: String,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct GitContext {
+    branch: String,
+    dirty: bool,
+}
+
+fn parse_git_context(status: &str) -> Option<GitContext> {
+    let mut branch = None;
+    let mut detached = None;
+    let mut dirty = false;
+    for line in status.split('\0') {
+        if let Some(head) = line.strip_prefix("# branch.head ") {
+            branch = Some(head);
+        } else if let Some(oid) = line.strip_prefix("# branch.oid ") {
+            detached = oid.get(..7);
+        } else if !line.is_empty() && !line.starts_with('#') {
+            dirty = true;
+        }
+    }
+    let branch = match branch? {
+        "(detached)" => format!("HEAD {}", detached?),
+        head => head.to_owned(),
+    };
+    Some(GitContext { branch, dirty })
+}
+
+#[tauri::command]
+pub async fn project_git_context(
+    state: tauri::State<'_, Arc<DesktopSessions>>,
+    id: u64,
+) -> Result<Option<GitContext>, String> {
+    let sessions = Arc::clone(state.inner());
+    crate::background(move || {
+        let Some(cwd) = sessions.cwd(id)? else {
+            return Ok(None);
+        };
+        // A passive status check must avoid optional writes and repository hooks.
+        let output = platform::git()
+            .args([
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--no-ahead-behind",
+                "--no-renames",
+                "--untracked-files=normal",
+                "--ignore-submodules=all",
+            ])
+            .current_dir(cwd)
+            .output();
+        Ok(output
+            .ok()
+            .filter(|result| result.status.success())
+            .and_then(|result| parse_git_context(&String::from_utf8_lossy(&result.stdout))))
+    })
+    .await
+}
+
+mod platform {
+    use std::process::Command;
+
+    pub(super) fn git() -> Command {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new("git");
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+            command
+        }
+        #[cfg(not(windows))]
+        Command::new("git")
+    }
+}
+
 #[tauri::command]
 pub async fn project_roots(
     state: tauri::State<'_, Arc<DesktopSessions>>,
@@ -227,6 +305,25 @@ pub async fn terminal_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_context_distinguishes_clean_dirty_and_detached_heads() {
+        assert_eq!(
+            parse_git_context("# branch.oid (initial)\0# branch.head main\0"),
+            Some(GitContext {
+                branch: "main".into(),
+                dirty: false
+            })
+        );
+        assert_eq!(
+            parse_git_context("# branch.oid 0123456789\0# branch.head (detached)\0? new file\0"),
+            Some(GitContext {
+                branch: "HEAD 0123456".into(),
+                dirty: true
+            })
+        );
+        assert_eq!(parse_git_context(""), None);
+    }
 
     #[test]
     fn project_browsing_search_and_preview_stay_in_the_starting_directory() {
