@@ -1,25 +1,41 @@
 <script lang="ts">
+  import { spacing, terminalFont, type Appearance } from './appearance'
+  import { untrack } from 'svelte'
   import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, type CellPoint, type Snapshot } from './desktop'
 
   let {
     id,
     fontSize = 15,
+    fontFamily = '',
+    cursor = 'underline',
+    density = 'normal',
+    themeName = 'weft-dark',
     background = '#12151a',
     foreground = '#d6d9e0',
+    focused = true,
+    focusRequest = 0,
+    onFocus,
     onTitle,
     onExit,
   }: {
     id: number
     fontSize?: number
+    fontFamily?: string
+    cursor?: Appearance['desktop']['cursor']
+    density?: Appearance['desktop']['density']
+    themeName?: string
     background?: string
     foreground?: string
+    focused?: boolean
+    focusRequest?: number
+    onFocus?: () => void
     onTitle?: (title: string) => void
     onExit?: () => void
   } = $props()
 
   let container: HTMLDivElement
   let canvas: HTMLCanvasElement
-  let input: HTMLTextAreaElement
+  let input = $state<HTMLTextAreaElement>()
   let error = $state('')
   let screenText = $state('')
   let scrollLabel = $state(0)
@@ -34,7 +50,6 @@
   let snapshot: Snapshot | null = null
   let inputQueue: Promise<void> = Promise.resolve()
   let wake = () => {}
-  const padding = 12
 
   function write(text: string) {
     if (!text) return
@@ -56,12 +71,30 @@
     catch (reason) { if (target === id) error = `No se pudo copiar: ${String(reason)}` }
   }
 
+  async function pasteClipboard() {
+    const target = id
+    try {
+      const text = await navigator.clipboard.readText()
+      if (target === id && document.activeElement === input) {
+        write(encodeTerminalPaste(text, snapshot?.bracketed_paste ?? false))
+      }
+    } catch (reason) {
+      if (target === id) error = `No se pudo pegar: ${String(reason)}`
+    }
+  }
+
   function keydown(event: KeyboardEvent) {
     if (composing || event.isComposing || event.getModifierState('AltGraph')) return
-    if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'c') {
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyC') {
       event.preventDefault()
       event.stopPropagation()
       void copySelection()
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyV') {
+      event.preventDefault()
+      event.stopPropagation()
+      void pasteClipboard()
       return
     }
     if (event.shiftKey && ['PageUp', 'PageDown'].includes(event.key)) {
@@ -100,8 +133,16 @@
   }
 
   $effect(() => {
+    if (focused && focusRequest >= 0) input?.focus({ preventScroll: true })
+  })
+
+  $effect(() => {
     const target = id
     const size = Math.max(8, Math.min(48, fontSize))
+    const selectedTheme = themeName
+    const font = terminalFont(fontFamily)
+    const cursorShape = cursor
+    const { padding, height: heightRatio } = spacing[density]
     const defaultBackground = background
     const defaultForeground = foreground
     if (!container || !canvas) return
@@ -118,7 +159,8 @@
     let exited = false
     let title: string | undefined
     let cellWidth = size * 0.6
-    const lineHeight = Math.ceil(size * 1.45)
+    const lineHeight = Math.ceil(size * heightRatio)
+    const baseline = Math.round((lineHeight - size) / 2 + size * 0.82)
     let desiredSize: { cols: number; rows: number } | null = null
     let appliedSize = ''
     let resizing = false
@@ -133,7 +175,8 @@
       scrollLabel = 0
       screenText = ''
       composing = false
-      if (input) input.value = ''
+      const field = untrack(() => input)
+      if (field) field.value = ''
     }
     error = ''
 
@@ -168,17 +211,21 @@
           const x = padding + column * cellWidth
           const y = padding + row * lineHeight
           const span = cell.wide === 2 ? 2 : 1
-          context.fillStyle = rgb(cell.bg, defaultBackground)
-          context.fillRect(x, y, cellWidth * span, lineHeight)
-          context.save()
-          context.beginPath()
-          context.rect(x, y, cellWidth * span, lineHeight)
-          context.clip()
-          context.fillStyle = rgb(cell.fg, defaultForeground)
-          context.font = `${cell.italic ? 'italic ' : ''}${cell.bold ? 'bold ' : ''}${size}px ui-monospace, "DejaVu Sans Mono", monospace`
-          context.fillText(cell.text, x, y + size)
-          if (cell.underline) context.fillRect(x, y + size + 2, cellWidth * span, 1)
-          context.restore()
+          if (cell.bg) {
+            context.fillStyle = rgb(cell.bg, defaultBackground)
+            context.fillRect(x, y, cellWidth * span, lineHeight)
+          }
+          if (cell.text.trim() || cell.underline) {
+            context.save()
+            context.beginPath()
+            context.rect(x, y, cellWidth * span, lineHeight)
+            context.clip()
+            context.fillStyle = rgb(cell.fg, defaultForeground)
+            context.font = `${cell.italic ? 'italic ' : ''}${cell.bold ? 'bold ' : ''}${size}px ${font}`
+            context.fillText(cell.text, x, y + baseline)
+            if (cell.underline) context.fillRect(x, y + baseline + 2, cellWidth * span, 1)
+            context.restore()
+          }
           const index = row * view.cols + column
           if (selection && index < selectionEnd && index + span > selectionStart) {
             context.fillStyle = defaultForeground
@@ -193,7 +240,11 @@
         const y = padding + snapshot.cursor.y * lineHeight
         context.fillStyle = defaultForeground
         context.globalAlpha = document.activeElement === input ? 0.8 : 0.35
-        context.fillRect(x, y + lineHeight - 2, cellWidth, 2)
+        if (cursorShape === 'bar') context.fillRect(x, y, 2, lineHeight)
+        else if (cursorShape === 'block') {
+          context.globalAlpha *= 0.48
+          context.fillRect(x, y, cellWidth, lineHeight)
+        } else context.fillRect(x, y + lineHeight - 2, cellWidth, 2)
         context.globalAlpha = 1
         if (input) {
           input.style.left = `${Math.max(padding, Math.min(x, width - padding))}px`
@@ -229,7 +280,7 @@
       width = bounds.width
       height = bounds.height
       if (width <= 0 || height <= 0) return
-      context.font = `${size}px ui-monospace, "DejaVu Sans Mono", monospace`
+      context.font = `${size}px ${font}`
       cellWidth = context.measureText('M').width || size * 0.6
       desiredSize = {
         cols: Math.max(2, Math.min(300, Math.floor((width - padding * 2) / cellWidth))),
@@ -247,7 +298,7 @@
       try {
         const epoch = viewEpoch
         const requestedScroll = scrollOffset
-        const next = await snapshotTerminal(target, revision, requestedScroll)
+        const next = await snapshotTerminal(target, revision, requestedScroll, selectedTheme)
         if (!active || target !== id) return
         if (epoch !== viewEpoch) {
           wakeRequested = true
@@ -279,6 +330,7 @@
       void poll()
     }
     clearSelection = () => {
+      if (!selection && !frozen) return
       selection = null
       frozen = null
       hasSelection = false
@@ -296,7 +348,7 @@
       wake()
     }
     scrollBy = (rows) => setScroll(scrollOffset + rows)
-    returnLive = () => { clearSelection(); setScroll(0) }
+    returnLive = () => setScroll(0)
 
     function point(event: PointerEvent): CellPoint {
       const bounds = canvas.getBoundingClientRect()
@@ -349,12 +401,12 @@
     const observer = new ResizeObserver(measure)
     observer.observe(container)
     window.addEventListener('resize', measure)
-    input?.addEventListener('focus', draw)
-    input?.addEventListener('blur', draw)
+    const field = input
+    field?.addEventListener('focus', draw)
+    field?.addEventListener('blur', draw)
     measure()
     void document.fonts.ready.then(() => { if (active) measure() })
     void poll()
-    input?.focus({ preventScroll: true })
     return () => {
       active = false
       wake = () => {}
@@ -369,8 +421,8 @@
       if (timer) clearTimeout(timer)
       observer.disconnect()
       window.removeEventListener('resize', measure)
-      input?.removeEventListener('focus', draw)
-      input?.removeEventListener('blur', draw)
+      field?.removeEventListener('focus', draw)
+      field?.removeEventListener('blur', draw)
     }
   })
 </script>
@@ -383,6 +435,7 @@
     aria-label="Entrada del terminal"
     aria-describedby={`terminal-help-${id}`}
     autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false}
+    onfocus={onFocus}
     onkeydown={keydown}
     oninput={(event) => { if (!(event instanceof InputEvent) || !event.isComposing) commitInput() }}
     oncompositionstart={() => { composing = true }}

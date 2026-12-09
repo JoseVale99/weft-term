@@ -26,14 +26,14 @@ export interface Snapshot {
   bracketed_paste?: boolean
 }
 
-export const createTerminal = (cols: number, rows: number, cwd?: string | null) =>
-  invoke<number>('terminal_create', { cols, rows, cwd: cwd ?? null })
+export const createTerminal = (cols: number, rows: number, parent?: number) =>
+  invoke<number>('terminal_create', { cols, rows, parent: parent ?? null })
 export const inputTerminal = (id: number, text: string) =>
   invoke<void>('terminal_input', { id, text })
 export const resizeTerminal = (id: number, cols: number, rows: number) =>
   invoke<void>('terminal_resize', { id, cols, rows })
-export const snapshotTerminal = (id: number, revision: number | null, scroll = 0) =>
-  invoke<Snapshot | null>('terminal_snapshot', { id, revision, scroll })
+export const snapshotTerminal = (id: number, revision: number | null, scroll = 0, theme = 'weft-dark') =>
+  invoke<Snapshot | null>('terminal_snapshot', { id, revision, scroll, theme })
 export const closeTerminal = (id: number) => invoke<void>('terminal_close', { id })
 
 export interface TerminalKey {
