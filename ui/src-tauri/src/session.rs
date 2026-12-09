@@ -801,8 +801,11 @@ mod tests {
             .flat_map(|line| line.iter())
             .map(|cell| cell.text.as_str())
             .collect();
+        // BSD od (macOS) pads hex bytes with more spaces than GNU od, so the
+        // check ignores whitespace instead of matching one exact layout.
+        let hex: String = text.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(
-            text.contains("1b 5b 31 3b 31 52"),
+            hex.contains("1b5b313b3152"),
             "device status response missing: {text}"
         );
         sessions.close(reply).expect("close reply session");
