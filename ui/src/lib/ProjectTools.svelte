@@ -131,7 +131,7 @@
   }
 </script>
 
-<aside aria-label={titles[mode]} class="flex w-80 shrink-0 flex-col border-l border-content/10 bg-panel max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:max-w-full">
+<aside data-wide={mode !== 'files' || file !== null} aria-label={titles[mode]} class="flex w-64 shrink-0 data-[wide=true]:w-80 flex-col border-l border-content/10 bg-panel max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:max-w-full">
   <header class="flex items-center justify-between gap-2 border-b border-content/10 p-3">
     <h2 class="font-medium">{titles[mode]}</h2>
     <div class="flex gap-1">
@@ -152,7 +152,7 @@
       <div class="flex min-w-0 items-center gap-2">
         <button class="rounded p-1.5 hover:bg-content/10 disabled:opacity-40" aria-label="Subir a la carpeta superior"
           disabled={!directory} onclick={() => { directory = directory.replace(/(^|[\\/])[^\\/]+$/, ''); file = null }}><ArrowUp size={15} aria-hidden="true" /></button>
-        <span class="truncate text-xs text-muted" title={available?.root}>{directory || available?.root}</span>
+        <span class="truncate font-mono text-xs text-muted" title={directory || available?.root}>{directory || available?.root}</span>
       </div>
     </div>
   {:else}
@@ -183,7 +183,7 @@
           <h3 class="truncate font-medium" title={listing.root}>Archivos · {listing.root}</h3>
         {/if}
         {#each listing.entries as entry (entry.path)}
-          <button class="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-content/5"
+          <button class={['flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono hover:bg-content/5', entry.directory && 'font-semibold', file?.root === listing.id && file?.path === entry.path && 'bg-accent/15 text-accent']}
             title={entry.path} onclick={() => openEntry(listing.id, entry)}>
             {#if entry.directory}<Folder size={15} class="shrink-0 text-accent" aria-hidden="true" />
             {:else}<FileText size={15} class="shrink-0 text-muted" aria-hidden="true" />{/if}
@@ -198,10 +198,10 @@
       <details class="rounded-md border border-content/10 bg-surface">
         <summary class="cursor-pointer px-3 py-2 break-words">
           <span class="font-mono text-xs">{block.command || 'Comando sin nombre'}</span>
-          <span class={['block text-xs', block.exit_code ? 'text-red-400' : 'text-muted']}>{status(block)}</span>
+          <span class={['block text-xs', block.interrupted || block.exit_code ? 'text-red-400' : block.exit_code === 0 ? 'text-accent' : 'text-muted']}>{status(block)}</span>
         </summary>
         <div class="grid gap-2 border-t border-content/10 p-2">
-          {#if block.cwd}<p class="text-xs break-words text-muted">{block.cwd}</p>{/if}
+          {#if block.cwd}<p class="font-mono text-xs break-words text-muted">{block.cwd}</p>{/if}
           {#if block.output}<pre class="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap break-words">{block.output}</pre>{/if}
           <div class="flex flex-wrap gap-2 text-xs">
             {#if block.command}<button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => copy(block.command)}>Copiar comando</button>{/if}
