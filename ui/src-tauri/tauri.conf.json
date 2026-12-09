@@ -10,19 +10,24 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{
-      "label": "main",
-      "title": "Weft",
-      "width": 1280,
-      "height": 800,
-      "minWidth": 640,
-      "minHeight": 400
-    }],
+    "windows": [
+      {
+        "label": "main",
+        "title": "Weft",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 640,
+        "minHeight": 400
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; font-src 'self' data:"
     }
   },
   "bundle": {
-    "active": false
+    "active": false,
+    "icon": [
+      "icons/128x128.png"
+    ]
   }
 }
