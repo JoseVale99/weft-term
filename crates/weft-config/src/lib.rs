@@ -216,7 +216,7 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Desktop {
-    /// Follow the WebView system light/dark preference.
+    /// Follow the `WebView` system light/dark preference.
     pub follow_system_theme: bool,
     /// Preferred monospace font family, with platform fallback.
     pub font_family: String,
