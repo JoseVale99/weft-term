@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { themes, filterThemes, resolveTheme } from './themes.ts'
+import { themes, createCustomTheme, customPreset, filterThemes, resolveTheme, terminalPalette } from './themes.ts'
 
 function luminance(hex: string): number {
   const values = [1, 3, 5].map(offset => {
@@ -49,4 +49,16 @@ test('system theme keeps a matching preset and falls back when the mode changes'
   assert.equal(resolveTheme('weft-ocean', true, true).name, 'weft-ocean')
   assert.equal(resolveTheme('weft-ocean', true, false).name, 'weft-light')
   assert.equal(resolveTheme('weft-ocean', false, false).name, 'weft-ocean')
+})
+
+test('custom themes keep their ANSI colors and participate in system mode and the gallery', () => {
+  const custom = createCustomTheme('Prueba violeta', resolveTheme('weft-dark', false, true))
+  custom.normal.red = '#DE0021'
+  const preset = customPreset(custom)
+  const catalog = [...themes, preset]
+  assert.deepEqual(terminalPalette(preset).ansi[1], [222, 0, 33])
+  assert.equal(filterThemes('violeta', 'dark', catalog)[0]?.name, custom.name)
+  assert.equal(resolveTheme(custom.name, true, true, catalog), preset)
+  assert.equal(resolveTheme(custom.name, true, false, catalog).name, 'weft-light')
+  assert.equal(resolveTheme(custom.name, false, false, catalog), preset)
 })
