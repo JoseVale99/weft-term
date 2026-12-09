@@ -1,1 +1,10 @@
 @import "tailwindcss";
+
+@theme inline {
+  --color-surface: var(--weft-surface);
+  --color-panel: var(--weft-panel);
+  --color-content: var(--weft-text);
+  --color-muted: var(--weft-muted);
+  --color-accent: var(--weft-accent);
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
