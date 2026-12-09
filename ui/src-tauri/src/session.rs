@@ -2,37 +2,17 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::themes::{self, Palette};
 use serde::Serialize;
 use weft_term::{Cell, Color, Session, Terminal, Wide};
 
 const INPUT_LIMIT: usize = 64 * 1024;
 const INPUT_QUEUE_CAPACITY: usize = 16;
-const DEFAULT_FG: [u8; 3] = [214, 217, 224];
-const DEFAULT_BG: [u8; 3] = [18, 21, 26];
-const PALETTE: [[u8; 3]; 16] = [
-    [23, 28, 36],
-    [224, 108, 117],
-    [152, 195, 121],
-    [229, 192, 123],
-    [97, 175, 239],
-    [198, 120, 221],
-    [86, 182, 194],
-    [214, 217, 224],
-    [92, 99, 112],
-    [239, 127, 136],
-    [173, 213, 145],
-    [240, 207, 145],
-    [126, 190, 245],
-    [213, 151, 234],
-    [119, 203, 213],
-    [245, 247, 250],
-];
-
 #[derive(Debug, Serialize)]
 pub struct CursorDto {
     pub x: usize,
@@ -69,6 +49,18 @@ pub struct Snapshot {
     pub error: Option<String>,
 }
 
+#[derive(Serialize)]
+pub struct BlockDto {
+    id: u64,
+    pane: u64,
+    command: String,
+    cwd: String,
+    output: String,
+    exit_code: Option<i32>,
+    running: bool,
+    interrupted: bool,
+}
+
 struct Screen {
     terminal: Terminal,
     revision: u64,
@@ -95,6 +87,7 @@ impl Screen {
 
 struct RunningSession {
     process: Mutex<Option<Session>>,
+    project_root: PathBuf,
     screen: Mutex<Screen>,
     input: SyncSender<Vec<u8>>,
     stopped: AtomicBool,
@@ -155,6 +148,29 @@ impl DesktopSessions {
         directory: Option<&Path>,
         shell: Option<&str>,
     ) -> Result<u64, String> {
+        self.create_with_root(cols, rows, directory, shell, None)
+    }
+
+    pub fn create_child(
+        &self,
+        source: u64,
+        cols: usize,
+        rows: usize,
+        shell: Option<&str>,
+    ) -> Result<u64, String> {
+        let cwd = self.cwd(source)?;
+        let root = self.project_root(source)?;
+        self.create_with_root(cols, rows, cwd.as_deref().map(Path::new), shell, Some(root))
+    }
+
+    fn create_with_root(
+        &self,
+        cols: usize,
+        rows: usize,
+        directory: Option<&Path>,
+        shell: Option<&str>,
+        root: Option<PathBuf>,
+    ) -> Result<u64, String> {
         let configured = platform::shell();
         let shell = shell.unwrap_or(&configured);
         if shell.trim().is_empty() || shell.chars().any(char::is_control) {
@@ -162,7 +178,7 @@ impl DesktopSessions {
                 "shell executable must be non-empty and contain no control characters".to_owned(),
             );
         }
-        self.start_program(shell, &[], cols, rows, directory)
+        self.start_program(shell, &[], cols, rows, directory, root)
     }
 
     #[cfg(test)]
@@ -173,7 +189,7 @@ impl DesktopSessions {
         cols: usize,
         rows: usize,
     ) -> Result<u64, String> {
-        self.start_program(program, args, cols, rows, None)
+        self.start_program(program, args, cols, rows, None, None)
     }
 
     fn start_program(
@@ -183,6 +199,7 @@ impl DesktopSessions {
         cols: usize,
         rows: usize,
         directory: Option<&Path>,
+        root: Option<PathBuf>,
     ) -> Result<u64, String> {
         dimensions(cols, rows)?;
         let directory = directory
@@ -192,10 +209,21 @@ impl DesktopSessions {
         if directory.as_ref().is_some_and(|path| !path.is_dir()) {
             return Err("working directory does not exist or is not a directory".to_owned());
         }
-        let cwd = directory
-            .clone()
-            .or_else(|| std::env::current_dir().ok())
-            .map(|path| path.to_string_lossy().into_owned());
+        let project_root = match root {
+            Some(root) => root,
+            None => directory
+                .clone()
+                .map_or_else(std::env::current_dir, Ok)
+                .and_then(|path| path.canonicalize())
+                .map_err(|error| error.to_string())?,
+        };
+        let cwd = Some(
+            directory
+                .as_ref()
+                .unwrap_or(&project_root)
+                .to_string_lossy()
+                .into_owned(),
+        );
         let process =
             Session::spawn_stamped_in(program, args, cols, rows, &[], directory.as_deref())
                 .map_err(|error| format!("could not start shell: {error}"))?;
@@ -206,10 +234,13 @@ impl DesktopSessions {
             .try_clone_writer()
             .map_err(|error| error.to_string())?;
         let (input, writes) = sync_channel::<Vec<u8>>(INPUT_QUEUE_CAPACITY);
+        let mut terminal = Terminal::new(cols, rows);
+        terminal.enable_block_output();
         let session = Arc::new(RunningSession {
             process: Mutex::new(Some(process)),
+            project_root,
             screen: Mutex::new(Screen {
-                terminal: Terminal::new(cols, rows),
+                terminal,
                 revision: 1,
                 exited: false,
                 cwd,
@@ -323,17 +354,75 @@ impl DesktopSessions {
         Ok(())
     }
 
+    pub fn project_root(&self, id: u64) -> Result<PathBuf, String> {
+        Ok(self.session(id)?.project_root.clone())
+    }
+
+    pub fn blocks(&self, id: u64, query: &str) -> Result<Vec<BlockDto>, String> {
+        let session = self.session(id)?;
+        let screen = lock(&session.screen)?;
+        Ok(screen
+            .terminal
+            .blocks
+            .iter()
+            .rev()
+            .filter(|block| block.state != weft_term::BlockState::Prompt)
+            .take(100)
+            .filter_map(|block| {
+                let output = screen.terminal.block_output(block.id).unwrap_or_default();
+                if !query.is_empty()
+                    && ![block.command.as_str(), block.cwd.as_str(), output]
+                        .iter()
+                        .any(|text| text.to_lowercase().contains(query))
+                {
+                    return None;
+                }
+                Some(BlockDto {
+                    id: block.id.0,
+                    pane: id,
+                    command: block.command.clone(),
+                    cwd: block.cwd.clone(),
+                    output: output.to_owned(),
+                    exit_code: block.exit_code,
+                    running: block.state == weft_term::BlockState::Running && !screen.exited,
+                    interrupted: block.aborted
+                        || (block.state == weft_term::BlockState::Running && screen.exited),
+                })
+            })
+            .take(if query.is_empty() { 100 } else { 20 })
+            .collect())
+    }
+
+    pub fn cwd(&self, id: u64) -> Result<Option<String>, String> {
+        let session = self.session(id)?;
+        Ok(lock(&session.screen)?.cwd.clone())
+    }
+
+    #[cfg(test)]
     pub fn snapshot(&self, id: u64, revision: Option<u64>) -> Result<Option<Snapshot>, String> {
         self.snapshot_scrolled(id, revision, 0)
     }
 
     /// The caller sends no revision when its requested scroll offset changes.
+    #[cfg(test)]
     pub fn snapshot_scrolled(
         &self,
         id: u64,
         revision: Option<u64>,
         scroll: usize,
     ) -> Result<Option<Snapshot>, String> {
+        self.snapshot_themed(id, revision, scroll, "weft-dark")
+    }
+
+    /// A theme change requires a fresh snapshot with no previous revision.
+    pub fn snapshot_themed(
+        &self,
+        id: u64,
+        revision: Option<u64>,
+        scroll: usize,
+        theme: &str,
+    ) -> Result<Option<Snapshot>, String> {
+        let palette = themes::resolve(theme);
         let session = self.session(id)?;
         let exited = {
             let mut process = lock(&session.process)?;
@@ -369,7 +458,7 @@ impl DesktopSessions {
             lines: (0..grid.rows())
                 .map(|row| {
                     (0..grid.cols())
-                        .map(|column| cell(&grid.view_cell(column, row, scroll)))
+                        .map(|column| cell(&grid.view_cell(column, row, scroll), palette))
                         .collect()
                 })
                 .collect(),
@@ -388,6 +477,24 @@ impl DesktopSessions {
             .remove(&id)
             .ok_or("unknown session")?;
         session.terminate()
+    }
+
+    pub fn close_many(&self, ids: impl IntoIterator<Item = u64>) -> Result<(), String> {
+        let ids: Vec<_> = ids.into_iter().collect();
+        let removed = {
+            let mut registry = lock(&self.registry)?;
+            if ids.iter().any(|id| !registry.sessions.contains_key(id)) {
+                return Err("unknown session".to_owned());
+            }
+            ids.into_iter()
+                .filter_map(|id| registry.sessions.remove(&id))
+                .collect::<Vec<_>>()
+        };
+        let mut result = Ok(());
+        for session in removed {
+            result = result.and(session.terminate());
+        }
+        result
     }
 
     fn session(&self, id: u64) -> Result<Arc<RunningSession>, String> {
@@ -425,11 +532,11 @@ fn dimensions(cols: usize, rows: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn color(color: Color) -> Option<[u8; 3]> {
+fn color(color: Color, palette: &Palette) -> Option<[u8; 3]> {
     match color {
         Color::Default => None,
         Color::Rgb(red, green, blue) => Some([red, green, blue]),
-        Color::Indexed(index @ 0..=15) => Some(PALETTE[usize::from(index)]),
+        Color::Indexed(index @ 0..=15) => Some(palette.ansi[usize::from(index)]),
         Color::Indexed(index @ 16..=231) => {
             let index = index - 16;
             let levels = [0, 95, 135, 175, 215, 255];
@@ -443,17 +550,21 @@ fn color(color: Color) -> Option<[u8; 3]> {
     }
 }
 
-fn cell(cell: &Cell) -> CellDto {
-    let mut fg = color(cell.fg);
-    let mut bg = color(cell.bg);
+fn cell(cell: &Cell, palette: &Palette) -> CellDto {
+    let mut fg = color(cell.fg, palette);
+    let mut bg = color(cell.bg, palette);
     if cell.attrs.reverse {
         (fg, bg) = (
-            Some(bg.unwrap_or(DEFAULT_BG)),
-            Some(fg.unwrap_or(DEFAULT_FG)),
+            Some(bg.unwrap_or(palette.background)),
+            Some(fg.unwrap_or(palette.foreground)),
         );
     }
     if cell.attrs.dim {
-        fg = Some(fg.unwrap_or(DEFAULT_FG).map(|channel| channel / 2));
+        let foreground = fg.unwrap_or(palette.foreground);
+        let background = bg.unwrap_or(palette.background);
+        fg = Some(std::array::from_fn(|index| {
+            ((u16::from(foreground[index]) + u16::from(background[index])) / 2) as u8
+        }));
     }
     let wide = match cell.wide {
         Wide::No => 1,
@@ -565,17 +676,67 @@ mod tests {
     fn cell_dtos_preserve_colors_and_wide_character_positions() {
         let mut terminal = Terminal::new(20, 2);
         terminal.feed("\x1b[1;3;4;38;5;196m界\x1b[0m\x1b[7mR".as_bytes());
-        let first = cell(&terminal.grid.cell(0, 0));
+        let first = cell(&terminal.grid.cell(0, 0), themes::resolve("weft-dark"));
         assert_eq!(first.fg, Some([255, 0, 0]));
         assert!(first.bold && first.italic && first.underline);
         assert_eq!(first.wide, 2);
-        let trailing = cell(&terminal.grid.cell(1, 0));
+        let trailing = cell(&terminal.grid.cell(1, 0), themes::resolve("weft-dark"));
         assert_eq!(trailing.wide, 0);
         assert!(trailing.text.is_empty());
-        let reverse = cell(&terminal.grid.cell(2, 0));
-        assert_eq!(reverse.fg, Some(DEFAULT_BG));
-        assert_eq!(reverse.bg, Some(DEFAULT_FG));
-        assert_eq!(color(Color::Indexed(255)), Some([238; 3]));
+        let reverse = cell(&terminal.grid.cell(2, 0), themes::resolve("weft-dark"));
+        assert_eq!(reverse.fg, Some(themes::resolve("weft-dark").background));
+        assert_eq!(reverse.bg, Some(themes::resolve("weft-dark").foreground));
+        assert_eq!(
+            color(Color::Indexed(255), themes::resolve("weft-dark")),
+            Some([238; 3])
+        );
+    }
+
+    #[test]
+    fn light_theme_reverse_and_dim_use_its_own_default_colors() {
+        let palette = themes::resolve("weft-light");
+        let mut terminal = Terminal::new(20, 2);
+        terminal.feed(b"\x1b[7mR\x1b[0m\x1b[2mD\x1b[0m\x1b[38;2;10;20;30mT");
+        let reversed = cell(&terminal.grid.cell(0, 0), palette);
+        assert_eq!(reversed.fg, Some(palette.background));
+        assert_eq!(reversed.bg, Some(palette.foreground));
+        let dimmed = cell(&terminal.grid.cell(1, 0), palette);
+        let expected = std::array::from_fn(|index| {
+            ((u16::from(palette.foreground[index]) + u16::from(palette.background[index])) / 2)
+                as u8
+        });
+        assert_eq!(dimmed.fg, Some(expected));
+        assert_eq!(
+            cell(&terminal.grid.cell(2, 0), palette).fg,
+            Some([10, 20, 30])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changing_theme_recolors_ansi_without_changing_terminal_contents() {
+        let sessions = DesktopSessions::default();
+        let id = sessions
+            .create_program("/bin/sh", &["-c", "exec sleep 30"], 20, 2)
+            .expect("quiet shell");
+        let session = sessions.session(id).expect("session");
+        lock(&session.screen)
+            .expect("screen")
+            .feed(b"\x1b[34mA\x1b[38;2;1;2;3mB");
+        let dark = sessions
+            .snapshot_themed(id, None, 0, "weft-dark")
+            .expect("dark")
+            .expect("snapshot");
+        let ocean = sessions
+            .snapshot_themed(id, None, 0, "weft-ocean")
+            .expect("ocean")
+            .expect("snapshot");
+        assert_eq!(dark.revision, ocean.revision);
+        assert_eq!(dark.lines[0][0].text, ocean.lines[0][0].text);
+        assert_ne!(dark.lines[0][0].fg, ocean.lines[0][0].fg);
+        assert_eq!(dark.lines[0][1].fg, Some([1, 2, 3]));
+        assert_eq!(dark.lines[0][1].fg, ocean.lines[0][1].fg);
+        sessions.close(id).expect("close");
     }
 
     #[test]
