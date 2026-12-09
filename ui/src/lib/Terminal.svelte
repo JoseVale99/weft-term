@@ -1,7 +1,7 @@
 <script lang="ts">
   import { spacing, terminalFont, type Appearance } from './appearance'
   import { untrack } from 'svelte'
-  import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, type CellPoint, type Snapshot } from './desktop'
+  import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, type Cell, type CellPoint, type Snapshot } from './desktop'
 
   let {
     id,
@@ -39,6 +39,8 @@
   let error = $state('')
   let screenText = $state('')
   let scrollLabel = $state(0)
+  // A shell with a heavy start-up file prints nothing for a while: say so.
+  let ready = $state(false)
   let hasSelection = $state(false)
   let scrollOffset = 0
   let selection: { anchor: CellPoint; focus: CellPoint } | null = null
@@ -174,6 +176,7 @@
       scrollOffset = 0
       scrollLabel = 0
       screenText = ''
+      ready = false
       composing = false
       const field = untrack(() => input)
       if (field) field.value = ''
@@ -182,7 +185,16 @@
 
     const rgb = (color: number[] | null, fallback: string) =>
       color ? `rgb(${color[0]}, ${color[1]}, ${color[2]})` : fallback
+    const sameColor = (a: number[] | null, b: number[] | null) =>
+      a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1] && a[2] === b[2])
+    const sameStyle = (a: Cell, b: Cell) =>
+      a.bold === b.bold && a.italic === b.italic && a.underline === b.underline &&
+      sameColor(a.fg, b.fg) && sameColor(a.bg, b.bg)
+    let renderedFor: Snapshot | null = null
+    let appliedFont = ''
 
+    // Neighbouring cells that share a style paint as one run, so a frame costs a
+    // handful of fillText calls instead of one per cell.
     function draw() {
       if (!active || !context) return
       const dpr = window.devicePixelRatio || 1
@@ -196,44 +208,66 @@
       context.fillStyle = defaultBackground
       context.fillRect(0, 0, width, height)
       context.textBaseline = 'alphabetic'
+      appliedFont = ''
       const view = frozen ?? snapshot
       if (!view || view.id !== target) return
-      screenText = view.lines.map((line) => line.map((cell) => cell.text).join('')).join('\n')
+      // The accessible copy only changes with the view itself, not on every redraw.
+      if (view !== renderedFor) {
+        renderedFor = view
+        screenText = view.lines.map((line) => line.map((cell) => cell.text).join('')).join('\n')
+      }
       const anchor = selection ? selection.anchor.row * view.cols + selection.anchor.column : 0
       const focus = selection ? selection.focus.row * view.cols + selection.focus.column : 0
       const selectionStart = Math.min(anchor, focus)
       const selectionEnd = Math.max(anchor, focus)
       for (let row = 0; row < view.lines.length; row++) {
         const cells = view.lines[row]
-        for (let column = 0; column < cells.length; column++) {
-          const cell = cells[column]
-          if (cell.wide === 0) continue
-          const x = padding + column * cellWidth
-          const y = padding + row * lineHeight
-          const span = cell.wide === 2 ? 2 : 1
-          if (cell.bg) {
-            context.fillStyle = rgb(cell.bg, defaultBackground)
-            context.fillRect(x, y, cellWidth * span, lineHeight)
+        const y = padding + row * lineHeight
+        for (let column = 0; column < cells.length;) {
+          const background = cells[column].bg
+          let end = column + 1
+          while (end < cells.length && sameColor(cells[end].bg, background)) end++
+          if (background) {
+            context.fillStyle = rgb(background, defaultBackground)
+            context.fillRect(padding + column * cellWidth, y, (end - column) * cellWidth, lineHeight)
           }
-          if (cell.text.trim() || cell.underline) {
-            context.save()
-            context.beginPath()
-            context.rect(x, y, cellWidth * span, lineHeight)
-            context.clip()
-            context.fillStyle = rgb(cell.fg, defaultForeground)
-            context.font = `${cell.italic ? 'italic ' : ''}${cell.bold ? 'bold ' : ''}${size}px ${font}`
-            context.fillText(cell.text, x, y + baseline)
-            if (cell.underline) context.fillRect(x, y + baseline + 2, cellWidth * span, 1)
-            context.restore()
+          column = end
+        }
+        for (let column = 0; column < cells.length;) {
+          const first = cells[column]
+          let end = column + 1
+          while (end < cells.length && sameStyle(cells[end], first)) end++
+          let text = ''
+          for (let index = column; index < end; index++) text += cells[index].text
+          if (text.trim()) {
+            const style = `${first.italic ? 'italic ' : ''}${first.bold ? 'bold ' : ''}${size}px ${font}`
+            if (style !== appliedFont) { context.font = style; appliedFont = style }
+            const x = padding + column * cellWidth
+            context.fillStyle = rgb(first.fg, defaultForeground)
+            context.fillText(text, x, y + baseline)
+            if (first.underline) context.fillRect(x, y + baseline + 2, (end - column) * cellWidth, 1)
           }
-          const index = row * view.cols + column
-          if (selection && index < selectionEnd && index + span > selectionStart) {
-            context.fillStyle = defaultForeground
-            context.globalAlpha = 0.25
-            context.fillRect(x, y, cellWidth * span, lineHeight)
-            context.globalAlpha = 1
+          column = end
+        }
+      }
+      if (selection && selectionStart !== selectionEnd) {
+        const firstRow = Math.min(selection.anchor.row, selection.focus.row)
+        const lastRow = Math.min(view.lines.length - 1, Math.max(selection.anchor.row, selection.focus.row))
+        context.fillStyle = defaultForeground
+        context.globalAlpha = 0.25
+        for (let row = firstRow; row <= lastRow; row++) {
+          const cells = view.lines[row]
+          for (let column = 0; column < cells.length; column++) {
+            const cell = cells[column]
+            if (cell.wide === 0) continue
+            const span = cell.wide === 2 ? 2 : 1
+            const index = row * view.cols + column
+            if (index < selectionEnd && index + span > selectionStart) {
+              context.fillRect(padding + column * cellWidth, padding + row * lineHeight, cellWidth * span, lineHeight)
+            }
           }
         }
+        context.globalAlpha = 1
       }
       if (snapshot && snapshot.cursor.visible && !snapshot.exited && scrollOffset === 0 && selectionStart === selectionEnd) {
         const x = padding + snapshot.cursor.x * cellWidth
@@ -294,24 +328,28 @@
       if (!active) return
       if (polling) { wakeRequested = true; return }
       polling = true
-      let delay = 250
+      // The host blocks until the screen changes, so an unchanged reply means
+      // it already waited: retry at once instead of adding a second delay.
+      let delay = 0
       try {
         const epoch = viewEpoch
         const requestedScroll = scrollOffset
-        const next = await snapshotTerminal(target, revision, requestedScroll, selectedTheme)
+        const next = await snapshotTerminal(target, revision, requestedScroll, selectedTheme, 200)
         if (!active || target !== id) return
         if (epoch !== viewEpoch) {
           wakeRequested = true
         } else if (next) {
-          snapshot = next
+          const before = snapshot
+          snapshot = { ...next, lines: next.lines.map((line, row) => line ?? before?.lines[row] ?? []) }
           if (next.error) error = next.error
           scrollOffset = next.scroll ?? Math.min(scrollOffset, next.history_len)
           scrollLabel = scrollOffset
           revision = next.revision
           if (next.title !== title) { title = next.title; onTitle?.(next.title) }
           if (next.exited && !exited) { exited = true; onExit?.() }
+          if (!ready && snapshot.lines.some((line) => line.some((cell) => cell.text.trim() !== ''))) ready = true
           draw()
-          delay = 32
+          delay = 8
         }
       } catch (reason) {
         if (active) error = String(reason)
@@ -444,6 +482,9 @@
   ></textarea>
   <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar y pulsa Control Shift C para copiar. Shift PageUp y PageDown recorren el historial y End vuelve a la salida actual.</p>
   <pre class="sr-only" aria-label="Contenido del terminal">{screenText}</pre>
+  {#if !ready}
+    <p class="absolute bottom-3 left-3 rounded-md bg-black/50 px-2.5 py-1 text-xs text-muted" role="status">Iniciando el shell…</p>
+  {/if}
   {#if scrollLabel > 0 || hasSelection}
     <div class="absolute right-3 bottom-3 flex gap-3 rounded-md bg-black/70 px-3 py-1.5 text-xs text-white">
       {#if hasSelection}<span>Selección · Ctrl-Shift-C copiar · Esc volver</span>{/if}

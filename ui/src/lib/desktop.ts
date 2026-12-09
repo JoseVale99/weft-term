@@ -26,14 +26,20 @@ export interface Snapshot {
   bracketed_paste?: boolean
 }
 
+/** Wire form: `null` marks a row that is unchanged since the previous snapshot. */
+export interface SnapshotDto extends Omit<Snapshot, 'lines'> {
+  lines: (Cell[] | null)[]
+}
+
 export const createTerminal = (cols: number, rows: number, parent?: number) =>
   invoke<number>('terminal_create', { cols, rows, parent: parent ?? null })
 export const inputTerminal = (id: number, text: string) =>
   invoke<void>('terminal_input', { id, text })
 export const resizeTerminal = (id: number, cols: number, rows: number) =>
   invoke<void>('terminal_resize', { id, cols, rows })
-export const snapshotTerminal = (id: number, revision: number | null, scroll = 0, theme = 'weft-dark') =>
-  invoke<Snapshot | null>('terminal_snapshot', { id, revision, scroll, theme })
+/** `wait` blocks in the host until the screen changes, so no polling gap delays a keystroke echo. */
+export const snapshotTerminal = (id: number, revision: number | null, scroll = 0, theme = 'weft-dark', wait = 0) =>
+  invoke<SnapshotDto | null>('terminal_snapshot', { id, revision, scroll, theme, wait })
 export const closeTerminal = (id: number) => invoke<void>('terminal_close', { id })
 
 export interface TerminalKey {
