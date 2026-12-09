@@ -63,30 +63,11 @@
   padding: .5rem .75rem;
 }
 
-.theme-hero, .settings-card {
+.settings-card {
   border: 1px solid color-mix(in srgb, var(--weft-text) 15%, transparent);
   border-radius: 1rem;
   padding: clamp(1rem, 3vw, 1.75rem);
   background: var(--weft-panel);
-}
-
-.theme-hero {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  background: linear-gradient(125deg, color-mix(in srgb, var(--weft-accent) 14%, var(--weft-panel)), var(--weft-panel) 70%);
-}
-
-.theme-current {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
-  border-radius: 2rem;
-  padding: .5rem .85rem;
-  background: var(--weft-surface);
-  color: var(--weft-accent);
 }
 
 .theme-tile, .settings-input {

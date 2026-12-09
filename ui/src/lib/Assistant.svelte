@@ -2,6 +2,7 @@
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import { listen, type UnlistenFn } from '@tauri-apps/api/event'
   import { untrack } from 'svelte'
+  import ConnectionTest from './ConnectionTest.svelte'
   import { Bot, CircleAlert, CircleCheck, CircleX, RotateCcw, Send, Square, User } from '@lucide/svelte'
   import {
     emptyConversation,
@@ -17,34 +18,52 @@
     project,
     terminal,
     recent,
+    visible,
+    onSettings,
   }: {
     project: string | null
     terminal: number | null
     recent: string[]
+    visible: boolean
+    onSettings: () => void
   } = $props()
 
   let conversation = $state<Conversation>(emptyConversation())
   let prompt = $state('')
   let turnId = $state<number | null>(null)
   let error = $state('')
-  let scroll: HTMLDivElement | null = null
-  let unlisten: UnlistenFn | null = null
+  let ready = $state(false)
+  let connection = $state<{ provider: string | null; model: string | null }>()
+  let starting = false
+  let early: (AgentEvent & { turn: number })[] = []
 
   $effect(() => {
-    if (!isTauri() || unlisten) return
+    if (!visible || !isTauri()) return
+    let live = true
+    connection = undefined
+    invoke<{ provider: string | null; model: string | null }>('agent_info').then(info => {
+      if (live) connection = info
+    }).catch(reason => { if (live) error = String(reason) })
+    return () => { live = false }
+  })
+  let scroll: HTMLDivElement | null = null
+
+  $effect(() => {
+    if (!isTauri()) return
+    let unlisten: UnlistenFn | undefined
     let disposed = false
-    void listen<AgentEvent>('agent', event => {
+    void listen<AgentEvent & { turn: number }>('agent', event => {
       if (disposed) return
-      const payload = event.payload as AgentEvent & { turn?: number }
-      if (payload.turn !== turnId) return
-      conversation = reduceAgentEvent(conversation, payload)
+      const payload = event.payload
+      if (starting) early.push(payload)
+      else if (payload.turn === turnId) conversation = reduceAgentEvent(conversation, payload)
     }).then(stop => {
-      unlisten = stop
-    })
+      if (disposed) stop()
+      else { unlisten = stop; ready = true }
+    }).catch(reason => { if (!disposed) error = String(reason) })
     return () => {
       disposed = true
       unlisten?.()
-      unlisten = null
     }
   })
 
@@ -58,10 +77,12 @@
   async function send(event: SubmitEvent) {
     event.preventDefault()
     const text = prompt.trim()
-    if (!text || conversation.busy) return
+    if (!text || !ready || conversation.busy || conversation.proposal) return
     prompt = ''
     error = ''
-    conversation = pushUser(conversation, text)
+    conversation = { ...pushUser(conversation, text), busy: true, error: null }
+    starting = true
+    early = []
     try {
       turnId = await invoke<number>('agent_prompt', {
         id: turnId,
@@ -71,8 +92,15 @@
         recent,
         scrollback: '',
       })
+      for (const event of early) {
+        if (event.turn === turnId) conversation = reduceAgentEvent(conversation, event)
+      }
     } catch (reason) {
+      conversation = { ...conversation, busy: false }
       error = String(reason)
+    } finally {
+      starting = false
+      early = []
     }
   }
 
@@ -86,20 +114,26 @@
   }
 
   async function retry() {
-    if (turnId === null || conversation.busy) return
+    if (turnId === null || conversation.busy || conversation.proposal) return
+    conversation = { ...conversation, busy: true, error: null }
+    error = ''
     try {
       await invoke('agent_retry', { id: turnId })
     } catch (reason) {
+      conversation = { ...conversation, busy: false }
       error = String(reason)
     }
   }
 
   async function decide(approve: boolean) {
     if (turnId === null) return
+    const proposal = conversation.proposal
+    if (!proposal || conversation.busy) return
+    conversation = { ...conversation, proposal: null, busy: true }
     try {
       await invoke('agent_decision', { id: turnId, approve })
-      conversation = { ...conversation, proposal: null, busy: true }
     } catch (reason) {
+      conversation = { ...conversation, proposal, busy: false }
       error = String(reason)
     }
   }
@@ -108,16 +142,19 @@
 </script>
 
 <section class="mx-auto flex h-full w-full max-w-3xl flex-col px-8 py-6" aria-label="Asistente">
-  <div class="flex items-center justify-between gap-4 border-b border-content/10 pb-4">
-    <h1 class="flex items-center gap-2 text-lg font-semibold"><Bot size={18} aria-hidden="true" />Asistente</h1>
-    <p class="text-xs text-muted">
-      {#if conversation.model}
-        {conversation.provider} · {conversation.model}
-      {:else}
-        Sin conversación activa
-      {/if}
-    </p>
-  </div>
+  <header class="grid gap-3 border-b border-content/10 pb-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="flex items-center gap-2 text-lg font-semibold"><Bot size={18} aria-hidden="true" />Asistente</h1>
+        <p class="text-xs text-muted">
+          {#if connection?.model}{connection.provider ?? 'openai'} · <code>{connection.model}</code>
+          {:else}Modelo sin configurar{/if}
+        </p>
+      </div>
+      <button class="workbench-tool" onclick={onSettings}>Configurar proveedor</button>
+    </div>
+    {#if visible}<ConnectionTest disabled={!ready || !connection?.model || conversation.busy} />{/if}
+  </header>
   <div bind:this={scroll} class="flex min-h-0 flex-1 flex-col-reverse overflow-auto py-4">
     <div class="flex flex-col gap-4">
       {#each conversation.messages as message, index (index)}
@@ -143,11 +180,11 @@
         </article>
       {/if}
       {#if conversation.busy}
-        <p class="pl-10 text-xs text-muted" role="status">Escribiendo…</p>
+        <p class="ml-10 w-fit rounded-md bg-accent/10 px-3 py-1 text-xs text-accent" role="status">{conversation.streaming ? 'Escribiendo…' : 'Esperando al proveedor…'}</p>
       {/if}
       {#if conversation.proposal}
-        <div class="ml-10 rounded-xl border border-accent/30 bg-accent/5 p-4">
-          <p class="text-xs font-medium uppercase tracking-wider text-accent">Orden propuesta</p>
+        <div class="ml-10 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
+          <p class="text-xs font-medium uppercase tracking-wider text-amber-500">Orden pendiente de aprobación</p>
           {#if conversation.proposal.reason}
             <p class="mt-1 text-xs text-muted">{conversation.proposal.reason}</p>
           {/if}
@@ -200,9 +237,9 @@
     {#if conversation.busy}
       <button type="button" class="inline-flex items-center gap-2 rounded-xl border border-content/15 px-3 py-2 text-sm text-muted hover:text-content" onclick={cancel}><Square size={14} aria-hidden="true" />Detener</button>
     {:else}
-      <button class="inline-flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-sm font-medium text-surface disabled:opacity-40" disabled={!prompt.trim()}><Send size={14} aria-hidden="true" />Enviar</button>
+      <button class="inline-flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-sm font-medium text-surface disabled:opacity-40" disabled={!ready || !prompt.trim() || !!conversation.proposal}><Send size={14} aria-hidden="true" />Enviar</button>
     {/if}
-    {#if !conversation.busy && conversation.messages.length > 0}
+    {#if !conversation.busy && !conversation.proposal && !!(conversation.error || error) && turnId !== null}
       <button type="button" class="inline-flex items-center gap-2 rounded-xl border border-content/15 px-3 py-2 text-sm text-muted hover:text-content" onclick={retry}><RotateCcw size={14} aria-hidden="true" />Reintentar</button>
     {/if}
   </form>
