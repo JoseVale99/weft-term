@@ -38,7 +38,7 @@ pub enum BlockState {
 #[derive(Clone, Debug, Default)]
 pub struct Block {
     pub id: BlockId,
-    /// Command line as captured by our input editor (not scraped from the PTY).
+    /// Command line supplied by the shell or application input editor.
     pub command: String,
     /// Working directory reported by OSC 7 the last time it was known.
     pub cwd: String,
@@ -89,6 +89,16 @@ impl Blocks {
             Event::PromptStart => Some(self.open_prompt()),
             Event::PromptEnd => None,
             Event::CommandStart => Some(self.start_command()),
+            Event::CommandLine(command) => {
+                if self
+                    .current()
+                    .is_some_and(|block| block.state != BlockState::Done)
+                {
+                    self.set_command(command)
+                } else {
+                    None
+                }
+            }
             Event::CommandFinished { exit_code } => self.finish_command(*exit_code),
             Event::Cwd(uri) => {
                 let cwd = cwd_from_uri(uri);
@@ -182,7 +192,7 @@ impl Blocks {
     }
 
     /// Every block, oldest first, including the in-progress one.
-    pub fn iter(&self) -> impl Iterator<Item = &Block> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Block> {
         self.blocks.iter()
     }
 
