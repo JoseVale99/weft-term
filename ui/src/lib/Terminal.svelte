@@ -16,6 +16,7 @@
     focusRequest = 0,
     onFocus,
     onTitle,
+    onDirectory,
     onExit,
   }: {
     id: number
@@ -29,6 +30,7 @@
     focused?: boolean
     focusRequest?: number
     onFocus?: () => void
+    onDirectory?: (cwd: string | null) => void
     onTitle?: (title: string) => void
     onExit?: () => void
   } = $props()
@@ -345,6 +347,7 @@
           scrollOffset = next.scroll ?? Math.min(scrollOffset, next.history_len)
           scrollLabel = scrollOffset
           revision = next.revision
+          if (!before || next.cwd !== before.cwd) onDirectory?.(next.cwd)
           if (next.title !== title) { title = next.title; onTitle?.(next.title) }
           if (next.exited && !exited) { exited = true; onExit?.() }
           if (!ready && snapshot.lines.some((line) => line.some((cell) => cell.text.trim() !== ''))) ready = true
