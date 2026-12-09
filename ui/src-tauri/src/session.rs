@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
@@ -60,12 +61,30 @@ pub struct Snapshot {
     pub exited: bool,
     pub history_len: usize,
     pub bracketed_paste: bool,
+    pub cwd: Option<String>,
 }
 
 struct Screen {
     terminal: Terminal,
     revision: u64,
     exited: bool,
+    cwd: Option<String>,
+}
+
+impl Screen {
+    fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let replies = self.terminal.feed(bytes);
+        for event in self.terminal.take_events() {
+            if let weft_term::Event::Cwd(uri) = event {
+                let directory = weft_term::osc::cwd_from_uri(&uri);
+                if !directory.is_empty() {
+                    self.cwd = Some(platform::directory(directory));
+                }
+            }
+        }
+        self.revision = self.revision.saturating_add(1);
+        replies
+    }
 }
 
 struct RunningSession {
@@ -106,9 +125,27 @@ pub struct DesktopSessions {
 
 impl DesktopSessions {
     pub fn create(&self, cols: usize, rows: usize) -> Result<u64, String> {
-        self.create_program(&platform::shell(), &[], cols, rows)
+        self.create_in(cols, rows, None, None)
     }
 
+    pub fn create_in(
+        &self,
+        cols: usize,
+        rows: usize,
+        directory: Option<&Path>,
+        shell: Option<&str>,
+    ) -> Result<u64, String> {
+        let configured = platform::shell();
+        let shell = shell.unwrap_or(&configured);
+        if shell.trim().is_empty() || shell.chars().any(char::is_control) {
+            return Err(
+                "shell executable must be non-empty and contain no control characters".to_owned(),
+            );
+        }
+        self.start_program(shell, &[], cols, rows, directory)
+    }
+
+    #[cfg(test)]
     fn create_program(
         &self,
         program: &str,
@@ -116,9 +153,32 @@ impl DesktopSessions {
         cols: usize,
         rows: usize,
     ) -> Result<u64, String> {
+        self.start_program(program, args, cols, rows, None)
+    }
+
+    fn start_program(
+        &self,
+        program: &str,
+        args: &[&str],
+        cols: usize,
+        rows: usize,
+        directory: Option<&Path>,
+    ) -> Result<u64, String> {
         dimensions(cols, rows)?;
-        let process = Session::spawn(program, args, cols, rows)
-            .map_err(|error| format!("could not start shell: {error}"))?;
+        let directory = directory
+            .map(std::path::absolute)
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        if directory.as_ref().is_some_and(|path| !path.is_dir()) {
+            return Err("working directory does not exist or is not a directory".to_owned());
+        }
+        let cwd = directory
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .map(|path| path.to_string_lossy().into_owned());
+        let process =
+            Session::spawn_stamped_in(program, args, cols, rows, &[], directory.as_deref())
+                .map_err(|error| format!("could not start shell: {error}"))?;
         let mut reader = process
             .try_clone_master()
             .map_err(|error| error.to_string())?;
@@ -128,6 +188,7 @@ impl DesktopSessions {
                 terminal: Terminal::new(cols, rows),
                 revision: 1,
                 exited: false,
+                cwd,
             }),
         });
         let mut registry = lock(&self.registry)?;
@@ -149,21 +210,17 @@ impl DesktopSessions {
                         Ok(0) => break,
                         Ok(count) => {
                             let replies = match lock(&background.screen) {
-                                Ok(mut screen) => {
-                                    let replies = screen.terminal.feed(&buffer[..count]);
-                                    screen.revision = screen.revision.saturating_add(1);
-                                    replies
-                                }
+                                Ok(mut screen) => screen.feed(&buffer[..count]),
                                 Err(_) => break,
                             };
                             if !replies.is_empty() {
                                 let Ok(mut process) = lock(&background.process) else {
                                     break;
                                 };
-                                if let Some(process) = process.as_mut() {
-                                    if process.write(&replies).is_err() {
-                                        break;
-                                    }
+                                if let Some(process) = process.as_mut()
+                                    && process.write(&replies).is_err()
+                                {
+                                    break;
                                 }
                             }
                         }
@@ -250,6 +307,7 @@ impl DesktopSessions {
             exited: screen.exited,
             history_len: grid.history_len(),
             bracketed_paste: screen.terminal.bracketed_paste(),
+            cwd: screen.cwd.clone(),
         }))
     }
 
@@ -348,6 +406,25 @@ fn cell(cell: &Cell) -> CellDto {
 
 mod platform {
     #[cfg(unix)]
+    pub fn directory(path: String) -> String {
+        path
+    }
+
+    #[cfg(windows)]
+    pub fn directory(mut path: String) -> String {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 4
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+            && bytes[3] == b'/'
+        {
+            path.remove(0);
+        }
+        path
+    }
+
+    #[cfg(unix)]
     pub fn shell() -> String {
         std::env::var("SHELL")
             .ok()
@@ -399,6 +476,18 @@ mod tests {
         assert!(sessions.resize(999, 80, 24).is_err());
         assert!(sessions.snapshot(999, None).is_err());
         assert!(sessions.close(999).is_err());
+        assert!(sessions.create_in(80, 24, None, Some(" ")).is_err());
+        assert!(sessions.create_in(80, 24, None, Some("/bin/sh\0")).is_err());
+        assert!(
+            sessions
+                .create_in(
+                    80,
+                    24,
+                    Some(Path::new("/weft-nonexistent-working-directory")),
+                    None
+                )
+                .is_err()
+        );
     }
 
     #[test]
@@ -416,6 +505,21 @@ mod tests {
         assert_eq!(reverse.fg, Some(DEFAULT_BG));
         assert_eq!(reverse.bg, Some(DEFAULT_FG));
         assert_eq!(color(Color::Indexed(255)), Some([238; 3]));
+    }
+
+    #[test]
+    fn directory_reports_are_incremental_and_do_not_accumulate_terminal_events() {
+        let mut screen = Screen {
+            terminal: Terminal::new(20, 2),
+            revision: 1,
+            exited: false,
+            cwd: Some("initial".to_owned()),
+        };
+        screen.feed(b"\x1b]7;file://localhost/tmp/hello%20");
+        assert_eq!(screen.cwd.as_deref(), Some("initial"));
+        screen.feed(b"world\x07");
+        assert_eq!(screen.cwd.as_deref(), Some("/tmp/hello world"));
+        assert!(screen.terminal.take_events().is_empty());
     }
 
     #[cfg(unix)]
@@ -469,6 +573,27 @@ mod tests {
             "device status response missing: {text}"
         );
         sessions.close(reply).expect("close reply session");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_created_shell_keeps_its_native_starting_directory_in_snapshots() {
+        let directory =
+            std::env::temp_dir().join(format!("weft desktop cwd 日本語 {}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("directory");
+        let sessions = DesktopSessions::default();
+        let id = sessions
+            .create_in(80, 24, Some(&directory), Some("/bin/sh"))
+            .expect("shell");
+        let snapshot = sessions
+            .snapshot(id, None)
+            .expect("snapshot")
+            .expect("initial");
+        assert_eq!(snapshot.cwd.as_deref(), directory.to_str());
+        sessions.input(id, "pwd\r").expect("pwd");
+        wait_for(&sessions, id, "weft desktop cwd");
+        sessions.close(id).expect("close");
+        std::fs::remove_dir(directory).expect("cleanup");
     }
 
     #[cfg(windows)]
