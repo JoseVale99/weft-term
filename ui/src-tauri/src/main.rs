@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent;
 mod project;
 mod session;
 mod settings;
@@ -100,17 +101,31 @@ async fn background<T: Send + 'static>(
 }
 
 fn main() {
-    let store = weft_store::Store::open_default()
-        .expect("open Weft storage; close another Weft instance if its database is busy");
+    let store = Arc::new(std::sync::Mutex::new(
+        weft_store::Store::open_default()
+            .expect("open Weft storage; close another Weft instance if its database is busy"),
+    ));
     let config_path = std::env::var_os("WEFT_CONFIG")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| store.root().join("config.toml"));
+        .unwrap_or_else(|| {
+            store
+                .lock()
+                .map(|store| store.root().to_path_buf())
+                .unwrap_or_default()
+                .join("config.toml")
+        });
+    let sessions = Arc::new(DesktopSessions::default());
+    let assistant = agent::DesktopAgent::new(
+        Arc::clone(&store),
+        Arc::new(SettingsPath(config_path.clone())),
+        Arc::clone(&sessions),
+    );
+    assistant.prune_usage();
     tauri::Builder::default()
-        .manage(Arc::new(DesktopSessions::default()))
+        .manage(sessions)
         .manage(SettingsPath(config_path))
-        .manage(Arc::new(workspaces::DesktopStore(std::sync::Mutex::new(
-            store,
-        ))))
+        .manage(Arc::new(workspaces::DesktopStore(store)))
+        .manage(assistant)
         .setup(|app| {
             let window = app
                 .config()
@@ -143,7 +158,14 @@ fn main() {
             workspaces::tab_reopen,
             workspaces::workspace_list,
             workspaces::workspace_save,
-            workspaces::workspace_open
+            workspaces::workspace_open,
+            agent::agent_info,
+            agent::agent_prompt,
+            agent::agent_cancel,
+            agent::agent_decision,
+            agent::agent_retry,
+            agent::agent_usage,
+            agent::agent_usage_clear
         ])
         .run(tauri::generate_context!())
         .expect("Weft desktop event loop");

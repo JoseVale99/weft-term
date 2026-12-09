@@ -9,7 +9,7 @@ use weft_term::layout::{LayoutNode, LayoutPane, Orientation, SplitTree, WindowLa
 
 use crate::session::DesktopSessions;
 
-pub struct DesktopStore(pub Mutex<weft_store::Store>);
+pub struct DesktopStore(pub Arc<Mutex<weft_store::Store>>);
 
 #[derive(Deserialize)]
 pub struct TabToSave {
@@ -389,7 +389,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&path);
         (
-            DesktopStore(Mutex::new(weft_store::Store::open(&path).expect("store"))),
+            DesktopStore(Arc::new(Mutex::new(weft_store::Store::open(&path).expect("store")))),
             path,
         )
     }
@@ -458,7 +458,7 @@ mod tests {
         )
         .expect("save");
         drop(store);
-        let store = DesktopStore(Mutex::new(weft_store::Store::open(&root).expect("reopen")));
+        let store = DesktopStore(Arc::new(Mutex::new(weft_store::Store::open(&root).expect("reopen"))));
         assert_eq!(list_workspaces(&store).expect("list"), ["Backend"]);
         let opened = open_workspace(&store, &sessions, "Backend", None).expect("open");
         assert_eq!(opened.tabs.len(), 2);
