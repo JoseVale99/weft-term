@@ -181,7 +181,7 @@ impl DesktopSessions {
         self.start_program(shell, &[], cols, rows, directory, root)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn create_program(
         &self,
         program: &str,
