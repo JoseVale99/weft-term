@@ -1,14 +1,17 @@
 //! Native PTY sessions and incremental terminal snapshots for the desktop host.
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 use weft_term::{Cell, Color, Session, Terminal, Wide};
 
 const INPUT_LIMIT: usize = 64 * 1024;
+const INPUT_QUEUE_CAPACITY: usize = 16;
 const DEFAULT_FG: [u8; 3] = [214, 217, 224];
 const DEFAULT_BG: [u8; 3] = [18, 21, 26];
 const PALETTE: [[u8; 3]; 16] = [
@@ -60,8 +63,10 @@ pub struct Snapshot {
     pub lines: Vec<Vec<CellDto>>,
     pub exited: bool,
     pub history_len: usize,
+    pub scroll: usize,
     pub bracketed_paste: bool,
     pub cwd: Option<String>,
+    pub error: Option<String>,
 }
 
 struct Screen {
@@ -69,6 +74,7 @@ struct Screen {
     revision: u64,
     exited: bool,
     cwd: Option<String>,
+    error: Option<String>,
 }
 
 impl Screen {
@@ -90,6 +96,8 @@ impl Screen {
 struct RunningSession {
     process: Mutex<Option<Session>>,
     screen: Mutex<Screen>,
+    input: SyncSender<Vec<u8>>,
+    stopped: AtomicBool,
 }
 
 impl RunningSession {
@@ -103,12 +111,24 @@ impl RunningSession {
     }
 
     fn terminate(&self) -> Result<(), String> {
+        self.stopped.store(true, Ordering::Release);
         // Release the mutex before waiting for the child to terminate.
         let process = lock(&self.process)?.take();
         if let Some(mut process) = process {
             process.kill();
         }
         self.mark_exited()
+    }
+
+    fn write_failed(&self, error: &std::io::Error) {
+        if !self.stopped.load(Ordering::Acquire)
+            && let Ok(mut screen) = lock(&self.screen)
+            && !screen.exited
+        {
+            screen.error = Some(format!("could not write to terminal: {error}"));
+            screen.revision = screen.revision.saturating_add(1);
+        }
+        let _ = self.terminate();
     }
 }
 
@@ -182,6 +202,10 @@ impl DesktopSessions {
         let mut reader = process
             .try_clone_master()
             .map_err(|error| error.to_string())?;
+        let mut writer = process
+            .try_clone_writer()
+            .map_err(|error| error.to_string())?;
+        let (input, writes) = sync_channel::<Vec<u8>>(INPUT_QUEUE_CAPACITY);
         let session = Arc::new(RunningSession {
             process: Mutex::new(Some(process)),
             screen: Mutex::new(Screen {
@@ -189,7 +213,10 @@ impl DesktopSessions {
                 revision: 1,
                 exited: false,
                 cwd,
+                error: None,
             }),
+            input,
+            stopped: AtomicBool::new(false),
         });
         let mut registry = lock(&self.registry)?;
         let id = registry
@@ -199,6 +226,30 @@ impl DesktopSessions {
         registry.next_id = id;
         registry.sessions.insert(id, Arc::clone(&session));
         drop(registry);
+        let writing = Arc::downgrade(&session);
+        if let Err(error) = std::thread::Builder::new()
+            .name(format!("weft-pty-writer-{id}"))
+            .spawn(move || {
+                while let Ok(bytes) = writes.recv() {
+                    if writing
+                        .upgrade()
+                        .is_none_or(|session| session.stopped.load(Ordering::Acquire))
+                    {
+                        break;
+                    }
+                    // The writer owns its file independently of process/model locks.
+                    if let Err(error) = writer.write_all(&bytes).and_then(|()| writer.flush()) {
+                        if let Some(session) = writing.upgrade() {
+                            session.write_failed(&error);
+                        }
+                        break;
+                    }
+                }
+            })
+        {
+            let _ = self.close(id);
+            return Err(format!("could not start PTY writer: {error}"));
+        }
         let background = Arc::clone(&session);
         if let Err(error) = std::thread::Builder::new()
             .name(format!("weft-pty-{id}"))
@@ -214,12 +265,9 @@ impl DesktopSessions {
                                 Err(_) => break,
                             };
                             if !replies.is_empty() {
-                                let Ok(mut process) = lock(&background.process) else {
-                                    break;
-                                };
-                                if let Some(process) = process.as_mut()
-                                    && process.write(&replies).is_err()
-                                {
+                                // Preserve protocol responses with backpressure outside every lock.
+                                // Closing the process releases a blocked write and disconnects this send.
+                                if background.input.send(replies).is_err() {
                                     break;
                                 }
                             }
@@ -242,12 +290,18 @@ impl DesktopSessions {
             return Err("input exceeds 64 KiB".to_owned());
         }
         let session = self.session(id)?;
-        let mut process = lock(&session.process)?;
-        process
-            .as_mut()
-            .ok_or("session is closed")?
-            .write(text.as_bytes())
-            .map_err(|error| error.to_string())
+        if session.stopped.load(Ordering::Acquire) {
+            return Err("session is closed".to_owned());
+        }
+        session
+            .input
+            .try_send(text.as_bytes().to_vec())
+            .map_err(|error| match error {
+                TrySendError::Full(_) => {
+                    "terminal input queue is full; wait for the process to read input".to_owned()
+                }
+                TrySendError::Disconnected(_) => "terminal input writer is closed".to_owned(),
+            })
     }
 
     pub fn resize(&self, id: u64, cols: usize, rows: usize) -> Result<(), String> {
@@ -270,6 +324,16 @@ impl DesktopSessions {
     }
 
     pub fn snapshot(&self, id: u64, revision: Option<u64>) -> Result<Option<Snapshot>, String> {
+        self.snapshot_scrolled(id, revision, 0)
+    }
+
+    /// The caller sends no revision when its requested scroll offset changes.
+    pub fn snapshot_scrolled(
+        &self,
+        id: u64,
+        revision: Option<u64>,
+        scroll: usize,
+    ) -> Result<Option<Snapshot>, String> {
         let session = self.session(id)?;
         let exited = {
             let mut process = lock(&session.process)?;
@@ -289,6 +353,7 @@ impl DesktopSessions {
             return Ok(None);
         }
         let grid = &screen.terminal.grid;
+        let scroll = scroll.min(grid.history_len());
         let cursor = grid.cursor();
         Ok(Some(Snapshot {
             id,
@@ -299,15 +364,21 @@ impl DesktopSessions {
             cursor: CursorDto {
                 x: cursor.x,
                 y: cursor.y,
-                visible: grid.cursor_visible && !screen.exited,
+                visible: grid.cursor_visible && !screen.exited && scroll == 0,
             },
             lines: (0..grid.rows())
-                .map(|row| grid.row(row).iter().map(cell).collect())
+                .map(|row| {
+                    (0..grid.cols())
+                        .map(|column| cell(&grid.view_cell(column, row, scroll)))
+                        .collect()
+                })
                 .collect(),
             exited: screen.exited,
             history_len: grid.history_len(),
+            scroll,
             bracketed_paste: screen.terminal.bracketed_paste(),
             cwd: screen.cwd.clone(),
+            error: screen.error.clone(),
         }))
     }
 
@@ -514,6 +585,7 @@ mod tests {
             revision: 1,
             exited: false,
             cwd: Some("initial".to_owned()),
+            error: None,
         };
         screen.feed(b"\x1b]7;file://localhost/tmp/hello%20");
         assert_eq!(screen.cwd.as_deref(), Some("initial"));
@@ -594,6 +666,150 @@ mod tests {
         wait_for(&sessions, id, "weft desktop cwd");
         sessions.close(id).expect("close");
         std::fs::remove_dir(directory).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scrollback_snapshots_clamp_history_and_leave_the_live_grid_untouched() {
+        let sessions = DesktopSessions::default();
+        let id = sessions
+            .create_program("/bin/sh", &["-c", "exec sleep 30"], 20, 3)
+            .expect("quiet shell");
+        let session = sessions.session(id).expect("session");
+        lock(&session.screen)
+            .expect("screen")
+            .feed(b"one\r\ntwo\r\nthree\r\nfour");
+        let live = sessions.snapshot(id, None).expect("live").expect("initial");
+        let text = |snapshot: &Snapshot, row: usize| {
+            snapshot.lines[row]
+                .iter()
+                .map(|cell| cell.text.as_str())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        };
+        assert_eq!(text(&live, 0), "two");
+        let history = sessions
+            .snapshot_scrolled(id, None, usize::MAX)
+            .expect("history")
+            .expect("snapshot");
+        assert_eq!(history.scroll, live.history_len);
+        assert_eq!(history.scroll, 1);
+        assert_eq!(text(&history, 0), "one");
+        assert!(!history.cursor.visible);
+        let again = sessions
+            .snapshot(id, None)
+            .expect("live again")
+            .expect("snapshot");
+        assert_eq!(text(&again, 0), "two");
+        assert_eq!(again.scroll, 0);
+        assert_eq!(again.revision, live.revision);
+        sessions.resize(id, 30, 3).expect("resize");
+        let resized = sessions
+            .snapshot_scrolled(id, None, usize::MAX)
+            .expect("resized")
+            .expect("snapshot");
+        assert_eq!(resized.lines[0].len(), 30);
+        lock(&session.screen)
+            .expect("screen")
+            .feed(b"\x1b[?1049hALT");
+        let alternate = sessions
+            .snapshot_scrolled(id, None, usize::MAX)
+            .expect("alternate")
+            .expect("snapshot");
+        assert_eq!(alternate.scroll, 0);
+        assert_eq!(alternate.history_len, 0);
+        assert!(alternate.cursor.visible);
+        sessions.close(id).expect("close");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blocked_input_is_bounded_and_does_not_block_snapshot_resize_or_close() {
+        let sessions = Arc::new(DesktopSessions::default());
+        let id = sessions
+            .create_program(
+                "/bin/sh",
+                &["-c", "stty raw -echo; printf BLOCKED-READY; exec sleep 30"],
+                80,
+                24,
+            )
+            .expect("shell");
+        wait_for(&sessions, id, "BLOCKED-READY");
+        let session = sessions.session(id).expect("session");
+        let weak = Arc::downgrade(&session);
+        drop(session);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let writing = Arc::clone(&sessions);
+        std::thread::spawn(move || {
+            let input = "x".repeat(INPUT_LIMIT);
+            let mut result = Err("queue did not fill".to_owned());
+            for _ in 0..INPUT_QUEUE_CAPACITY * 4 {
+                if let Err(error) = writing.input(id, &input) {
+                    result = Ok(error);
+                    break;
+                }
+            }
+            let _ = sender.send(result);
+        });
+        let error = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("input remains responsive")
+            .expect("bounded queue");
+        assert!(error.contains("queue is full"));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let control = Arc::clone(&sessions);
+        std::thread::spawn(move || {
+            let result = control
+                .snapshot(id, None)
+                .and_then(|_| control.resize(id, 90, 30))
+                .and_then(|()| control.close(id));
+            let _ = sender.send(result);
+        });
+        receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("snapshot resize and close stay responsive")
+            .expect("control operations");
+        assert!(sessions.snapshot(id, None).is_err());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while weak.upgrade().is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "PTY reader retained a closed session"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writer_errors_are_visible_in_changed_snapshots() {
+        let sessions = DesktopSessions::default();
+        let id = sessions
+            .create_program("/bin/sh", &["-c", "exec sleep 30"], 80, 24)
+            .expect("shell");
+        let before = sessions
+            .snapshot(id, None)
+            .expect("snapshot")
+            .expect("initial");
+        let session = sessions.session(id).expect("session");
+        session.write_failed(&std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "test input failure",
+        ));
+        let after = sessions
+            .snapshot(id, Some(before.revision))
+            .expect("snapshot")
+            .expect("changed");
+        assert!(
+            after
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("test input failure"))
+        );
+        assert!(after.exited);
+        assert!(sessions.input(id, "x").is_err());
+        sessions.close(id).expect("close");
     }
 
     #[cfg(windows)]
