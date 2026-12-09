@@ -218,6 +218,8 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 pub struct Desktop {
     /// Follow the `WebView` system light/dark preference.
     pub follow_system_theme: bool,
+    /// Show the project explorer when the desktop starts.
+    pub show_explorer: bool,
     /// Preferred monospace font family, with platform fallback.
     pub font_family: String,
     /// Cursor geometry.
