@@ -173,6 +173,7 @@ fn main() {
             workspaces::workspace_save,
             workspaces::workspace_open,
             agent::agent_info,
+            agent::agent_connection_save,
             agent::agent_prompt,
             agent::agent_cancel,
             agent::agent_decision,

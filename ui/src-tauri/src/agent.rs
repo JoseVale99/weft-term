@@ -17,7 +17,8 @@ use std::time::Instant;
 use rustls::RootCertStore;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use weft_agent::ProviderKind;
 use weft_agent::{
     Conversation, Event, Message, Proposal, Provider, Request, Role, StreamParser, TokenUsage,
     ToolCall, parse, resolve_in,
@@ -169,7 +170,10 @@ pub fn prune_usage(store: &Mutex<weft_store::Store>, config: &Path) {
 }
 
 /// Shared state of the desktop assistant.
+type SessionKeys = Arc<Mutex<HashMap<String, String>>>;
+
 pub struct DesktopAgent {
+    keys: SessionKeys,
     turns: Mutex<HashMap<u64, Arc<Turn>>>,
     next_id: AtomicU64,
     store: Arc<Mutex<weft_store::Store>>,
@@ -185,6 +189,7 @@ impl DesktopAgent {
         sessions: Arc<DesktopSessions>,
     ) -> Self {
         Self {
+            keys: SessionKeys::default(),
             turns: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             store,
@@ -368,6 +373,7 @@ impl DesktopAgent {
         let turn = Arc::clone(turn);
         let config = self.config.0.clone();
         let store = Arc::clone(&self.store);
+        let keys = Arc::clone(&self.keys);
         tauri::async_runtime::spawn_blocking(move || {
             let config = match Config::load(&config) {
                 Ok(config) => config,
@@ -391,7 +397,7 @@ impl DesktopAgent {
                     return;
                 }
             };
-            let key = api_key();
+            let key = api_key(&keys, &provider);
             let deps = TurnDeps { store };
             run_turn(
                 &deps,
@@ -427,18 +433,20 @@ struct TurnDeps {
 }
 
 /// Builds the provider from the `[agent]` settings, mirroring the CLI.
+const OPENCODE_BASE_URL: &str = "https://opencode.ai/inference/openai/v1";
+
 fn turn_provider(agent: &AgentSettings) -> Result<Provider, String> {
     let model = agent
         .model
         .clone()
         .filter(|model| !model.trim().is_empty())
-        .ok_or_else(|| {
-            "Configura `model` en la sección [agent] del archivo de ajustes".to_owned()
-        })?;
+        .ok_or_else(|| "Configura el modelo en Ajustes → Proveedor de IA".to_owned())?;
     let provider = Provider::for_name(
         agent.provider.as_deref().unwrap_or("openai"),
         model,
-        agent.base_url.clone(),
+        agent.base_url.clone().or_else(|| {
+            (agent.provider.as_deref() == Some("opencode")).then(|| OPENCODE_BASE_URL.to_owned())
+        }),
     );
     if !provider.kind().speaks_openai() {
         return Err(
@@ -449,11 +457,91 @@ fn turn_provider(agent: &AgentSettings) -> Result<Provider, String> {
     Ok(provider)
 }
 
-fn api_key() -> Option<String> {
-    std::env::var("OPENAI_API_KEY")
-        .or_else(|_| std::env::var("WEFT_API_KEY"))
-        .ok()
-        .filter(|key| !key.is_empty())
+fn api_key(keys: &SessionKeys, provider: &Provider) -> Option<String> {
+    keys.lock()
+        .ok()?
+        .get(&provider.base_url)
+        .cloned()
+        .or_else(|| {
+            let variable = match provider.kind() {
+                _ if provider.base_url.trim_end_matches('/') == OPENCODE_BASE_URL => {
+                    "OPENCODE_API_KEY"
+                }
+                ProviderKind::OpenAi => "OPENAI_API_KEY",
+                ProviderKind::OpenRouter => "OPENROUTER_API_KEY",
+                ProviderKind::Groq => "GROQ_API_KEY",
+                _ => "WEFT_API_KEY",
+            };
+            std::env::var(variable)
+                .or_else(|_| std::env::var("WEFT_API_KEY"))
+                .ok()
+                .filter(|key| !key.is_empty())
+        })
+}
+
+#[derive(Deserialize)]
+pub struct AgentConnection {
+    provider: String,
+    model: String,
+    base_url: String,
+}
+
+impl AgentConnection {
+    fn apply(self, settings: &mut AgentSettings) -> Result<Provider, String> {
+        let base_url = self.base_url.trim().trim_end_matches('/');
+        if self.provider == "custom" && base_url.is_empty() {
+            return Err("Indica la URL del servidor compatible".into());
+        }
+        settings.provider = Some(self.provider);
+        settings.model = Some(self.model.trim().to_owned());
+        settings.base_url = (!base_url.is_empty()).then(|| base_url.to_owned());
+        let provider = turn_provider(settings)?;
+        let endpoint = Endpoint::parse(&provider.base_url).map_err(|error| error.to_string())?;
+        if provider.base_url.contains(['@', '?', '#'])
+            || provider.base_url.chars().any(char::is_whitespace)
+        {
+            return Err(
+                "La URL debe ser una URL base sin credenciales, parámetros ni espacios".into(),
+            );
+        }
+        if matches!(endpoint.scheme, Scheme::Http)
+            && !matches!(endpoint.host.as_str(), "localhost" | "127.0.0.1")
+        {
+            return Err("Usa HTTPS para servidores remotos".into());
+        }
+        Ok(provider)
+    }
+}
+
+#[tauri::command]
+pub async fn agent_connection_save(
+    agent: tauri::State<'_, DesktopAgent>,
+    connection: AgentConnection,
+    key: Option<String>,
+    remove_key: bool,
+) -> Result<(), String> {
+    let path = agent.config.0.clone();
+    let keys = Arc::clone(&agent.keys);
+    crate::background(move || {
+        let key = key.as_deref().map(str::trim).filter(|key| !key.is_empty());
+        if key.is_some_and(|value| !value.bytes().all(|byte| byte.is_ascii_graphic())) {
+            return Err("La clave contiene caracteres no válidos".into());
+        }
+        let _write = crate::settings::config_write_lock()?;
+        let mut config = Config::load(&path).map_err(|error| error.to_string())?;
+        let provider = connection.apply(&mut config.agent)?;
+        let mut keys = keys
+            .lock()
+            .map_err(|_| "No se pudo acceder a las claves de sesión")?;
+        config.save(&path).map_err(|error| error.to_string())?;
+        if let Some(key) = key {
+            keys.insert(provider.base_url, key.to_owned());
+        } else if remove_key {
+            keys.remove(&provider.base_url);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Runs one turn: request, stream, tools, repeat. Ends on `Done`, on a
@@ -1393,7 +1481,8 @@ pub fn agent_info(agent: tauri::State<'_, DesktopAgent>) -> Result<AgentInfo, St
             .model
             .as_deref()
             .is_some_and(|model| !model.trim().is_empty()),
-        key_present: api_key().is_some(),
+        key_present: turn_provider(&config.agent)
+            .is_ok_and(|provider| api_key(&agent.keys, &provider).is_some()),
         auto_approve: config.agent.auto_approve,
         monthly_budget: config.agent.monthly_budget,
         month_spent,
@@ -1485,6 +1574,47 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::time::Duration;
+
+    #[test]
+    fn desktop_connection_preserves_policy_and_scopes_session_keys_to_the_endpoint() {
+        let mut settings = AgentSettings {
+            monthly_budget: Some(250),
+            retention_days: Some(30),
+            ..AgentSettings::default()
+        };
+        let connection = |url: &str| AgentConnection {
+            provider: "custom".into(),
+            model: " local-model ".into(),
+            base_url: url.into(),
+        };
+        let provider = connection("https://gateway.example/v1/")
+            .apply(&mut settings)
+            .unwrap();
+        assert_eq!(provider.base_url, "https://gateway.example/v1");
+        assert_eq!(provider.model, "local-model");
+        assert_eq!(settings.monthly_budget, Some(250));
+        assert_eq!(settings.retention_days, Some(30));
+        let keys = SessionKeys::default();
+        keys.lock()
+            .unwrap()
+            .insert(provider.base_url.clone(), "session-token".into());
+        assert_eq!(api_key(&keys, &provider).as_deref(), Some("session-token"));
+        let other = connection("https://other.example/v1")
+            .apply(&mut settings)
+            .unwrap();
+        assert_ne!(api_key(&keys, &other).as_deref(), Some("session-token"));
+        assert!(
+            connection("http://gateway.example/v1")
+                .apply(&mut settings)
+                .is_err()
+        );
+        assert!(
+            connection("http://127.0.0.1:11434/v1")
+                .apply(&mut settings)
+                .is_ok()
+        );
+        assert!(connection("").apply(&mut settings).is_err());
+    }
 
     type Events = Vec<(u64, AgentEvent)>;
 
