@@ -6,7 +6,7 @@
 //! not understand it skips, which is the only safe behavior for a terminal
 //! attached to arbitrary programs.
 
-use crate::blocks::Blocks;
+use crate::blocks::{BlockId, BlockState, Blocks};
 use crate::grid::{Color, Grid, Sgr};
 use crate::osc::{self, Event};
 
@@ -70,6 +70,7 @@ pub struct Terminal {
     osc: Vec<u8>,
     utf8: Vec<u8>,
     last_char: Option<char>,
+    block_output: Option<std::collections::BTreeMap<BlockId, String>>,
 }
 
 impl Terminal {
@@ -85,6 +86,42 @@ impl Terminal {
             osc: Vec::new(),
             utf8: Vec::new(),
             last_char: None,
+            block_output: None,
+        }
+    }
+
+    /// Retain a bounded transcript of printable output from marked commands.
+    pub fn enable_block_output(&mut self) {
+        self.block_output.get_or_insert_with(Default::default);
+    }
+
+    /// Printable output retained for a command. Full-screen output stays in the grid.
+    pub fn block_output(&self, id: BlockId) -> Option<&str> {
+        self.block_output.as_ref()?.get(&id).map(String::as_str)
+    }
+
+    fn capture_output(&mut self, ch: char) {
+        const MAX_BLOCKS: usize = 100;
+        const MAX_BYTES: usize = 8 * 1024;
+        let Some(output) = self.block_output.as_mut() else {
+            return;
+        };
+        let Some(block) = self
+            .blocks
+            .current()
+            .filter(|block| block.state == BlockState::Running)
+        else {
+            return;
+        };
+        if self.grid.alt_active() || (ch.is_control() && ch != '\n' && ch != '\t') {
+            return;
+        }
+        let text = output.entry(block.id).or_default();
+        if text.len() + ch.len_utf8() <= MAX_BYTES {
+            text.push(ch);
+        }
+        if output.len() > MAX_BLOCKS {
+            output.pop_first();
         }
     }
 
@@ -188,8 +225,14 @@ impl Terminal {
             0x00 => {}
             0x07 => {}
             0x08 => self.grid.backspace(),
-            0x09 => self.grid.tab(),
-            0x0a..=0x0c => self.grid.linefeed(),
+            0x09 => {
+                self.grid.tab();
+                self.capture_output('\t');
+            }
+            0x0a..=0x0c => {
+                self.grid.linefeed();
+                self.capture_output('\n');
+            }
             0x0d => self.grid.carriage_return(),
             0x7f => {}
             _ => self.utf8(byte),
@@ -321,6 +364,7 @@ impl Terminal {
                 if let Some(ch) = self.last_char {
                     for _ in 0..count(0, 1) {
                         self.grid.write_char(ch);
+                        self.capture_output(ch);
                     }
                 }
             }
@@ -419,6 +463,7 @@ impl Terminal {
                 for ch in text.chars() {
                     self.last_char = Some(ch);
                     self.grid.write_char(ch);
+                    self.capture_output(ch);
                 }
             }
             Err(error) if error.error_len().is_none() && self.utf8.len() < 4 => {}

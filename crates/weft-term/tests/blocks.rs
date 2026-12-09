@@ -185,3 +185,16 @@ fn many_blocks_keep_order() {
 
 use serde as _;
 use serde_json as _;
+
+#[test]
+fn command_line_and_transcript_survive_split_reads_and_ignore_full_screen_output() {
+    let mut terminal = weft_term::Terminal::new(30, 8);
+    terminal.enable_block_output();
+    terminal.feed(b"prompt\x1b]133;A\x07\x1b]633;E;echo\\x20hello\\x3");
+    terminal.feed(b"b\\\\world\x07\x1b]133;C\x07\x1b[32mhello\r\n");
+    terminal.feed(b"\x1b[?1049hhidden\x1b[?1049l\x1b]133;D;4\x07next prompt");
+    let block = terminal.blocks.done().next().expect("finished command");
+    assert_eq!(block.command, "echo hello;\\world");
+    assert_eq!(block.exit_code, Some(4));
+    assert_eq!(terminal.block_output(block.id), Some("hello\n"));
+}

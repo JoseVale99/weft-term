@@ -43,6 +43,8 @@ pub enum Event {
     PromptEnd,
     /// `OSC 133;C` — the command has been executed, output follows.
     CommandStart,
+    /// `OSC 633;E` — command line explicitly supplied by the shell.
+    CommandLine(String),
     /// `OSC 133;D;<code>` — the command finished. `None` when the shell did not
     /// report an exit code.
     CommandFinished { exit_code: Option<i32> },
@@ -169,10 +171,13 @@ impl Parser {
 pub fn parse_payload(payload: &str) -> Option<Event> {
     let mut parts = payload.split(';');
     match parts.next()? {
-        "133" | "633" => match parts.next().map(str::trim) {
+        code @ ("133" | "633") => match parts.next().map(str::trim) {
             Some("A") => Some(Event::PromptStart),
             Some("B") => Some(Event::PromptEnd),
             Some("C") => Some(Event::CommandStart),
+            Some("E") if code == "633" => {
+                parts.next().and_then(command_line).map(Event::CommandLine)
+            }
             Some("D") => Some(Event::CommandFinished {
                 exit_code: parts.next().and_then(|code| code.trim().parse().ok()),
             }),
@@ -181,6 +186,26 @@ pub fn parse_payload(payload: &str) -> Option<Event> {
         "7" => parts.next().map(|uri| Event::Cwd(uri.to_owned())),
         _ => None,
     }
+}
+
+fn command_line(encoded: &str) -> Option<String> {
+    let mut decoded = Vec::with_capacity(encoded.len());
+    let mut bytes = encoded.bytes();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\\' => match bytes.next()? {
+                b'\\' => decoded.push(b'\\'),
+                b'x' => {
+                    let high = char::from(bytes.next()?).to_digit(16)?;
+                    let low = char::from(bytes.next()?).to_digit(16)?;
+                    decoded.push((high * 16 + low) as u8);
+                }
+                _ => return None,
+            },
+            _ => decoded.push(byte),
+        }
+    }
+    String::from_utf8(decoded).ok()
 }
 
 /// Converts an OSC 7 `file://host/path` URI (or a bare path) into a path
