@@ -134,7 +134,11 @@ impl Screen {
                 && sent.scroll == scroll
                 && sent.palette == palette.name
                 && sent.rows.len() == cells.len()
-                && sent.rows.iter().zip(&cells).all(|(old, new)| old.len() == new.len())
+                && sent
+                    .rows
+                    .iter()
+                    .zip(&cells)
+                    .all(|(old, new)| old.len() == new.len())
         });
         let lines = cells
             .iter()
@@ -891,7 +895,13 @@ mod tests {
         });
         let started = Instant::now();
         let next = sessions
-            .snapshot_themed(id, Some(first.revision), 0, "weft-dark", Duration::from_secs(5))
+            .snapshot_themed(
+                id,
+                Some(first.revision),
+                0,
+                "weft-dark",
+                Duration::from_secs(5),
+            )
             .expect("waiting snapshot")
             .expect("changed while waiting");
         assert!(started.elapsed() < Duration::from_secs(1));
