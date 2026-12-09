@@ -41,14 +41,17 @@ un diseño propio coherente, legible y accesible a diferentes escalas.
 
 ## Fase 4 — IA y consumo
 
-- [ ] Conversación con streaming, contexto visible y aprobación de herramientas.
-- [ ] Cancelación, reintento, errores y modelos locales/remotos.
-- [ ] Tokens y solicitudes persistidos por conversación, proyecto y modelo.
-- [ ] Costes estimados con tarifas fechadas y estados de datos desconocidos.
-- [ ] Filtros temporales, retención y presupuesto configurable.
+- [x] Conversación con streaming, contexto visible y aprobación de herramientas.
+- [x] Cancelación, reintento, errores y modelos locales/remotos.
+- [x] Tokens y solicitudes persistidos por conversación, proyecto y modelo.
+- [x] Costes estimados con tarifas fechadas y estados de datos desconocidos.
+- [x] Filtros temporales, retención y presupuesto configurable.
 
 Aceptación: un proveedor de prueba demuestra éxito, error, reintento y
 cancelación. Los totales coinciden con solicitudes y respuestas reales.
+La aprobación y el registro están verificados con un servidor de prueba
+local en las pruebas del puente; falta el recorrido con un proveedor real
+en la ventana de Fedora, que pertenece a la revisión de la fase 5.
 
 ## Fase 5 — Certificación y distribución
 
@@ -79,6 +82,31 @@ por nombre y se expandió un bloque real para ver su comando, salida y estado.
 La importación TOML cambió la vista previa y el atajo de búsqueda. Se comprobó
 que la exportación al portapapeles contiene los mismos valores que quedaron
 guardados en el perfil.
+
+## Fase 4 en esta entrega
+
+La conversación vive en el panel Asistente: responde en streaming, muestra
+proveedor y modelo, guarda cada solicitud con sus tokens, latencia y coste
+estimado, y propone órdenes que requieren aprobación explícita. Una orden
+aprobada se envía a la terminal activa; una rechazada se informa al modelo.
+El asistente se abastece del directorio del espacio y de los comandos
+recientes del panel enfocado. La cancelación corta la espera del proveedor
+sin contabilizar dos veces y el reintento reenvía el último mensaje sin
+duplicarlo.
+
+El consumo se persiste en redb con retención configurable
+(`agent.retention_days`), tarifas fechadas (`[[agent.rate]]` con `since`),
+presupuesto mensual (`agent.monthly_budget`) y estados explícitos cuando el
+proveedor no informa tokens o no hay tarifa para el modelo. La vista Consumo
+de IA agrega totales por modelo y por proyecto con filtros de período.
+
+Las pruebas del puente cubren con un servidor de prueba local el streaming
+con usage, el error HTTP, la cancelación con la conexión abierta, el bucle
+de herramientas con aprobación, el reintento sin duplicado, la estimación
+de costes con tarifas fechadas y el registro de cada solicitud en redb.
+Las pruebas de interfaz cubren el reducer de la conversación y la
+agregación y formato del consumo. La comprobación con un proveedor real en
+la ventana de Fedora queda para la revisión visual de la fase 5.
 
 Las comprobaciones automatizadas incluyen 12 pruebas de interfaz y 20 del
 host Tauri, con PTY y redb reales. También pasaron la comprobación de tipos
