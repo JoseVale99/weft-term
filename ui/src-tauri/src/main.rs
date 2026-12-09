@@ -159,6 +159,7 @@ fn main() {
             terminal_snapshot,
             terminal_close,
             project::project_roots,
+            project::project_git_context,
             project::project_list,
             project::project_preview,
             project::terminal_blocks,
