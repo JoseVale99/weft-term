@@ -503,7 +503,10 @@ mod tests {
                 .as_deref(),
             Some("old-workflow")
         );
-        assert!(all(&database, WORKSPACES).expect("workspaces").is_empty());
+        assert_eq!(
+            all(&database, WORKSPACES).expect("workspaces"),
+            Vec::<(String, String)>::new()
+        );
         save(&database, WORKSPACES, "Backend", "new-layout").expect("workspace");
         drop(database);
 

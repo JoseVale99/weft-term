@@ -602,7 +602,10 @@ mod tests {
                 .expect_err("invalid name");
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         }
-        assert!(store.workspaces().expect("workspaces").is_empty());
+        assert_eq!(
+            store.workspaces().expect("workspaces"),
+            Vec::<(String, String)>::new()
+        );
         store
             .save_workspace(&"é".repeat(80), "layout")
             .expect("Unicode name");

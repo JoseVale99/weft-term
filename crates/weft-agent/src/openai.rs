@@ -524,7 +524,7 @@ mod tests {
         let mut parser = StreamParser::new();
         let snapshot = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120,\"prompt_tokens_details\":{\"cached_tokens\":75}}}\n";
         for _ in 0..2 {
-            assert!(parser.push(snapshot).unwrap().is_empty());
+            assert_eq!(parser.push(snapshot).unwrap(), []);
         }
         assert_eq!(parser.push("data: [DONE]\n").unwrap(), [Event::Done]);
         assert_eq!(
@@ -541,11 +541,11 @@ mod tests {
     #[test]
     fn absent_or_null_usage_remains_unknown() {
         let mut parser = StreamParser::new();
-        assert!(
+        assert_eq!(
             parser
                 .push("data: {\"choices\":[],\"usage\":null}\n")
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            []
         );
         assert_eq!(parser.usage(), None);
         assert_eq!(
@@ -589,7 +589,7 @@ mod tests {
             .unwrap();
         parser.push("tokens\":42}}").unwrap();
         assert_eq!(parser.usage(), None);
-        assert!(parser.finish().unwrap().is_empty());
+        assert_eq!(parser.finish().unwrap(), []);
         assert_eq!(parser.usage().unwrap().input_tokens, Some(42));
     }
 
