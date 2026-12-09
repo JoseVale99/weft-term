@@ -25,8 +25,8 @@ use weft_agent::{
 use weft_config::{Agent as AgentSettings, AgentRate, Config};
 use weft_store::UsageRecord;
 
-use crate::session::DesktopSessions;
 use crate::SettingsPath;
+use crate::session::DesktopSessions;
 
 /// Prompt every conversation starts with. It promises read-only tools and
 /// makes the approval gate explicit, so the model cannot claim it ran
@@ -139,16 +139,13 @@ struct TurnContext {
     pending: Option<Proposal>,
 }
 
-impl Turn {
-    fn last_user(&self) -> Option<String> {
-        self.messages
-            .lock()
-            .ok()?
-            .iter()
-            .rev()
-            .find(|message| message.role == Role::User)
-            .map(|message| message.content.clone())
-    }
+/// Last user prompt in a conversation, for the retry command.
+fn last_user_prompt(messages: &[Message]) -> Option<String> {
+    messages
+        .iter()
+        .rev()
+        .find(|message| message.role == Role::User)
+        .map(|message| message.content.clone())
 }
 
 /// Shared state of the desktop assistant.
@@ -307,9 +304,12 @@ impl DesktopAgent {
                     .sessions
                     .input(terminal, &format!("{}\r", proposal.command))
                 {
-                    Ok(()) => "the user approved the command; it was sent to the terminal"
-                        .to_owned(),
-                    Err(error) => format!("the user approved the command, but it could not be sent: {error}"),
+                    Ok(()) => {
+                        "the user approved the command; it was sent to the terminal".to_owned()
+                    }
+                    Err(error) => {
+                        format!("the user approved the command, but it could not be sent: {error}")
+                    }
                 },
                 None => "the user approved the command, but no terminal is open".to_owned(),
             },
@@ -332,14 +332,18 @@ impl DesktopAgent {
             return Err("Ya hay una respuesta en curso".into());
         }
         {
-            let mut messages = turn.messages.lock().map_err(|_| "agent state unavailable")?;
-            if messages.last().is_some_and(|message| message.role == Role::User) {
+            let mut messages = turn
+                .messages
+                .lock()
+                .map_err(|_| "agent state unavailable")?;
+            if !messages
+                .last()
+                .is_some_and(|message| message.role == Role::User)
+            {
                 // A failed turn leaves its prompt last; resending it again
                 // would duplicate the message.
-            } else {
-                let prompt = turn
-                    .last_user()
-                    .ok_or("No hay ningún mensaje que reintentar")?;
+                let prompt =
+                    last_user_prompt(&messages).ok_or("No hay ningún mensaje que reintentar")?;
                 messages.push(Message::new(Role::User, prompt));
             }
         }
@@ -367,9 +371,13 @@ impl DesktopAgent {
                 Ok(config) => config,
                 Err(error) => {
                     turn.active.store(false, Ordering::Release);
-                    emit(&emitter, turn.id, AgentEvent::Failed {
-                        message: error.to_string(),
-                    });
+                    emit(
+                        &emitter,
+                        turn.id,
+                        AgentEvent::Failed {
+                            message: error.to_string(),
+                        },
+                    );
                     return;
                 }
             };
@@ -383,7 +391,14 @@ impl DesktopAgent {
             };
             let key = api_key();
             let deps = TurnDeps { store };
-            run_turn(&deps, &turn, &config.agent, &provider, key.as_deref(), &emitter);
+            run_turn(
+                &deps,
+                &turn,
+                &config.agent,
+                &provider,
+                key.as_deref(),
+                &emitter,
+            );
         });
         Ok(())
     }
@@ -391,7 +406,9 @@ impl DesktopAgent {
     /// Reads the newest usage records for the usage view.
     pub fn usage(&self) -> Result<Vec<UsageRecord>, String> {
         let store = self.store.lock().map_err(|_| "usage store unavailable")?;
-        store.usage_records(USAGE_READ_LIMIT).map_err(|e| e.to_string())
+        store
+            .usage_records(USAGE_READ_LIMIT)
+            .map_err(|e| e.to_string())
     }
 
     /// Deletes every usage record.
@@ -413,7 +430,9 @@ fn turn_provider(agent: &AgentSettings) -> Result<Provider, String> {
         .model
         .clone()
         .filter(|model| !model.trim().is_empty())
-        .ok_or_else(|| "Configura `model` en la sección [agent] del archivo de ajustes".to_owned())?;
+        .ok_or_else(|| {
+            "Configura `model` en la sección [agent] del archivo de ajustes".to_owned()
+        })?;
     let provider = Provider::for_name(
         agent.provider.as_deref().unwrap_or("openai"),
         model,
@@ -445,39 +464,55 @@ fn run_turn(
     key: Option<&str>,
     emitter: &Emitter,
 ) {
-    let provider_name = settings
-        .provider
-        .clone()
-        .unwrap_or_else(|| "openai".to_owned());
+    let identity = RequestIdentity {
+        provider_name: settings.provider.as_deref().unwrap_or("openai"),
+        provider,
+    };
     for _ in 0..MAX_TOOL_ROUNDS {
         if turn.cancel.load(Ordering::Acquire) {
-            finish_turn(turn, emitter, AgentEvent::Failed {
-                message: "cancelada".to_owned(),
-            });
-            record(deps, settings, &provider_name, provider, turn, "cancelled", None, 0);
+            finish_turn(
+                turn,
+                emitter,
+                AgentEvent::Failed {
+                    message: "cancelada".to_owned(),
+                },
+            );
+            record(deps, settings, &identity, turn, "cancelled", None, 0);
             return;
         }
         let conversation = conversation_for(turn);
         if conversation.is_empty() {
-            finish_turn(turn, emitter, AgentEvent::Failed {
-                message: "la conversación está vacía".to_owned(),
-            });
+            finish_turn(
+                turn,
+                emitter,
+                AgentEvent::Failed {
+                    message: "la conversación está vacía".to_owned(),
+                },
+            );
             return;
         }
         let request = match Request::new(provider.clone(), conversation) {
             Ok(request) => request,
             Err(error) => {
-                finish_turn(turn, emitter, AgentEvent::Failed {
-                    message: error.to_string(),
-                });
-                record(deps, settings, &provider_name, provider, turn, "error", None, 0);
+                finish_turn(
+                    turn,
+                    emitter,
+                    AgentEvent::Failed {
+                        message: error.to_string(),
+                    },
+                );
+                record(deps, settings, &identity, turn, "error", None, 0);
                 return;
             }
         };
-        emit(emitter, turn.id, AgentEvent::Started {
-            provider: provider_name.clone(),
-            model: provider.model.clone(),
-        });
+        emit(
+            emitter,
+            turn.id,
+            AgentEvent::Started {
+                provider: identity.provider_name.to_owned(),
+                model: provider.model.clone(),
+            },
+        );
         let started = Instant::now();
         let mut text = String::new();
         let mut calls = Vec::new();
@@ -498,37 +533,50 @@ fn run_turn(
         let latency = started.elapsed().as_millis() as u64;
         match result {
             Ok(Some(usage)) => {
-                let cost = estimate_cost(&settings.rates, &today_date(), &provider.model, &usage);
-                emit(emitter, turn.id, AgentEvent::Usage {
-                    input_tokens: usage.input_tokens,
-                    output_tokens: usage.output_tokens,
-                    cached_tokens: usage.cached_input_tokens,
-                    latency_ms: latency,
-                    cost_micro_usd: cost,
-                });
-                record(deps, settings, &provider_name, provider, turn, "ok", Some(usage), latency);
+                let cost = estimate_cost(
+                    &settings.rates,
+                    &today_date(),
+                    identity.provider.model.as_str(),
+                    &usage,
+                );
+                emit(
+                    emitter,
+                    turn.id,
+                    AgentEvent::Usage {
+                        input_tokens: usage.input_tokens,
+                        output_tokens: usage.output_tokens,
+                        cached_tokens: usage.cached_input_tokens,
+                        latency_ms: latency,
+                        cost_micro_usd: cost,
+                    },
+                );
+                record(deps, settings, &identity, turn, "ok", Some(usage), latency);
             }
             Ok(None) => {
-                record(deps, settings, &provider_name, provider, turn, "ok", None, latency);
+                record(deps, settings, &identity, turn, "ok", None, latency);
             }
             Err(error) => {
                 let message = error.to_string();
-                let status = if message.contains("cancelled") {
-                    "cancelled"
-                } else {
-                    "error"
-                };
-                record(deps, settings, &provider_name, provider, turn, status, None, latency);
+                if message.contains("cancelled") {
+                    record(deps, settings, &identity, turn, "cancelled", None, latency);
+                    finish_turn(
+                        turn,
+                        emitter,
+                        AgentEvent::Failed {
+                            message: "cancelada".to_owned(),
+                        },
+                    );
+                    return;
+                }
+                record(deps, settings, &identity, turn, "error", None, latency);
                 finish_turn(turn, emitter, AgentEvent::Failed { message });
                 return;
             }
         }
-        if !text.is_empty() {
-            turn.messages
-                .lock()
-                .map_err(|_| "agent state unavailable")
-                .ok()
-                .map(|mut messages| messages.push(Message::new(Role::Assistant, text)));
+        if !text.is_empty()
+            && let Ok(mut messages) = turn.messages.lock()
+        {
+            messages.push(Message::new(Role::Assistant, text));
         }
         if calls.is_empty() {
             finish_turn(turn, emitter, AgentEvent::Done);
@@ -537,9 +585,13 @@ fn run_turn(
         let mut results = String::new();
         for call in &calls {
             if turn.cancel.load(Ordering::Acquire) {
-                finish_turn(turn, emitter, AgentEvent::Failed {
-                    message: "cancelada".to_owned(),
-                });
+                finish_turn(
+                    turn,
+                    emitter,
+                    AgentEvent::Failed {
+                        message: "cancelada".to_owned(),
+                    },
+                );
                 return;
             }
             let output = match panel_call(turn, call, emitter) {
@@ -548,25 +600,25 @@ fn run_turn(
                 Ok(None) => return,
                 Err(error) => format!("error: {error}"),
             };
-            emit(emitter, turn.id, AgentEvent::Tool {
-                name: call.name.clone(),
-                output: output.clone(),
-            });
+            emit(
+                emitter,
+                turn.id,
+                AgentEvent::Tool {
+                    name: call.name.clone(),
+                    output: output.clone(),
+                },
+            );
             results.push_str(&format!("### {}\n{output}\n", call.name));
         }
-        turn.messages
-            .lock()
-            .map_err(|_| "agent state unavailable")
-            .ok()
-            .map(|mut messages| {
-                messages.push(Message::new(
-                    Role::User,
-                    format!(
-                        "Tool output:\n{results}\nContinue with the task. Do not repeat a \
-                         command that already ran."
-                    ),
-                ));
-            });
+        if let Ok(mut messages) = turn.messages.lock() {
+            messages.push(Message::new(
+                Role::User,
+                format!(
+                    "Tool output:\n{results}\nContinue with the task. Do not repeat a \
+                     command that already ran."
+                ),
+            ));
+        }
     }
     finish_turn(turn, emitter, AgentEvent::Done);
 }
@@ -592,7 +644,11 @@ fn panel_call(turn: &Arc<Turn>, call: &ToolCall, emitter: &Emitter) -> io::Resul
         Err(error) => return Ok(Some(format!("error: invalid tool arguments: {error}"))),
     };
     let (project, recent, scrollback) = match turn.context.lock() {
-        Ok(context) => (context.project.clone(), context.recent.clone(), context.scrollback.clone()),
+        Ok(context) => (
+            context.project.clone(),
+            context.recent.clone(),
+            context.scrollback.clone(),
+        ),
         Err(_) => return Err(io::Error::other("agent state unavailable")),
     };
     let output = match call.name.as_str() {
@@ -615,11 +671,7 @@ fn panel_call(turn: &Arc<Turn>, call: &ToolCall, emitter: &Emitter) -> io::Resul
                 context.pending = Some(Proposal::new(command.clone(), reason.clone()));
             }
             turn.active.store(false, Ordering::Release);
-            emit(
-                emitter,
-                turn.id,
-                AgentEvent::Proposal { command, reason },
-            );
+            emit(emitter, turn.id, AgentEvent::Proposal { command, reason });
             return Ok(None);
         }
         other => Ok(format!("error: unknown tool `{other}`")),
@@ -732,7 +784,11 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let shifted = (5 * day_of_year + 2) / 153;
     let day = (day_of_year - (153 * shifted + 2) / 5 + 1) as u32;
-    let month = (if shifted < 10 { shifted + 3 } else { shifted - 9 }) as u32;
+    let month = (if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    }) as u32;
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
@@ -757,12 +813,17 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// Identity of the provider a request was sent to.
+struct RequestIdentity<'a> {
+    provider_name: &'a str,
+    provider: &'a Provider,
+}
+
 /// Records one request in the usage ledger.
 fn record(
     deps: &TurnDeps,
     settings: &AgentSettings,
-    provider_name: &str,
-    provider: &Provider,
+    identity: &RequestIdentity<'_>,
     turn: &Arc<Turn>,
     status: &str,
     usage: Option<TokenUsage>,
@@ -777,8 +838,8 @@ fn record(
         at: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs()),
-        provider: provider_name.to_owned(),
-        model: provider.model.clone(),
+        provider: identity.provider_name.to_owned(),
+        model: identity.provider.model.clone(),
         conversation: turn.id.to_string(),
         project,
         status: status.to_owned(),
@@ -786,8 +847,14 @@ fn record(
         output_tokens: usage.and_then(|usage| usage.output_tokens),
         cached_tokens: usage.and_then(|usage| usage.cached_input_tokens),
         latency_ms,
-        cost_micro_usd: usage
-            .and_then(|usage| estimate_cost(&settings.rates, &today_date(), &provider.model, &usage)),
+        cost_micro_usd: usage.and_then(|usage| {
+            estimate_cost(
+                &settings.rates,
+                &today_date(),
+                identity.provider.model.as_str(),
+                &usage,
+            )
+        }),
     };
     if let Ok(store) = deps.store.lock() {
         let _ = store.append_usage(&entry);
@@ -1347,6 +1414,8 @@ pub struct EmitterState(pub Emitter);
 
 /// Starts or continues a conversation with one user prompt and returns the
 /// turn identifier the events will carry.
+// The IPC signature stays flat so the WebView sends plain JSON fields.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn agent_prompt(
     agent: tauri::State<'_, DesktopAgent>,
@@ -1413,7 +1482,6 @@ pub fn agent_usage_clear(agent: tauri::State<'_, DesktopAgent>) -> Result<(), St
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::process::{Child, Command, Stdio};
     use std::time::Duration;
 
     type Events = Vec<(u64, AgentEvent)>;
@@ -1519,7 +1587,10 @@ mod tests {
     }
 
     fn deps() -> (TurnDeps, PathBuf) {
-        let root = std::env::temp_dir().join(format!("weft-agent-{}", std::process::id()));
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("weft-agent-{}-{sequence}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = weft_store::Store::open(&root).expect("store");
         (
@@ -1530,18 +1601,19 @@ mod tests {
         )
     }
 
-    fn serve(address: String, body: &'static str) -> std::thread::JoinHandle<()> {
-        let (ready, wait) = std::sync::mpsc::channel();
-        let handle = std::thread::spawn(move || {
-            let listener = TcpListener::bind(&address).expect("bind mock");
-            ready.send(()).expect("signal");
+    fn listen() -> (TcpListener, String) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind mock");
+        let address = listener.local_addr().expect("local addr").to_string();
+        (listener, address)
+    }
+
+    fn serve(listener: TcpListener, body: &'static str) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
             read_test_request(&mut stream);
             stream.write_all(body.as_bytes()).unwrap();
             stream.flush().unwrap();
-        });
-        wait.recv_timeout(Duration::from_secs(5)).expect("ready");
-        handle
+        })
     }
 
     #[test]
@@ -1550,22 +1622,30 @@ mod tests {
         let project = root.clone();
         let (emitter, events) = collector();
         let turn = turn("hola", &project);
-        let port = free_port();
+        let (listener, address) = listen();
         let server = serve(
-            format!("127.0.0.1:{port}"),
+            listener,
             "HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"hola\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":75}}}\n\ndata: [DONE]\n\n",
         );
-        let settings = settings(&format!("http://127.0.0.1:{port}/v1"));
+        let settings = settings(&format!("http://{address}/v1"));
         let provider = turn_provider(&settings).unwrap();
         run_turn(&deps, &turn, &settings, &provider, None, &emitter);
         server.join().unwrap();
 
         let events = events.lock().unwrap();
         assert!(matches!(events[0], (7, AgentEvent::Started { .. })));
-        assert_eq!(events[1], (7, AgentEvent::Text { text: "hola".to_owned() }));
+        assert_eq!(
+            events[1],
+            (
+                7,
+                AgentEvent::Text {
+                    text: "hola".to_owned()
+                }
+            )
+        );
         assert!(matches!(
             events[2],
-            (7, AgentEvent::Usage { latency_ms: 0, .. })
+            (7, AgentEvent::Usage { latency_ms, .. }) if latency_ms <= 5_000
         ));
         assert_eq!(events.last().unwrap(), &(7, AgentEvent::Done));
         assert!(!turn.active.load(Ordering::Acquire));
@@ -1585,17 +1665,20 @@ mod tests {
         let (deps, root) = deps();
         let (emitter, events) = collector();
         let turn = turn("hola", &root);
-        let port = free_port();
+        let (listener, address) = listen();
         let server = serve(
-            format!("127.0.0.1:{port}"),
+            listener,
             "HTTP/1.1 500 Server Error\r\nContent-Length: 5\r\n\r\noops!",
         );
-        let settings = settings(&format!("http://127.0.0.1:{port}/v1"));
+        let settings = settings(&format!("http://{address}/v1"));
         let provider = turn_provider(&settings).unwrap();
         run_turn(&deps, &turn, &settings, &provider, None, &emitter);
         server.join().unwrap();
         let events = events.lock().unwrap();
-        assert!(matches!(events.last().unwrap(), (7, AgentEvent::Failed { .. })));
+        assert!(matches!(
+            events.last().unwrap(),
+            (7, AgentEvent::Failed { .. })
+        ));
         let records = deps.store.lock().unwrap().usage_records(10).unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].status, "error");
@@ -1608,12 +1691,21 @@ mod tests {
         let (deps, root) = deps();
         let (emitter, events) = collector();
         let turn = turn("hola", &root);
-        let port = free_port();
-        let server = serve(
-            format!("127.0.0.1:{port}"),
-            "HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
-        );
-        let settings = settings(&format!("http://127.0.0.1:{port}/v1"));
+        let (listener, address) = listen();
+        // The server keeps the connection open, so the client can only leave
+        // through cancellation, not through EOF.
+        let (released, wait) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            read_test_request(&mut stream);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+                .unwrap();
+            stream.flush().unwrap();
+            wait.recv_timeout(Duration::from_secs(5))
+                .expect("client leaves through cancellation");
+        });
+        let settings = settings(&format!("http://{address}/v1"));
         let provider = turn_provider(&settings).unwrap();
         let canceller = {
             let turn = Arc::clone(&turn);
@@ -1624,9 +1716,12 @@ mod tests {
         };
         run_turn(&deps, &turn, &settings, &provider, None, &emitter);
         canceller.join().unwrap();
+        released.send(()).unwrap();
         server.join().unwrap();
         let events = events.lock().unwrap();
-        assert!(matches!(events.last().unwrap(), (7, AgentEvent::Failed { message } ) if message == "cancelada"));
+        assert!(
+            matches!(events.last().unwrap(), (7, AgentEvent::Failed { message } ) if message == "cancelada")
+        );
         let records = deps.store.lock().unwrap().usage_records(10).unwrap();
         assert!(records.iter().all(|record| record.status == "cancelled"));
         std::fs::remove_dir_all(root).unwrap();
@@ -1636,7 +1731,7 @@ mod tests {
     fn tools_read_only_inside_the_project_and_proposals_end_the_turn() {
         let (_deps, root) = deps();
         std::fs::create_dir_all(root.join("project/src")).unwrap();
-        std::fs::write(root.join("project/src/main.rs"), "}").unwrap();
+        std::fs::write(root.join("project/src/main.rs"), "fn main() {}").unwrap();
         let project = root.join("project");
         let (emitter, events) = collector();
         let turn = turn("lista", &project);
@@ -1685,30 +1780,34 @@ mod tests {
                 ..TurnContext::default()
             }),
         });
-        let port = free_port();
         // Round 1 returns a tool call; round 2 answers and finishes. The mock
         // serves two sequential requests on two connections.
         let body = "HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"list_dir\",\"arguments\":\"{\\\"path\\\":\\\".\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n";
-        let (ready, wait) = std::sync::mpsc::channel();
-        let address = format!("127.0.0.1:{port}");
+        let (listener, address) = listen();
         let server = std::thread::spawn(move || {
-            let listener = TcpListener::bind(&address).expect("bind");
-            ready.send(()).unwrap();
-            for body in [body, "HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"listo\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n"] {
+            for body in [
+                body,
+                "HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"listo\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n",
+            ] {
                 let (mut stream, _) = listener.accept().expect("accept");
                 read_test_request(&mut stream);
                 stream.write_all(body.as_bytes()).unwrap();
                 stream.flush().unwrap();
             }
         });
-        wait.recv_timeout(Duration::from_secs(5)).unwrap();
-        let settings = settings(&format!("http://127.0.0.1:{port}/v1"));
+        let settings = settings(&format!("http://{address}/v1"));
         let provider = turn_provider(&settings).unwrap();
         run_turn(&deps, &turn, &settings, &provider, None, &emitter);
         server.join().unwrap();
         let events = events.lock().unwrap();
-        assert!(events.iter().any(|(_, event)| matches!(event, AgentEvent::Tool { name, .. } if name == "list_dir")));
-        assert!(events.iter().any(|(_, event)| matches!(event, AgentEvent::Text { text } if text == "listo")));
+        assert!(events.iter().any(
+            |(_, event)| matches!(event, AgentEvent::Tool { name, .. } if name == "list_dir")
+        ));
+        assert!(
+            events
+                .iter()
+                .any(|(_, event)| matches!(event, AgentEvent::Text { text } if text == "listo"))
+        );
         assert_eq!(events.last().unwrap(), &(9, AgentEvent::Done));
         let records = deps.store.lock().unwrap().usage_records(10).unwrap();
         assert_eq!(records.len(), 2);
@@ -1721,12 +1820,12 @@ mod tests {
         let (deps, root) = deps();
         let (emitter, events) = collector();
         let turn = turn("hola", &root);
-        let port = free_port();
+        let (listener, address) = listen();
         let server = serve(
-            format!("127.0.0.1:{port}"),
+            listener,
             "HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
         );
-        let first = settings(&format!("http://127.0.0.1:{port}/v1"));
+        let first = settings(&format!("http://{address}/v1"));
         let provider = turn_provider(&first).unwrap();
         run_turn(&deps, &turn, &first, &provider, None, &emitter);
         server.join().unwrap();
@@ -1734,17 +1833,17 @@ mod tests {
         // prompt again and the conversation keeps both.
         {
             let mut messages = turn.messages.lock().unwrap();
-            if messages.last().is_some_and(|m| m.role != Role::User) {
-                let prompt = turn.last_user().unwrap();
+            if !messages.last().is_some_and(|m| m.role == Role::User) {
+                let prompt = last_user_prompt(&messages).unwrap();
                 messages.push(Message::new(Role::User, prompt));
             }
         }
-        let port = free_port();
+        let (listener, address) = listen();
         let server = serve(
-            format!("127.0.0.1:{port}"),
+            listener,
             "HTTP/1.1 200 OK\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"otra\"}}]}\n\ndata: [DONE]\n\n",
         );
-        let second = settings(&format!("http://127.0.0.1:{port}/v1"));
+        let second = settings(&format!("http://{address}/v1"));
         let provider = turn_provider(&second).unwrap();
         run_turn(&deps, &turn, &second, &provider, None, &emitter);
         server.join().unwrap();
@@ -1787,7 +1886,10 @@ mod tests {
         };
         // 2000 * 1500/1000 + 1000 * 6000/1000 = 3000 + 6000 micro-USD.
         assert_eq!(estimate_cost(&rates, today, "m", &usage), Some(9_000));
-        assert_eq!(estimate_cost(&rates, "2026-05-01", "m", &usage), Some(4_000));
+        assert_eq!(
+            estimate_cost(&rates, "2026-05-01", "m", &usage),
+            Some(4_000)
+        );
         assert_eq!(estimate_cost(&rates, today, "otro", &usage), Some(30));
         assert_eq!(
             estimate_cost(&rates, today, "m", &TokenUsage::default()),
@@ -1801,17 +1903,9 @@ mod tests {
     fn dates_round_trip_between_days_and_civil_dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_723), (2024, 1, 1));
-        assert_eq!(month_start("2026-06-15"), Some(1_780_300_800));
+        assert_eq!(month_start("2026-06-15"), Some(1_780_272_000));
         assert_eq!(month_start("1970-01-01"), Some(0));
         assert_eq!(month_start("malo"), None);
-    }
-
-    fn free_port() -> u16 {
-        TcpListener::bind(("127.0.0.1", 0))
-            .expect("bind probe")
-            .local_addr()
-            .expect("local addr")
-            .port()
     }
 
     fn read_test_request(stream: &mut TcpStream) {
