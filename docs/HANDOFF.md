@@ -20,9 +20,13 @@ independiente de la interfaz. Las reglas de contribución están en
   cancelar y guardar. La portabilidad TOML incluye solo la apariencia y los
   atajos. La búsqueda del espacio abarca nombres y rutas de archivos, comandos
   y su salida, con el explorador y la vista previa de archivos de solo lectura.
-- **Fase 4.** Pendiente integrar en Tauri la conversación con streaming, la
-  aprobación de herramientas y el registro de consumo. El frontend GPU
-  anterior ya tiene un agente con streaming y métricas por solicitud.
+- **Fase 4.** Completada en la ventana de pruebas con servidor local: el
+  asistente Svelte conversa en streaming con el host Tauri, propone órdenes
+  con aprobación explícita y envía las aprobadas a la terminal activa.
+  Cada solicitud queda en redb con tokens, latencia, estado y coste
+  estimado con tarifas fechadas; la vista Consumo de IA agrega por modelo,
+  proyecto y período, con presupuesto mensual, retención y borrado.
+  Pendiente el recorrido con un proveedor real en Fedora.
 - **Fase 5.** Pendientes accesibilidad y rendimiento, comprobación multiplataforma
   en runners reales, paquetes, actualización e instalación.
 
@@ -55,6 +59,12 @@ de hasta 64 KiB, y se omiten enlaces simbólicos y los directorios `.git`,
   búsqueda y acciones de bloques.
 - [workspaces.rs](../ui/src-tauri/src/workspaces.rs) captura y restaura layouts
   compartidos y administra el ciclo de vida de los paneles.
+- [agent.rs](../ui/src-tauri/src/agent.rs) ejecuta los turnos del asistente con
+  streaming, aprobación y registro de consumo.
+- [Assistant.svelte](../ui/src/lib/Assistant.svelte) y
+  [Usage.svelte](../ui/src/lib/Usage.svelte) muestran la conversación y el
+  consumo; [agent.ts](../ui/src/lib/agent.ts) concentra el reducer y la
+  agregación probados.
 - [project.rs](../ui/src-tauri/src/project.rs) conecta las vistas de archivos y
   bloques con Rust.
 - [settings.rs](../ui/src-tauri/src/settings.rs) valida y aplica la apariencia.
