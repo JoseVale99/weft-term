@@ -306,7 +306,7 @@ red = "#ff0000"
     assert_eq!(config.themes[0].name, "solar");
     assert_eq!(config.themes[0].terminal.background, "#101010");
     assert_eq!(config.themes[0].normal.red, "#ff0000");
-    assert!(config.themes[0].normal.green.is_empty());
+    assert_eq!(config.themes[0].normal.green, "");
 }
 
 #[test]
