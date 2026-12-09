@@ -41,3 +41,31 @@ test('paste uses the PTY mode and prevents embedded bracket terminators', () => 
   assert.equal(encodeTerminalPaste('text', true), '\x1b[200~text\x1b[201~')
   assert.equal(encodeTerminalPaste('hi\x1b[201~', true), '\x1b[200~hi[201~\x1b[201~')
 })
+
+const cells = (text: string): import('./desktop.ts').Cell[] => Array.from(text).map((text) => ({
+  text, fg: null, bg: null, bold: false, italic: false, underline: false, wide: 1,
+}))
+
+test('selection copies a forward or backward span and trims terminal padding', async () => {
+  const { selectionText } = await import('./desktop.ts')
+  const lines = [cells('one  '), cells('two  '), cells('three')]
+  const start = { row: 0, column: 1 }
+  const end = { row: 2, column: 3 }
+  assert.equal(selectionText(lines, start, end), 'ne\ntwo\nthr')
+  assert.equal(selectionText(lines, end, start), 'ne\ntwo\nthr')
+  assert.equal(selectionText(lines, start, start), '')
+  assert.equal(selectionText([], start, end), '')
+  assert.equal(selectionText(lines, { row: -1, column: -5 }, { row: 99, column: 99 }), 'one\ntwo\nthree')
+})
+
+test('selection includes wide glyphs once even when starting on their trailing cell', async () => {
+  const { selectionText } = await import('./desktop.ts')
+  const line = cells('a界 b')
+  line[1].wide = 2
+  line[2].wide = 0
+  line[2].text = ''
+  assert.equal(selectionText([line], { row: 0, column: 1 }, { row: 0, column: 3 }), '界')
+  assert.equal(selectionText([line], { row: 0, column: 2 }, { row: 0, column: 3 }), '界')
+  assert.equal(selectionText([line], { row: 0, column: 3 }, { row: 0, column: 1 }), '界')
+  assert.equal(selectionText([line], { row: 0, column: 0 }, { row: 0, column: 4 }), 'a界b')
+})

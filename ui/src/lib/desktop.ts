@@ -11,6 +11,7 @@ export interface Cell {
 }
 
 export interface Snapshot {
+  error?: string | null
   id: number
   revision: number
   cols: number
@@ -20,17 +21,19 @@ export interface Snapshot {
   lines: Cell[][]
   exited: boolean
   history_len: number
+  scroll?: number
+  cwd: string | null
   bracketed_paste?: boolean
 }
 
-export const createTerminal = (cols: number, rows: number) =>
-  invoke<number>('terminal_create', { cols, rows })
+export const createTerminal = (cols: number, rows: number, cwd?: string | null) =>
+  invoke<number>('terminal_create', { cols, rows, cwd: cwd ?? null })
 export const inputTerminal = (id: number, text: string) =>
   invoke<void>('terminal_input', { id, text })
 export const resizeTerminal = (id: number, cols: number, rows: number) =>
   invoke<void>('terminal_resize', { id, cols, rows })
-export const snapshotTerminal = (id: number, revision: number | null) =>
-  invoke<Snapshot | null>('terminal_snapshot', { id, revision })
+export const snapshotTerminal = (id: number, revision: number | null, scroll = 0) =>
+  invoke<Snapshot | null>('terminal_snapshot', { id, revision, scroll })
 export const closeTerminal = (id: number) => invoke<void>('terminal_close', { id })
 
 export interface TerminalKey {
@@ -69,8 +72,9 @@ export function encodeTerminalKey(event: TerminalKey): string | null {
   if (event.key === 'Backspace') return event.altKey ? '\x1b\x7f' : '\x7f'
   if (event.ctrlKey) {
     if (event.key === ' ') return '\x00'
-    const ascii = event.key.toUpperCase().charCodeAt(0)
-    if (event.key.length === 1 && ascii >= 64 && ascii <= 95) {
+    const upper = event.key.toUpperCase()
+    const ascii = upper.charCodeAt(0)
+    if (upper.length === 1 && ascii >= 64 && ascii <= 95) {
       return `${event.altKey ? '\x1b' : ''}${String.fromCharCode(ascii - 64)}`
     }
     if (event.key === '?') return '\x7f'
@@ -84,4 +88,36 @@ export function encodeTerminalPaste(text: string, bracketed: boolean): string {
   // A pasted closing marker must not escape the application's paste transaction.
   const content = text.replaceAll('\x1b', '').replace(/\r\n|\n/g, '\r')
   return bracketed ? `\x1b[200~${content}\x1b[201~` : content
+}
+
+
+export interface CellPoint {
+  row: number
+  column: number
+}
+
+/** Extract selected cells in reading order, with wide glyphs included once. */
+export function selectionText(lines: Cell[][], anchor: CellPoint, focus: CellPoint): string {
+  if (lines.length === 0) return ''
+  const bounded = (point: CellPoint): CellPoint => {
+    const row = Math.max(0, Math.min(lines.length - 1, Math.floor(point.row)))
+    return { row, column: Math.max(0, Math.min(lines[row].length, Math.floor(point.column))) }
+  }
+  const first = bounded(anchor)
+  const last = bounded(focus)
+  const forward = first.row < last.row || (first.row === last.row && first.column <= last.column)
+  const [start, end] = forward ? [first, last] : [last, first]
+  if (start.row === end.row && start.column === end.column) return ''
+  const selected: string[] = []
+  for (let row = start.row; row <= end.row; row++) {
+    const from = row === start.row ? start.column : 0
+    const to = row === end.row ? end.column : lines[row].length
+    let text = ''
+    for (let column = 0; column < lines[row].length; column++) {
+      const cell = lines[row][column]
+      if (cell.wide !== 0 && column < to && column + cell.wide > from) text += cell.text
+    }
+    selected.push(text.replace(/[ \t]+$/, ''))
+  }
+  return selected.join('\n')
 }
