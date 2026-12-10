@@ -1,9 +1,10 @@
-//! Read-only browsing rooted in a native pane directory.
+//! File browsing and editing rooted in a native pane directory.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 
@@ -12,6 +13,9 @@ use crate::session::{BlockDto, DesktopSessions};
 const SEARCH_RESULTS: usize = 100;
 const SEARCH_BUDGET: usize = 20_000;
 const DIRECTORY_LIMIT: usize = 2_000;
+const TEXT_LIMIT: usize = 64 * 1024;
+static SAVE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+static EDIT_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Serialize)]
 pub struct Entry {
@@ -121,16 +125,15 @@ fn browse(root: &Path, relative: &str, query: &str) -> Result<Listing, String> {
 }
 
 fn preview(root: &Path, relative: &str) -> Result<String, String> {
-    const LIMIT: u64 = 64 * 1024;
     let path = resolve(root, relative)?;
     if !path.is_file() {
         return Err("Selecciona un archivo de texto".into());
     }
     let mut bytes = Vec::new();
     File::open(path)
-        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .and_then(|file| file.take(TEXT_LIMIT as u64 + 1).read_to_end(&mut bytes))
         .map_err(|error| error.to_string())?;
-    if bytes.len() as u64 > LIMIT || bytes.contains(&0) {
+    if bytes.len() > TEXT_LIMIT || bytes.contains(&0) {
         return Err("La vista previa admite texto UTF-8 de hasta 64 KiB".into());
     }
     String::from_utf8(bytes).map_err(|_| "La vista previa admite texto UTF-8".into())
@@ -291,13 +294,80 @@ pub async fn project_preview(
     id: u64,
     path: String,
     follow_cwd: Option<bool>,
+    expected_root: Option<String>,
 ) -> Result<String, String> {
     let sessions = Arc::clone(state.inner());
     crate::background(move || {
-        preview(
-            &browsing_root(&sessions, id, follow_cwd.unwrap_or(false))?,
-            &path,
-        )
+        let root = browsing_root(&sessions, id, follow_cwd.unwrap_or(false))?;
+        if expected_root
+            .as_deref()
+            .is_some_and(|expected| Path::new(expected) != root)
+        {
+            return Err("La terminal cambió de carpeta. Vuelve a abrir el archivo.".into());
+        }
+        preview(&root, &path)
+    })
+    .await
+}
+
+fn save_file(root: &Path, relative: &str, original: &str, contents: &str) -> Result<(), String> {
+    if contents.len() > TEXT_LIMIT || contents.contains('\0') {
+        return Err("El editor admite texto UTF-8 de hasta 64 KiB".into());
+    }
+    let _lock = EDIT_WRITE.lock().map_err(|error| error.to_string())?;
+    let path = resolve(root, relative)?;
+    if preview(root, relative)? != original {
+        return Err(
+            "El archivo cambió en disco. Revisa los cambios antes de volver a abrirlo.".into(),
+        );
+    }
+    let permissions = fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .permissions();
+    if permissions.readonly() {
+        return Err("El archivo está protegido contra escritura".into());
+    }
+    let temporary = path.with_file_name(format!(
+        ".weft-save-{}-{}",
+        std::process::id(),
+        SAVE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut output = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| error.to_string())?;
+    let result = (|| {
+        output.set_permissions(permissions)?;
+        output.write_all(contents.as_bytes())?;
+        output.sync_all()?;
+        drop(output);
+        fs::rename(&temporary, &path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn project_save(
+    state: tauri::State<'_, Arc<DesktopSessions>>,
+    id: u64,
+    expected_root: String,
+    path: String,
+    original: String,
+    contents: String,
+) -> Result<(), String> {
+    let sessions = Arc::clone(state.inner());
+    crate::background(move || {
+        let root = browsing_root(&sessions, id, true)?;
+        if root != Path::new(&expected_root) {
+            return Err(
+                "La terminal cambió de carpeta. Vuelve a abrir el archivo para guardarlo.".into(),
+            );
+        }
+        save_file(&root, &path, &original, &contents)
     })
     .await
 }
@@ -394,6 +464,24 @@ mod tests {
             start.canonicalize().expect("canonical starting path")
         );
         drop(sessions);
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn editor_saves_text_and_refuses_stale_or_outside_writes() {
+        let path = std::env::temp_dir().join(format!("weft-save-{}", std::process::id()));
+        fs::create_dir_all(&path).expect("fixture");
+        let root = path.canonicalize().expect("canonical root");
+        fs::write(root.join("notes.txt"), "old\r\n").expect("initial file");
+        save_file(&root, "notes.txt", "old\r\n", "new\r\n").expect("save edit");
+        assert_eq!(preview(&root, "notes.txt").expect("saved file"), "new\r\n");
+        assert!(save_file(&root, "notes.txt", "old\r\n", "stale").is_err());
+        assert!(save_file(&root, "../notes.txt", "", "outside").is_err());
+        assert!(save_file(&root, "notes.txt", "new\r\n", &"x".repeat(TEXT_LIMIT + 1)).is_err());
+        assert_eq!(
+            preview(&root, "notes.txt").expect("unchanged file"),
+            "new\r\n"
+        );
         fs::remove_dir_all(root).expect("cleanup");
     }
 
