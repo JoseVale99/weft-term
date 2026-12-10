@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { invoke } from '@tauri-apps/api/core'
-  import { ArrowUp, ChevronRight, Copy, FileText, Folder, FolderOpen, RefreshCw, X } from '@lucide/svelte'
+  import { ArrowUp, ChevronRight, Copy, FileCode, FileText, Folder, FolderOpen, RefreshCw, X } from '@lucide/svelte'
 
   type Mode = 'files' | 'blocks' | 'search'
   type Root = { id: number; root: string }
@@ -37,6 +37,7 @@
   let previewRequest = 0
   let lastPane: number | undefined
   let lastCwd: string | null = null
+  const showEditor = $derived(file !== null && mode !== 'blocks')
   const fileLines = $derived(file?.contents?.replaceAll('\r\n', '\n').split('\n') ?? [])
   const root = $derived(selectedRoot ?? directories[0]?.id)
   const scope = $derived(roots.join(','))
@@ -171,107 +172,127 @@
   }
 </script>
 
-<aside id="project-tools" hidden={!open} data-wide={mode !== 'files' || file !== null} aria-label={titles[mode]} class="project-tools w-60 shrink-0 data-[wide=true]:w-[min(34rem,48vw)] flex-col border-l border-content/10 bg-panel max-w-[48vw]">
-  <header class="flex items-center justify-between gap-2 border-b border-content/10 p-3">
-    <h2 class="font-medium">{titles[mode]}</h2>
-    <div class="flex gap-1">
-      <button class="rounded p-1.5 hover:bg-content/10" aria-label="Actualizar" onclick={() => refresh += 1}><RefreshCw size={15} aria-hidden="true" /></button>
-      <button class="rounded p-1.5 hover:bg-content/10" aria-label="Cerrar herramientas" onclick={onClose}><X size={16} aria-hidden="true" /></button>
-    </div>
-  </header>
-  <div class="mx-3 mt-3 flex gap-1 rounded-lg border border-content/15 bg-surface p-1" role="group" aria-label="Herramientas del panel derecho">
-    {#each [{ key: 'files', label: 'Archivos' }, { key: 'blocks', label: 'Bloques' }, { key: 'search', label: 'Buscar' }] as const as tool}
-      <button class="tool-switch flex-1 rounded px-2 py-1.5 text-xs" aria-pressed={mode === tool.key} onclick={() => onMode(tool.key)}>{tool.label}</button>
-    {/each}
-  </div>
-  {#if mode === 'files'}
-    <div class="grid gap-2 border-b border-content/10 p-3">
-      {#if directories.length > 1}
-        <label class="grid gap-1 text-xs">Carpeta de proyecto
-          <select class="min-w-0 rounded border border-content/15 bg-surface p-1.5" bind:value={selectedRoot}
-            onchange={() => { directory = ''; scrollPositions.files = 0; clearPreview() }}>
-            {#each directories as item}<option value={item.id}>{item.root}</option>{/each}
-          </select>
-        </label>
-      {/if}
-      <div class="flex min-w-0 items-center gap-2">
-        <button class="rounded p-1.5 hover:bg-content/10 disabled:opacity-40" aria-label="Subir a la carpeta superior"
-          disabled={!directory} onclick={() => { directory = directory.replace(/(^|[\\/])[^\\/]+$/, ''); scrollPositions.files = 0; clearPreview() }}><ArrowUp size={15} aria-hidden="true" /></button>
-        <FolderOpen size={16} class="shrink-0 text-accent" aria-hidden="true" />
-        <span class="min-w-0 truncate text-xs font-medium" title={directory ? `${available?.root}/${directory}` : available?.root}>{basename(directory || available?.root || '') || available?.root}</span>
+<aside id="project-tools" hidden={!open} data-wide={mode !== 'files'} data-editor={showEditor}
+  aria-label={titles[mode]} class="project-tools min-h-0 shrink-0 border-l border-content/10 bg-panel">
+  <div class="project-browser flex min-h-0 min-w-0 flex-1 flex-col">
+    <header class="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-content/10 px-3">
+      <h2 class="font-medium">{titles[mode]}</h2>
+      <div class="flex gap-1">
+        <button class="rounded p-1.5 hover:bg-content/10" aria-label="Actualizar" onclick={() => refresh += 1}><RefreshCw size={15} aria-hidden="true" /></button>
+        {#if !showEditor}<button class="rounded p-1.5 hover:bg-content/10" aria-label="Cerrar herramientas" onclick={onClose}><X size={16} aria-hidden="true" /></button>{/if}
       </div>
+    </header>
+    <div class="mx-3 mt-3 flex gap-0.5 rounded-md bg-surface p-1" role="group" aria-label="Herramientas del panel derecho">
+      {#each [{ key: 'files', label: 'Archivos' }, { key: 'blocks', label: 'Bloques' }, { key: 'search', label: 'Buscar' }] as const as tool}
+        <button class="tool-switch min-w-0 flex-1 truncate rounded px-0.5 py-1.5 text-[11px]" aria-pressed={mode === tool.key} onclick={() => onMode(tool.key)}>{tool.label}</button>
+      {/each}
     </div>
-  {:else}
-    <div class="p-3">
-      <input type="search" class="w-full rounded-lg border border-content/15 bg-surface px-3 py-2" maxlength="240"
-        aria-label={mode === 'search' ? 'Buscar archivos y bloques' : 'Buscar bloques'}
-        placeholder={mode === 'search' ? 'Nombres de archivos y bloques…' : 'Comando o salida…'} bind:this={searchField} value={query} oninput={event => queries[mode] = event.currentTarget.value}
-        onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) onClose() }} />
-    </div>
-  {/if}
-  {#if file && mode !== 'blocks'}
-    <section aria-label="Vista previa del archivo" class="mx-3 mt-3 flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-content/15 bg-surface">
-      <header class="flex items-center gap-2 border-b border-content/10 bg-content/5 px-3 py-2">
-        <FileText size={15} class="shrink-0 text-accent" aria-hidden="true" />
-        <h3 class="min-w-0 flex-1 truncate font-medium" title={file.path}>{basename(file.path)}</h3>
-        <button class="rounded p-1 text-muted hover:bg-content/10 hover:text-content disabled:opacity-40" aria-label="Copiar archivo" title="Copiar archivo"
-          disabled={file.contents === null} onclick={() => { if (file?.contents != null) void copy(file.contents) }}><Copy size={14} aria-hidden="true" /></button>
-        <button class="rounded p-1 text-muted hover:bg-content/10 hover:text-content" aria-label="Cerrar vista previa" title="Cerrar vista previa" onclick={clearPreview}><X size={15} aria-hidden="true" /></button>
-      </header>
-      {#if fileError}<p role="alert" class="p-3 text-xs break-words text-red-400">{fileError}</p>
-      {:else if file.contents !== null}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to reach the scrollable preview.) -->
-        <div tabindex="0" role="region" aria-label="Contenido del archivo" class="max-h-[38dvh] overflow-auto outline-accent">
-          <div class="grid w-max min-w-full grid-cols-[auto_1fr] text-xs leading-5">
-            <pre class="sticky left-0 border-r border-content/10 bg-panel px-2.5 py-2 text-right text-muted select-none" aria-hidden="true">{fileLines.map((_, i) => i + 1).join('\n')}</pre>
-            <pre class="px-3 py-2" style:tab-size={4}>{fileLines.join('\n')}</pre>
-          </div>
+    {#if mode === 'files'}
+      <div class="grid gap-2 border-b border-content/10 p-3">
+        {#if directories.length > 1}
+          <label class="grid gap-1 text-xs">Carpeta de proyecto
+            <select class="min-w-0 rounded border border-content/15 bg-surface p-1.5" bind:value={selectedRoot}
+              onchange={() => { directory = ''; scrollPositions.files = 0; clearPreview() }}>
+              {#each directories as item}<option value={item.id}>{item.root}</option>{/each}
+            </select>
+          </label>
+        {/if}
+        <div class="flex min-w-0 items-center gap-2">
+          <button class="rounded p-1.5 hover:bg-content/10 disabled:opacity-40" aria-label="Subir a la carpeta superior"
+            disabled={!directory} onclick={() => { directory = directory.replace(/(^|[\\/])[^\\/]+$/, ''); scrollPositions.files = 0; clearPreview() }}><ArrowUp size={15} aria-hidden="true" /></button>
+          <FolderOpen size={16} class="shrink-0 text-accent" aria-hidden="true" />
+          <span class="min-w-0 truncate text-xs font-medium" title={directory ? `${available?.root}/${directory}` : available?.root}>{basename(directory || available?.root || '') || available?.root}</span>
         </div>
-      {:else}<p role="status" class="p-3 text-xs text-muted">Cargando archivo…</p>{/if}
+      </div>
+    {:else}
+      <div class="p-3">
+        <input type="search" class="w-full rounded-lg border border-content/15 bg-surface px-3 py-2" maxlength="240"
+          aria-label={mode === 'search' ? 'Buscar archivos y bloques' : 'Buscar bloques'}
+          placeholder={mode === 'search' ? 'Nombres de archivos y bloques…' : 'Comando o salida…'} bind:this={searchField} value={query} oninput={event => queries[mode] = event.currentTarget.value}
+          onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) onClose() }} />
+      </div>
+    {/if}
+    <div bind:this={results} onscroll={event => { if (!pending && open) scrollPositions[mode] = event.currentTarget.scrollTop }} class="min-h-0 flex-1 overflow-auto px-3 py-2">
+      {#if error}<p role="alert" class="text-sm break-words text-red-400">{error}</p>{/if}
+      {#if pending}<p role="status" class="text-sm text-muted">Cargando…</p>{/if}
+      {#if mode !== 'blocks'}
+        {#each listings as listing (listing.id)}
+          {#if mode === 'search' && listing.entries.length}
+            <h3 class="truncate font-medium" title={listing.root}>Archivos · {listing.root}</h3>
+          {/if}
+          {#each listing.entries as entry (entry.path)}
+            <button aria-current={file?.root === listing.id && file?.path === entry.path ? 'true' : undefined}
+              class={['flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-content/5', entry.directory && 'font-semibold', file?.root === listing.id && file?.path === entry.path && 'bg-accent/15 text-accent']}
+              title={entry.path} onclick={() => openEntry(listing.id, entry)}>
+              {#if entry.directory}<Folder size={15} class="shrink-0 text-accent" aria-hidden="true" />
+              {:else}<FileText size={15} class="shrink-0 text-muted" aria-hidden="true" />{/if}
+              <span class="min-w-0 flex-1 truncate">{mode === 'files' ? basename(entry.path) : entry.path}</span>
+              {#if entry.directory}<ChevronRight size={13} class="shrink-0 text-muted" aria-hidden="true" />{/if}
+            </button>
+          {/each}
+          {#if listing.limited}<p class="text-xs text-muted">Se alcanzó el límite de resultados de esta carpeta.</p>{/if}
+        {/each}
+      {/if}
+      {#if mode === 'search' && blocks.length}<h3 class="font-medium">Bloques</h3>{/if}
+      {#each blocks as block (`${block.pane}:${block.id}`)}
+        <details class="rounded-md border border-content/10 bg-surface">
+          <summary class="cursor-pointer px-3 py-2 break-words">
+            <span class="font-mono text-xs">{block.command || 'Comando sin nombre'}</span>
+            <span class={['block text-xs', block.interrupted || block.exit_code ? 'text-red-400' : block.exit_code === 0 ? 'text-accent' : 'text-muted']}>{status(block)}</span>
+          </summary>
+          <div class="grid gap-2 border-t border-content/10 p-2">
+            {#if block.cwd}<p class="font-mono text-xs break-words text-muted">{block.cwd}</p>{/if}
+            {#if block.output}<pre class="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap break-words">{block.output}</pre>{/if}
+            <div class="flex flex-wrap gap-2 text-xs">
+              {#if block.command}<button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => copy(block.command)}>Copiar comando</button>{/if}
+              {#if block.output}<button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => copy(block.output)}>Copiar salida</button>{/if}
+              <button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => onPane(block.pane)}>Ir al panel</button>
+            </div>
+          </div>
+        </details>
+      {/each}
+      {#if !pending && !error && !blocks.length && !listings.some(listing => listing.entries.length)}
+        {#if mode === 'files'}<p class="text-sm text-muted">Carpeta vacía.</p>
+        {:else if query.trim()}<p class="text-sm text-muted">Sin coincidencias.</p>
+        {:else if mode === 'blocks'}<p class="text-sm text-muted">Los comandos aparecen aquí cuando el shell emite marcadores de integración.</p>{/if}
+      {/if}
+    </div>
+  </div>
+  {#if showEditor && file}
+    <section aria-label="Visor de archivos" class="flex min-h-0 min-w-0 flex-col border-l border-content/10 bg-surface">
+      <header class="flex min-h-11 shrink-0 items-stretch justify-between gap-1 border-b border-content/10 bg-panel pr-2">
+        <div class="flex min-w-0 items-center gap-2 border-t-2 border-t-accent bg-surface px-3">
+          <FileCode size={16} class="shrink-0 text-accent" aria-hidden="true" />
+          <h3 class="min-w-0 truncate text-xs font-semibold" title={file.path}>{basename(file.path)}</h3>
+          <button class="rounded p-1 text-muted hover:bg-content/10 hover:text-content" aria-label="Cerrar archivo" title="Cerrar archivo"
+            onclick={clearPreview}><X size={14} aria-hidden="true" /></button>
+        </div>
+        <div class="flex shrink-0 items-center gap-1">
+          <button class="rounded p-1.5 text-muted hover:bg-content/10 hover:text-content disabled:opacity-40" aria-label="Copiar archivo" title="Copiar archivo"
+            disabled={file.contents === null} onclick={() => { if (file?.contents != null) void copy(file.contents) }}><Copy size={15} aria-hidden="true" /></button>
+          <button class="rounded p-1.5 text-muted hover:bg-content/10 hover:text-content" aria-label="Cerrar herramientas" title="Cerrar herramientas"
+            onclick={onClose}><X size={16} aria-hidden="true" /></button>
+        </div>
+      </header>
+      {#if file.path !== basename(file.path)}
+        <div class="truncate border-b border-content/10 px-4 py-2 text-xs text-muted" title={file.path}>{file.path.split(/[\\/]/).join(' / ')}</div>
+      {/if}
+      {#if fileError}<p role="alert" class="p-4 text-sm break-words text-red-400">{fileError}</p>
+      {:else if file.contents !== null}
+        {#key `${file.root}:${file.path}`}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to reach the scrollable preview.) -->
+          <div tabindex="0" role="region" aria-label="Contenido del archivo" class="min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
+            <div class="grid min-h-full w-max min-w-full grid-cols-[auto_1fr] font-mono text-[13px] leading-6">
+              <pre class="sticky left-0 border-r border-content/10 bg-panel px-3 py-3 text-right text-muted select-none" aria-hidden="true">{fileLines.map((_, i) => i + 1).join('\n')}</pre>
+              <pre class="px-4 py-3" style:tab-size={4}>{fileLines.join('\n')}</pre>
+            </div>
+          </div>
+        {/key}
+        <footer class="flex shrink-0 items-center justify-between gap-3 border-t border-content/10 bg-panel px-3 py-1.5 text-xs text-muted">
+          <span>Solo lectura</span>
+          <span class="tabular-nums">{fileLines.length} {fileLines.length === 1 ? 'línea' : 'líneas'}</span>
+        </footer>
+      {:else}<p role="status" class="p-4 text-sm text-muted">Cargando archivo…</p>{/if}
     </section>
   {/if}
-  <div bind:this={results} onscroll={event => { if (!pending && open) scrollPositions[mode] = event.currentTarget.scrollTop }} class="min-h-0 flex-1 overflow-auto px-3 py-2">
-    {#if error}<p role="alert" class="text-sm break-words text-red-400">{error}</p>{/if}
-    {#if pending}<p role="status" class="text-sm text-muted">Cargando…</p>{/if}
-    {#if mode !== 'blocks'}
-      {#each listings as listing (listing.id)}
-        {#if mode === 'search' && listing.entries.length}
-          <h3 class="truncate font-medium" title={listing.root}>Archivos · {listing.root}</h3>
-        {/if}
-        {#each listing.entries as entry (entry.path)}
-          <button class={['flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-content/5', entry.directory && 'font-semibold', file?.root === listing.id && file?.path === entry.path && 'bg-accent/15 text-accent']}
-            title={entry.path} onclick={() => openEntry(listing.id, entry)}>
-            {#if entry.directory}<Folder size={15} class="shrink-0 text-accent" aria-hidden="true" />
-            {:else}<FileText size={15} class="shrink-0 text-muted" aria-hidden="true" />{/if}
-            <span class="min-w-0 flex-1 truncate">{mode === 'files' ? basename(entry.path) : entry.path}</span>
-            {#if entry.directory}<ChevronRight size={13} class="shrink-0 text-muted" aria-hidden="true" />{/if}
-          </button>
-        {/each}
-        {#if listing.limited}<p class="text-xs text-muted">Se alcanzó el límite de resultados de esta carpeta.</p>{/if}
-      {/each}
-    {/if}
-    {#if mode === 'search' && blocks.length}<h3 class="font-medium">Bloques</h3>{/if}
-    {#each blocks as block (`${block.pane}:${block.id}`)}
-      <details class="rounded-md border border-content/10 bg-surface">
-        <summary class="cursor-pointer px-3 py-2 break-words">
-          <span class="font-mono text-xs">{block.command || 'Comando sin nombre'}</span>
-          <span class={['block text-xs', block.interrupted || block.exit_code ? 'text-red-400' : block.exit_code === 0 ? 'text-accent' : 'text-muted']}>{status(block)}</span>
-        </summary>
-        <div class="grid gap-2 border-t border-content/10 p-2">
-          {#if block.cwd}<p class="font-mono text-xs break-words text-muted">{block.cwd}</p>{/if}
-          {#if block.output}<pre class="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap break-words">{block.output}</pre>{/if}
-          <div class="flex flex-wrap gap-2 text-xs">
-            {#if block.command}<button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => copy(block.command)}>Copiar comando</button>{/if}
-            {#if block.output}<button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => copy(block.output)}>Copiar salida</button>{/if}
-            <button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => onPane(block.pane)}>Ir al panel</button>
-          </div>
-        </div>
-      </details>
-    {/each}
-    {#if !pending && !error && !blocks.length && !listings.some(listing => listing.entries.length)}
-      {#if mode === 'files'}<p class="text-sm text-muted">Carpeta vacía.</p>
-      {:else if query.trim()}<p class="text-sm text-muted">Sin coincidencias.</p>
-      {:else if mode === 'blocks'}<p class="text-sm text-muted">Los comandos aparecen aquí cuando el shell emite marcadores de integración.</p>{/if}
-    {/if}
-  </div>
 </aside>
