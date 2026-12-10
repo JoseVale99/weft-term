@@ -156,6 +156,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn language_and_editor_close_shortcut_round_trip() {
+        let portable = settings_import(
+            "[desktop]\nlanguage = 'en'\n[desktop.shortcuts]\nclose_file = 'F2'".into(),
+        )
+        .expect("import");
+        let config = settings_import(settings_export(portable).expect("export")).expect("reimport");
+        assert_eq!(config.desktop.language, weft_config::DesktopLanguage::En);
+        assert_eq!(config.desktop.shortcuts.close_file, "F2");
+    }
+
+    #[test]
     fn portable_appearance_round_trips_and_preserves_unrelated_config() {
         let mut config = Config::default();
         config.terminal.shell = Some("custom-shell".into());
