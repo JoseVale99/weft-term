@@ -10,7 +10,7 @@
   import ProviderSettings from './lib/ProviderSettings.svelte'
   import { defaultAppearance, shortcutAction, shortcutKeys, shortcutLabels, shortcutKeyLabel, spacing, terminalFont, type Appearance, type Shortcut } from './lib/appearance'
   import PaneTree from './lib/PaneTree.svelte'
-  import { moveWithinGroup, panes, type Layout, type Orientation } from './lib/layout'
+  import { moveWithinGroup, panes, sessionNumber, type Layout, type Orientation } from './lib/layout'
   import { customPreset, filterThemes, resolveTheme, themes, type CustomTheme } from './lib/themes'
   import { SquareTerminal, Plus, Minus, X, Pin, FolderOpen, Palette, RotateCcw, Save, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Bot, ChartPie, SlidersHorizontal, KeyRound, PanelLeft, PanelLeftClose, Ellipsis } from '@lucide/svelte'
   import { createTerminal } from './lib/desktop'
@@ -125,7 +125,7 @@
   }
 
   function sessionDetail(tab: Tab) {
-    return ordered.some(other => other.id !== tab.id && sessionLabel(other) === sessionLabel(tab)) ? `#${tab.id}` : ''
+    return sessionNumber(ordered, tab, sessionLabel)
   }
 
   const currentDirectory = $derived(current ? paneInfo[current.focused]?.cwd : null)

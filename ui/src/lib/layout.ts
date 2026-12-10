@@ -24,3 +24,12 @@ export function moveWithinGroup<T extends { id: number; pinned: boolean }>(
 export function splitRatio(position: number): number {
   return Math.min(90, Math.max(10, Math.round(position)))
 }
+
+export function sessionNumber<T extends { id: number }>(
+  open: readonly T[], tab: T, label: (tab: T) => string,
+): string {
+  const name = label(tab)
+  const matching = open.filter(other => label(other) === name)
+  const index = matching.findIndex(other => other.id === tab.id)
+  return matching.length > 1 && index >= 0 ? `#${index + 1}` : ''
+}
