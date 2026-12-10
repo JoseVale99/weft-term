@@ -156,6 +156,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prompt_listing_and_tab_preferences_round_trip() {
+        let old = settings_import(String::new()).expect("legacy settings");
+        assert!(!old.desktop.terminal_context && !old.desktop.listing_icons);
+
+        let settings = settings_import(
+            "[desktop]\nterminal_context = true\nlisting_icons = true\nprompt_host = true\nprompt_hide_git = true\nprompt_user = true\nprompt_time = true\nprompt_hide_directory = true\nprompt_symbol = 'colon'\nvertical_tabs = true\ntab_close_left = true".into(),
+        )
+        .expect("terminal settings");
+        let exported = settings_export(settings).expect("export");
+        let restored = settings_import(exported).expect("reimport");
+        assert!(restored.desktop.terminal_context && restored.desktop.listing_icons);
+        assert!(restored.desktop.prompt_host && restored.desktop.prompt_hide_git);
+        assert!(restored.desktop.prompt_user && restored.desktop.prompt_time);
+        assert!(restored.desktop.prompt_hide_directory);
+        assert_eq!(
+            restored.desktop.prompt_symbol,
+            weft_config::PromptSymbol::Colon
+        );
+        assert!(restored.desktop.vertical_tabs && restored.desktop.tab_close_left);
+    }
+
+    #[test]
     fn language_and_editor_close_shortcut_round_trip() {
         let portable = settings_import(
             "[desktop]\nlanguage = 'en'\n[desktop.shortcuts]\nclose_file = 'F2'".into(),
