@@ -50,17 +50,39 @@
 
 .settings-nav {
   display: flex;
-  gap: .5rem;
-  padding: .65rem 1rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--weft-text) 12%, transparent);
+  flex: 0 0 clamp(9rem, 19vw, 14rem);
+  flex-direction: column;
+  gap: .25rem;
+  overflow-y: auto;
+  padding: 1.25rem .75rem;
+  border-inline-start: 1px solid color-mix(in srgb, var(--weft-text) 12%, transparent);
+  background: var(--weft-panel);
 }
 
 .settings-nav button {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: .5rem;
-  border-radius: .5rem;
-  padding: .5rem .75rem;
+  border-radius: .4rem;
+  padding: .55rem .7rem;
+  text-align: start;
+}
+
+.settings-nav button svg { flex: none; }
+.settings-links {
+  display: grid;
+  margin: 0 0 .5rem 1.15rem;
+  padding-inline-start: .5rem;
+  border-inline-start: 1px solid color-mix(in srgb, var(--weft-text) 12%, transparent);
+}
+.settings-links a {
+  border-radius: .3rem;
+  padding: .3rem .45rem;
+  color: var(--weft-muted);
+  font-size: .75rem;
+}
+.settings-nav button:hover, .settings-links a:hover {
+  background: color-mix(in srgb, var(--weft-text) 8%, transparent);
 }
 
 .settings-card {
