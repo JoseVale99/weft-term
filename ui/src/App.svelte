@@ -161,12 +161,25 @@
     desktop = isTauri()
     if (!desktop) return
     let mounted = true
+    let controlsTimer: ReturnType<typeof setTimeout> | undefined
+    async function updateWindowControls(watching = false) {
+      try {
+        const preference = await invoke<{ layout: WindowControlLayout; watch: boolean }>('window_controls')
+        if (!mounted) return
+        const { layout, watch } = preference
+        if (layout.left.join(',') !== windowControlLayout.left.join(',') ||
+            layout.right.join(',') !== windowControlLayout.right.join(',')) {
+          windowControlLayout = layout
+        }
+        watching = watch
+      } catch (reason) {
+        if (mounted && !watching) error = String(reason)
+      }
+      if (mounted && watching) controlsTimer = setTimeout(() => void updateWindowControls(true), 1200)
+    }
     void getCurrentWindow().isDecorated().then(async decorated => {
       if (!mounted) return
-      if (!decorated) {
-        const controls = await invoke<WindowControlLayout>('window_controls')
-        if (mounted) windowControlLayout = controls
-      }
+      if (!decorated) await updateWindowControls()
       if (mounted) nativeWindowControls = decorated
     }).catch(reason => { if (mounted) error = String(reason) })
     void invoke<Appearance>('settings_load').then(config => {
@@ -181,6 +194,7 @@
     window.addEventListener('keydown', shortcuts, true)
     return () => {
       mounted = false
+      clearTimeout(controlsTimer)
       window.removeEventListener('keydown', shortcuts, true)
     }
   })

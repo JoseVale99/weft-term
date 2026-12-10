@@ -41,11 +41,25 @@ impl Default for Controls {
 }
 
 #[tauri::command]
-pub async fn window_controls() -> Result<Controls, String> {
-    crate::background(move || Ok(platform::controls())).await
+pub async fn window_controls() -> Result<ControlPreference, String> {
+    crate::background(|| {
+        Ok(ControlPreference {
+            layout: platform::controls(),
+            watch: platform::WATCH_LAYOUT,
+        })
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+pub struct ControlPreference {
+    layout: Controls,
+    watch: bool,
 }
 
 mod platform {
+    pub(super) const WATCH_LAYOUT: bool = cfg!(target_os = "linux");
+
     #[cfg(not(target_os = "linux"))]
     pub(super) fn controls() -> super::Controls {
         super::Controls::default()
