@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PromptMenus from './PromptMenus.svelte'
   import { t } from './i18n.svelte'
   import { shortcutAction, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './appearance'
   import { untrack } from 'svelte'
@@ -21,6 +22,8 @@
     foreground = '#d6d9e0',
     focused = true,
     focusRequest = 0,
+    prompt,
+    branch,
     onFocus,
     onTitle,
     onDirectory,
@@ -39,6 +42,8 @@
     foreground?: string
     focused?: boolean
     focusRequest?: number
+    prompt?: Appearance["desktop"]
+    branch?: string
     onFocus?: () => void
     onDirectory?: (cwd: string | null) => void
     onTitle?: (title: string) => void
@@ -555,7 +560,8 @@
 <svelte:window onpointerdown={event => { if (!clipboardMenu?.contains(event.target as Node)) dismissClipboardMenu() }}
   onkeydown={closeClipboardMenuOnEscape} />
 
-<div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label={t("Sesión de terminal")} onpointerdown={event => { if (!clipboardMenu.contains(event.target as Node)) input?.focus({ preventScroll: true }) }}
+<div class="flex h-full min-h-0 min-w-0 flex-col">
+<div bind:this={container} class="relative flex-1 w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label={t("Sesión de terminal")} onpointerdown={event => { if (!clipboardMenu.contains(event.target as Node)) input?.focus({ preventScroll: true }) }}
   oncontextmenu={openClipboardMenu}>
   <canvas bind:this={canvas} class="block h-full w-full cursor-text touch-none select-none" aria-hidden="true"></canvas>
   <div bind:this={clipboardMenu} popover="manual" data-terminal-clipboard aria-label={t("Portapapeles de la terminal")}
@@ -591,4 +597,13 @@
     </div>
   {/if}
   {#if error}<p class="absolute right-3 bottom-3 left-3 rounded-lg border border-red-400/40 bg-red-950 px-3.5 py-2.5 text-[13px] leading-relaxed break-words text-red-200" role="alert">{t(error)}</p>{/if}
+</div>
+{#if ready && focused && !snapshot?.exited && prompt?.terminal_context && ((!prompt.prompt_hide_directory && snapshot?.cwd) || (!prompt.prompt_hide_git && branch) || prompt.prompt_node)}
+  <PromptMenus {id} cwd={snapshot?.cwd ?? null} {branch}
+    showDirectory={!prompt.prompt_hide_directory} showBranch={!prompt.prompt_hide_git} showNode={prompt.prompt_node}
+    insert={command => {
+      input?.focus({ preventScroll: true })
+      write(encodeTerminalPaste(command, snapshot?.bracketed_paste ?? false))
+    }} />
+{/if}
 </div>
