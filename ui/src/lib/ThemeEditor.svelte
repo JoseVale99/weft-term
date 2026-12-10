@@ -58,9 +58,9 @@
       </div>
     </div>
     <footer class="flex flex-wrap justify-end gap-2">
-      <button type="button" class="workbench-tool" onclick={() => draft = { ...createCustomTheme(draft.name, base), special: { ...draft.special } }}>Restablecer colores</button>
-      <button type="button" class="workbench-tool" onclick={onCancel}>Cancelar</button>
-      <button class="rounded-md bg-accent px-3 font-medium text-surface disabled:opacity-40" disabled={!name || duplicate}>Aplicar tema</button>
+      <button type="button" class="weft-button" onclick={() => draft = { ...createCustomTheme(draft.name, base), special: { ...draft.special } }}>Restablecer colores</button>
+      <button type="button" class="weft-button" onclick={onCancel}>Cancelar</button>
+      <button class="weft-button weft-button--primary" disabled={!name || duplicate}>Aplicar tema</button>
     </footer>
   </form>
 </dialog>
