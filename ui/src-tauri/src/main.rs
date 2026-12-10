@@ -166,6 +166,7 @@ fn main() {
             terminal_resize,
             terminal_snapshot,
             terminal_close,
+            window::window_controls,
             browser::open_terminal_url,
             project::project_roots,
             project::project_git_context,

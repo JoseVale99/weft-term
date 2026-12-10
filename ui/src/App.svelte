@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import { getCurrentWindow } from '@tauri-apps/api/window'
-  import WindowControls from './lib/WindowControls.svelte'
+  import WindowControls, { type WindowControlLayout } from './lib/WindowControls.svelte'
   import Terminal from './lib/Terminal.svelte'
   import ProjectTools, { type FileDrafts } from './lib/ProjectTools.svelte'
   import Assistant from './lib/Assistant.svelte'
@@ -108,6 +108,7 @@
   let newName = $state('')
   let desktop = $state(false)
   let nativeWindowControls = $state<boolean | null>(null)
+  let windowControlLayout = $state<WindowControlLayout>({ left: [], right: ['minimize', 'maximize', 'close'] })
   let workspaceNames = $state<string[]>([])
   let savingWorkspace = $state(false)
   let workspaceName = $state('')
@@ -160,7 +161,12 @@
     desktop = isTauri()
     if (!desktop) return
     let mounted = true
-    void getCurrentWindow().isDecorated().then(decorated => {
+    void getCurrentWindow().isDecorated().then(async decorated => {
+      if (!mounted) return
+      if (!decorated) {
+        const controls = await invoke<WindowControlLayout>('window_controls')
+        if (mounted) windowControlLayout = controls
+      }
       if (mounted) nativeWindowControls = decorated
     }).catch(reason => { if (mounted) error = String(reason) })
     void invoke<Appearance>('settings_load').then(config => {
@@ -568,6 +574,9 @@
 >
   <header class="workbench-header flex min-h-12 shrink-0 items-center gap-2 border-b border-content/10 px-3 py-1.5"
     class:mac-titlebar={nativeWindowControls === true}>
+    {#if nativeWindowControls === false && windowControlLayout.left.length}
+      <WindowControls controls={windowControlLayout.left} side="left" onError={reason => error = reason} />
+    {/if}
     <span class="flex shrink-0 items-center gap-2 font-semibold tracking-tight select-none" data-tauri-drag-region={desktop || undefined}><span class="weft-mark pointer-events-none"><SquareTerminal size={17} aria-hidden="true" /></span>Weft</span>
     <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1" aria-label="Pestañas abiertas">
       {#each ordered as tab (tab.id)}
@@ -610,8 +619,8 @@
         </div>
       </details>
     {/if}
-    {#if desktop && nativeWindowControls === false}
-      <WindowControls onError={reason => error = reason} />
+    {#if nativeWindowControls === false && windowControlLayout.right.length}
+      <WindowControls controls={windowControlLayout.right} side="right" onError={reason => error = reason} />
     {/if}
   </header>
   <div class="flex min-h-0 flex-1">
