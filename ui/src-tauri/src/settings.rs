@@ -161,7 +161,7 @@ mod tests {
         config.terminal.shell = Some("custom-shell".into());
         config.agent.provider = Some("custom-provider".into());
         let original = settings_import(
-            "[terminal]\nfont_size = 21\n[desktop]\nfont_family = 'Cascadia Mono'\ncursor = 'bar'\ndensity = 'compact'\n[desktop.shortcuts]\nsearch = 'KeyS'\n[agent]\nprovider = 'ignored'".into(),
+            "[terminal]\nfont_size = 21\n[desktop]\nfont_family = 'Cascadia Mono'\ncursor = 'bar'\ndensity = 'compact'\n[desktop.shortcuts]\nsearch = 'KeyS'\ncopy = 'KeyX'\nsave_file = 'F2'\n[agent]\nprovider = 'ignored'".into(),
         ).expect("portable appearance");
         let text = settings_export(original).expect("export");
         assert!(!text.contains("agent") && !text.contains("shell"));
@@ -172,6 +172,9 @@ mod tests {
         assert_eq!(config.terminal.font_size, 21);
         assert_eq!(config.desktop.cursor, weft_config::Cursor::Bar);
         assert_eq!(config.desktop.shortcuts.search, "KeyS");
+        assert_eq!(config.desktop.shortcuts.copy, "KeyX");
+        assert_eq!(config.desktop.shortcuts.save_file, "F2");
+        assert_eq!(config.desktop.shortcuts.reopen_tab, "KeyT");
         assert_eq!(config.terminal.shell.as_deref(), Some("custom-shell"));
         assert_eq!(config.agent.provider.as_deref(), Some("custom-provider"));
     }

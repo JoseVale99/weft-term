@@ -167,6 +167,7 @@ fn main() {
             project::project_git_context,
             project::project_list,
             project::project_preview,
+            project::project_save,
             project::terminal_blocks,
             settings::settings_load,
             settings::settings_save,
