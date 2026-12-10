@@ -1,7 +1,13 @@
+<script module lang="ts">
+  export type FileDrafts = Record<string, { original: string; text: string }>
+</script>
+
 <script lang="ts">
+  import { shortcutAction, type Appearance } from './appearance'
   import { tick } from 'svelte'
+  import { projectPanelWidth } from './layout'
   import { invoke } from '@tauri-apps/api/core'
-  import { ArrowUp, ChevronRight, Copy, FileCode, FileText, Folder, FolderOpen, RefreshCw, X } from '@lucide/svelte'
+  import { ArrowUp, ChevronRight, Copy, FileCode, FileText, Folder, FolderOpen, RefreshCw, Save, X } from '@lucide/svelte'
 
   type Mode = 'files' | 'blocks' | 'search'
   type Root = { id: number; root: string }
@@ -12,8 +18,8 @@
     exit_code: number | null; running: boolean; interrupted: boolean
   }
 
-  let { mode, open, focused, cwd, roots, focusRequest, onClose, onPane, onMode }: {
-    mode: Mode; open: boolean; focused: number; cwd: string | null; roots: number[]; focusRequest: number
+  let { mode, open, focused, cwd, roots, focusRequest, shortcuts, drafts = $bindable(), onClose, onPane, onMode }: {
+    mode: Mode; open: boolean; focused: number; cwd: string | null; roots: number[]; focusRequest: number; shortcuts: Appearance['desktop']['shortcuts']; drafts: FileDrafts
     onClose: () => void; onPane: (id: number) => void; onMode: (mode: Mode) => void
   } = $props()
 
@@ -29,7 +35,7 @@
   let searchField = $state<HTMLInputElement>()
   let blocks = $state<Block[]>([])
   let listings = $state<Listing[]>([])
-  let file = $state<{ root: number; path: string; contents: string | null } | null>(null)
+  let file = $state<{ root: number; directory: string; path: string; contents: string | null } | null>(null)
   let error = $state('')
   let fileError = $state('')
   let pending = $state(false)
@@ -38,7 +44,45 @@
   let lastPane: number | undefined
   let lastCwd: string | null = null
   const showEditor = $derived(file !== null && mode !== 'blocks')
-  const fileLines = $derived(file?.contents?.replaceAll('\r\n', '\n').split('\n') ?? [])
+  let savingFile = $state(false)
+  let saveError = $state('')
+  let editorScroll = $state(0)
+  let panel = $state<HTMLElement>()
+  let panelWidth = $state(0)
+  let preferredWidth = $state<number | null>(null)
+  let resizing = $state<{ pointer: number; x: number; panelWidth: number; available: number } | null>(null)
+  const panelPercent = $derived(panelWidth && panel?.parentElement
+    ? Math.round(100 * panelWidth / Math.max(1, panel.parentElement.clientWidth - 6))
+    : 0)
+
+  function startResize(event: PointerEvent & { currentTarget: HTMLDivElement }) {
+    if (event.button !== 0 || !event.isPrimary || !panel?.parentElement) return
+    const available = panel.parentElement.clientWidth - event.currentTarget.offsetWidth
+    if (available <= 0) return
+    event.preventDefault()
+    event.currentTarget.focus({ preventScroll: true })
+    resizing = { pointer: event.pointerId, x: event.clientX, panelWidth, available }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function resize(event: PointerEvent) {
+    if (!resizing || resizing.pointer !== event.pointerId) return
+    const width = resizing.panelWidth + resizing.x - event.clientX
+    preferredWidth = projectPanelWidth(100 * width / resizing.available, showEditor)
+  }
+
+  function resizeWithKey(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    preferredWidth = projectPanelWidth(panelPercent + (event.key === 'ArrowLeft' ? 5 : -5), showEditor)
+  }
+
+  const fileKey = $derived(file ? JSON.stringify([file.directory, file.path]) : '')
+  const normalize = (text: string) => text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+  const editorText = $derived(drafts[fileKey]?.text ?? normalize(file?.contents ?? ''))
+  const fileLines = $derived(editorText.split('\n'))
+  const dirty = $derived(drafts[fileKey] !== undefined)
   const root = $derived(selectedRoot ?? directories[0]?.id)
   const scope = $derived(roots.join(','))
   const available = $derived(directories.find(item => item.id === root))
@@ -140,9 +184,13 @@
     previewRequest += 1
     file = null
     fileError = ''
+    saveError = ''
+    editorScroll = 0
   }
 
-  function openEntry(id: number, entry: Entry) {
+  function openEntry(listing: Listing, entry: Entry) {
+    if (savingFile) return
+    const id = listing.id
     if (entry.directory) {
       selectedRoot = id
       directory = entry.path
@@ -152,11 +200,42 @@
       return
     }
     const request = ++previewRequest
-    file = { root: id, path: entry.path, contents: null }
+    file = { root: id, directory: listing.root, path: entry.path, contents: null }
     fileError = ''
-    void invoke<string>('project_preview', { id, path: entry.path, followCwd: true }).then(contents => {
+    saveError = ''
+    editorScroll = 0
+    void invoke<string>('project_preview', { id, path: entry.path, followCwd: true, expectedRoot: listing.root }).then(contents => {
       if (request === previewRequest && file) file = { ...file, contents }
     }).catch(reason => { if (request === previewRequest && file) fileError = String(reason) })
+  }
+
+  function editFile(text: string) {
+    if (file?.contents == null || savingFile) return
+    const original = drafts[fileKey]?.original ?? file.contents
+    if (text === normalize(file.contents)) delete drafts[fileKey]
+    else drafts[fileKey] = { original, text }
+  }
+
+  async function saveFile() {
+    if (!file || !dirty || savingFile) return
+    const opened = file
+    const key = fileKey
+    const draft = drafts[key]
+    const contents = draft.original.includes('\r\n') && !draft.original.replaceAll('\r\n', '').includes('\n')
+      ? draft.text.replaceAll('\n', '\r\n') : draft.text
+    savingFile = true
+    saveError = ''
+    try {
+      await invoke('project_save', {
+        id: opened.root, expectedRoot: opened.directory, path: opened.path, original: draft.original, contents,
+      })
+      delete drafts[key]
+      if (file === opened) file = { ...opened, contents }
+    } catch (reason) {
+      if (file === opened) saveError = String(reason)
+    } finally {
+      savingFile = false
+    }
   }
 
   async function copy(text: string) {
@@ -172,7 +251,16 @@
   }
 </script>
 
-<aside id="project-tools" hidden={!open} data-wide={mode !== 'files'} data-editor={showEditor}
+{#if open}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The ARIA window splitter is keyboard-operable.) -->
+  <div role="separator" tabindex="0" aria-label="Ancho del panel derecho" aria-controls="project-tools"
+    aria-orientation="vertical" aria-valuemin={Math.min(panelPercent, showEditor ? 33 : 15)} aria-valuemax={80} aria-valuenow={panelPercent}
+    class={['w-1.5 shrink-0 cursor-col-resize touch-none bg-content/10 hover:bg-accent/50 focus-visible:bg-accent', resizing && 'bg-accent/50']}
+    onpointerdown={startResize} onpointermove={resize} onlostpointercapture={() => resizing = null} onkeydown={resizeWithKey}>
+  </div>
+{/if}
+<aside id="project-tools" bind:this={panel} bind:clientWidth={panelWidth} hidden={!open}
+  style:width={preferredWidth === null ? undefined : `calc((100% - 6px) * ${projectPanelWidth(preferredWidth, showEditor) / 100})`} data-wide={mode !== 'files'} data-editor={showEditor}
   aria-label={titles[mode]} class="project-tools min-h-0 shrink-0 border-l border-content/10 bg-panel">
   <div class="project-browser flex min-h-0 min-w-0 flex-1 flex-col">
     <header class="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-content/10 px-3">
@@ -223,7 +311,7 @@
           {#each listing.entries as entry (entry.path)}
             <button aria-current={file?.root === listing.id && file?.path === entry.path ? 'true' : undefined}
               class={['flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-content/5', entry.directory && 'font-semibold', file?.root === listing.id && file?.path === entry.path && 'bg-accent/15 text-accent']}
-              title={entry.path} onclick={() => openEntry(listing.id, entry)}>
+              title={entry.path} onclick={() => openEntry(listing, entry)}>
               {#if entry.directory}<Folder size={15} class="shrink-0 text-accent" aria-hidden="true" />
               {:else}<FileText size={15} class="shrink-0 text-muted" aria-hidden="true" />{/if}
               <span class="min-w-0 flex-1 truncate">{mode === 'files' ? basename(entry.path) : entry.path}</span>
@@ -264,12 +352,16 @@
         <div class="flex min-w-0 items-center gap-2 border-t-2 border-t-accent bg-surface px-3">
           <FileCode size={16} class="shrink-0 text-accent" aria-hidden="true" />
           <h3 class="min-w-0 truncate text-xs font-semibold" title={file.path}>{basename(file.path)}</h3>
-          <button class="rounded p-1 text-muted hover:bg-content/10 hover:text-content" aria-label="Cerrar archivo" title="Cerrar archivo"
+          {#if dirty}<span class="shrink-0 text-accent" aria-label="Cambios sin guardar">●</span>{/if}
+          <button class="rounded p-1 text-muted hover:bg-content/10 hover:text-content" disabled={savingFile} aria-label="Cerrar archivo" title="Cerrar archivo"
             onclick={clearPreview}><X size={14} aria-hidden="true" /></button>
         </div>
         <div class="flex shrink-0 items-center gap-1">
+          <button class="workbench-tool !min-h-7 disabled:opacity-40" disabled={!dirty || savingFile} onclick={saveFile}>
+            <Save size={14} aria-hidden="true" /><span class="max-sm:sr-only">Guardar</span>
+          </button>
           <button class="rounded p-1.5 text-muted hover:bg-content/10 hover:text-content disabled:opacity-40" aria-label="Copiar archivo" title="Copiar archivo"
-            disabled={file.contents === null} onclick={() => { if (file?.contents != null) void copy(file.contents) }}><Copy size={15} aria-hidden="true" /></button>
+            disabled={file.contents === null} onclick={() => { if (file?.contents != null) void copy(editorText) }}><Copy size={15} aria-hidden="true" /></button>
           <button class="rounded p-1.5 text-muted hover:bg-content/10 hover:text-content" aria-label="Cerrar herramientas" title="Cerrar herramientas"
             onclick={onClose}><X size={16} aria-hidden="true" /></button>
         </div>
@@ -279,17 +371,28 @@
       {/if}
       {#if fileError}<p role="alert" class="p-4 text-sm break-words text-red-400">{fileError}</p>
       {:else if file.contents !== null}
-        {#key `${file.root}:${file.path}`}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to reach the scrollable preview.) -->
-          <div tabindex="0" role="region" aria-label="Contenido del archivo" class="min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
-            <div class="grid min-h-full w-max min-w-full grid-cols-[auto_1fr] font-mono text-[13px] leading-6">
-              <pre class="sticky left-0 border-r border-content/10 bg-panel px-3 py-3 text-right text-muted select-none" aria-hidden="true">{fileLines.map((_, i) => i + 1).join('\n')}</pre>
-              <pre class="px-4 py-3" style:tab-size={4}>{fileLines.join('\n')}</pre>
+        {#if saveError}<p role="alert" class="px-4 py-2 text-sm text-red-400">{saveError}</p>{/if}
+        {#key fileKey}
+          <div class="flex min-h-0 flex-1 overflow-hidden font-mono text-[13px] leading-6">
+            <div class="shrink-0 overflow-hidden border-r border-content/10 bg-panel" aria-hidden="true">
+              <pre class="px-3 py-3 text-right text-muted select-none" style:transform={`translateY(-${editorScroll}px)`}>{fileLines.map((_, i) => i + 1).join('\n')}</pre>
             </div>
+            <textarea aria-label="Contenido del archivo" class="min-w-0 flex-1 resize-none overflow-auto bg-surface px-4 py-3 font-mono text-[13px] leading-6 outline-accent"
+              wrap="off" spellcheck={false} autocapitalize="off" autocomplete="off" style:tab-size={4}
+              value={editorText} readonly={savingFile}
+              oninput={event => editFile(event.currentTarget.value)}
+              onscroll={event => editorScroll = event.currentTarget.scrollTop}
+              onkeydown={event => {
+                if (shortcutAction(event, shortcuts) === 'save_file') {
+                  event.preventDefault()
+                  void saveFile()
+                }
+              }}></textarea>
           </div>
         {/key}
-        <footer class="flex shrink-0 items-center justify-between gap-3 border-t border-content/10 bg-panel px-3 py-1.5 text-xs text-muted">
-          <span>Solo lectura</span>
+        <footer class="flex shrink-0 items-center justify-between gap-2 border-t border-content/10 bg-panel px-3 py-1.5 text-xs text-muted">
+          <span aria-live="polite">{savingFile ? 'Guardando…' : dirty ? 'Cambios sin guardar' : 'Guardado'}</span>
+          {#if dirty}<button class="ml-auto hover:text-content" disabled={savingFile} onclick={() => { delete drafts[fileKey]; saveError = '' }}>Descartar cambios</button>{/if}
           <span class="tabular-nums">{fileLines.length} {fileLines.length === 1 ? 'línea' : 'líneas'}</span>
         </footer>
       {:else}<p role="status" class="p-4 text-sm text-muted">Cargando archivo…</p>{/if}

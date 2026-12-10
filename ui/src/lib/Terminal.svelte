@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { spacing, terminalFont, type Appearance } from './appearance'
+  import { shortcutAction, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './appearance'
   import { untrack } from 'svelte'
-  import { Copy } from '@lucide/svelte'
+  import { ClipboardPaste, Copy } from '@lucide/svelte'
   import { terminalPalette, type ThemePreset } from './themes'
   import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, type Cell, type CellPoint, type Snapshot } from './desktop'
 
   let {
     id,
+    shortcuts,
     fontSize = 15,
     fontFamily = '',
     cursor = 'underline',
@@ -24,6 +25,7 @@
     onExit,
   }: {
     id: number
+    shortcuts: Appearance['desktop']['shortcuts']
     fontSize?: number
     fontFamily?: string
     cursor?: Appearance['desktop']['cursor']
@@ -44,31 +46,34 @@
   let container: HTMLDivElement
   let canvas: HTMLCanvasElement
   let input = $state<HTMLTextAreaElement>()
-  let copyMenu: HTMLDivElement
+  let clipboardMenu: HTMLDivElement
   let copyButton: HTMLButtonElement
+  let pasteButton: HTMLButtonElement
 
-  function openCopyMenu(event: MouseEvent) {
+  function openClipboardMenu(event: MouseEvent) {
     event.preventDefault()
-    if (!hasSelection) return
-    copyMenu.style.setProperty('--copy-x', `${event.clientX}px`)
-    copyMenu.style.setProperty('--copy-y', `${event.clientY}px`)
-    copyMenu.showPopover()
-    copyButton.focus({ preventScroll: true })
+    clipboardMenu.style.setProperty('--clipboard-x', `${event.clientX}px`)
+    clipboardMenu.style.setProperty('--clipboard-y', `${event.clientY}px`)
+    clipboardMenu.showPopover()
+    const action = hasSelection ? copyButton : pasteButton
+    action.focus({ preventScroll: true })
   }
 
-  function copyFromMenu() {
-    void copySelection()
-    dismissCopyMenu()
+  function clipboardAction(action: 'copy' | 'paste') {
+    dismissClipboardMenu()
     input?.focus({ preventScroll: true })
-  }
-  function dismissCopyMenu() {
-    copyMenu?.hidePopover()
+    if (action === 'copy') void copySelection()
+    else void pasteClipboard()
   }
 
-  function closeCopyMenuOnEscape(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || !copyMenu?.matches(':popover-open')) return
+  function dismissClipboardMenu() {
+    clipboardMenu?.hidePopover()
+  }
+
+  function closeClipboardMenuOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !clipboardMenu?.matches(':popover-open')) return
     event.preventDefault()
-    dismissCopyMenu()
+    dismissClipboardMenu()
     input?.focus({ preventScroll: true })
   }
 
@@ -123,28 +128,29 @@
 
   function keydown(event: KeyboardEvent) {
     if (composing || event.isComposing || event.getModifierState('AltGraph')) return
-    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyC') {
+    const action = shortcutAction(event, shortcuts)
+    if (action === 'copy') {
       event.preventDefault()
       event.stopPropagation()
       void copySelection()
       return
     }
-    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyV') {
+    if (action === 'paste') {
       event.preventDefault()
       event.stopPropagation()
       void pasteClipboard()
       return
     }
-    if (event.shiftKey && ['PageUp', 'PageDown'].includes(event.key)) {
+    if (action === 'scroll_up' || action === 'scroll_down') {
       event.preventDefault()
       event.stopPropagation()
-      scrollBy((event.key === 'PageUp' ? 1 : -1) * Math.max(1, (snapshot?.rows ?? 24) - 1))
+      scrollBy((action === 'scroll_up' ? 1 : -1) * Math.max(1, (snapshot?.rows ?? 24) - 1))
       return
     }
-    if ((event.key === 'End' && scrollOffset > 0) || (event.key === 'Escape' && hasSelection)) {
+    if ((action === 'return_live' && scrollOffset > 0) || (action === 'clear_selection' && hasSelection)) {
       event.preventDefault()
       event.stopPropagation()
-      if (event.key === 'End') returnLive()
+      if (action === 'return_live') returnLive()
       else clearSelection()
       return
     }
@@ -515,17 +521,19 @@
   })
 </script>
 
-<svelte:window onpointerdown={event => { if (!copyMenu?.contains(event.target as Node)) dismissCopyMenu() }}
-  onkeydown={closeCopyMenuOnEscape} />
+<svelte:window onpointerdown={event => { if (!clipboardMenu?.contains(event.target as Node)) dismissClipboardMenu() }}
+  onkeydown={closeClipboardMenuOnEscape} />
 
-<div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label="Sesión de terminal" onpointerdown={event => { if (!copyMenu.contains(event.target as Node)) input?.focus({ preventScroll: true }) }}
-  oncontextmenu={openCopyMenu}>
+<div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label="Sesión de terminal" onpointerdown={event => { if (!clipboardMenu.contains(event.target as Node)) input?.focus({ preventScroll: true }) }}
+  oncontextmenu={openClipboardMenu}>
   <canvas bind:this={canvas} class="block h-full w-full cursor-text touch-none select-none" aria-hidden="true"></canvas>
-  <div bind:this={copyMenu} popover="manual" data-terminal-copy aria-label="Acciones de selección"
+  <div bind:this={clipboardMenu} popover="manual" data-terminal-clipboard aria-label="Portapapeles de la terminal"
     class="fixed inset-auto m-0 w-36 rounded-lg border border-content/20 bg-panel p-1 text-content shadow-lg"
-    style="left: clamp(0.5rem, var(--copy-x, 0px), calc(100vw - 9.5rem)); top: clamp(0.5rem, var(--copy-y, 0px), calc(100dvh - 3.5rem))">
-    <button bind:this={copyButton} type="button" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-content/10 focus-visible:outline-accent"
-      onclick={copyFromMenu}><Copy size={15} aria-hidden="true" /> Copiar</button>
+    style="left: clamp(0.5rem, var(--clipboard-x, 0px), calc(100vw - 9.5rem)); top: clamp(0.5rem, var(--clipboard-y, 0px), calc(100dvh - 5.5rem))">
+    <button bind:this={copyButton} type="button" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm enabled:hover:bg-content/10 focus-visible:outline-accent disabled:opacity-40"
+      disabled={!hasSelection} onclick={() => clipboardAction('copy')}><Copy size={15} aria-hidden="true" /> Copiar</button>
+    <button bind:this={pasteButton} type="button" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-content/10 focus-visible:outline-accent"
+      onclick={() => clipboardAction('paste')}><ClipboardPaste size={15} aria-hidden="true" /> Pegar</button>
   </div>
   <textarea data-terminal-input
     bind:this={input}
@@ -540,15 +548,15 @@
     oncompositionend={() => { composing = false; queueMicrotask(commitInput) }}
     onpaste={paste}
   ></textarea>
-  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar. Usa clic derecho y Copiar, o pulsa Control Shift C. Shift PageUp y PageDown recorren el historial y End vuelve a la salida actual.</p>
+  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar. Usa clic derecho y Copiar, o pulsa Ctrl / Cmd + Shift + {shortcutKeyLabel(shortcuts.copy)}. Usa clic derecho y Pegar para insertar texto del portapapeles.</p>
   <pre class="sr-only" aria-label="Contenido del terminal">{screenText}</pre>
   {#if !ready}
     <p class="absolute bottom-3 left-3 rounded-md bg-black/50 px-2.5 py-1 text-xs text-muted" role="status">Iniciando el shell…</p>
   {/if}
   {#if scrollLabel > 0 || hasSelection}
     <div class="absolute right-3 bottom-3 flex gap-3 rounded-md bg-black/70 px-3 py-1.5 text-xs text-white">
-      {#if hasSelection}<span>Selección · Clic derecho o Ctrl-Shift-C para copiar</span>{/if}
-      {#if scrollLabel > 0}<button class="cursor-pointer underline underline-offset-2" onclick={() => returnLive()}>Historial · {scrollLabel} líneas · End volver</button>{/if}
+      {#if hasSelection}<span>Selección · Clic derecho o Ctrl/Cmd + Shift + {shortcutKeyLabel(shortcuts.copy)} para copiar</span>{/if}
+      {#if scrollLabel > 0}<button class="cursor-pointer underline underline-offset-2" onclick={() => returnLive()}>Historial · {scrollLabel} líneas · {shortcutKeyLabel(shortcuts.return_live)} volver</button>{/if}
     </div>
   {/if}
   {#if error}<p class="absolute right-3 bottom-3 left-3 rounded-lg border border-red-400/40 bg-red-950 px-3.5 py-2.5 text-[13px] leading-relaxed break-words text-red-200" role="alert">{error}</p>{/if}
