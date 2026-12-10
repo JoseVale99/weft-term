@@ -1,23 +1,53 @@
 import type { CustomTheme } from './themes'
 
-export const shortcutLabels = {
-  new_tab: 'Nueva pestaña',
-  close_tab: 'Cerrar pestaña',
-  split_right: 'Dividir a la derecha',
-  split_down: 'Dividir abajo',
-  next_pane: 'Enfocar siguiente panel',
-  search: 'Buscar en el espacio',
+const letters = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', letter => `Key${letter}`)
+const arrows = ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight']
+
+export const shortcutGroups = {
+  commandShift: { label: 'Ctrl / Cmd + Shift', keys: [...letters, ...arrows] },
+  commandAltShift: { label: 'Ctrl / Cmd + Alt + Shift', keys: [...letters, ...arrows] },
+  command: { label: 'Ctrl / Cmd', keys: ['Comma', 'Period', 'Semicolon', 'KeyS', 'F2', 'F4'] },
+  shift: { label: 'Shift', keys: ['PageUp', 'PageDown', ...arrows] },
+  plain: { label: 'Sin modificador', keys: ['End', 'Home', 'Escape', 'Insert'] },
 } as const
 
-export type Shortcut = keyof typeof shortcutLabels
-export const shortcutKeys = [
-  ...Array.from('ABDEFGHIJKLMNOPQRSTUWXYZ', letter => `Key${letter}`),
-  'ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight',
-]
+export const shortcuts = {
+  new_tab: { label: 'Nueva pestaña', group: 'commandShift', key: 'KeyT' },
+  close_tab: { label: 'Cerrar pestaña', group: 'commandShift', key: 'KeyW' },
+  split_right: { label: 'Dividir a la derecha', group: 'commandShift', key: 'ArrowRight' },
+  split_down: { label: 'Dividir abajo', group: 'commandShift', key: 'ArrowDown' },
+  next_pane: { label: 'Enfocar siguiente panel', group: 'commandShift', key: 'ArrowLeft' },
+  search: { label: 'Buscar en el espacio', group: 'commandShift', key: 'KeyF' },
+  copy: { label: 'Copiar selección de terminal', group: 'commandShift', key: 'KeyC' },
+  paste: { label: 'Pegar en la terminal', group: 'commandShift', key: 'KeyV' },
+  reopen_tab: { label: 'Reabrir última pestaña', group: 'commandAltShift', key: 'KeyT' },
+  close_pane: { label: 'Cerrar panel dividido', group: 'commandAltShift', key: 'KeyW' },
+  rename_tab: { label: 'Renombrar pestaña', group: 'commandAltShift', key: 'KeyR' },
+  toggle_explorer: { label: 'Abrir o cerrar el explorador', group: 'commandAltShift', key: 'KeyE' },
+  toggle_blocks: { label: 'Abrir o cerrar los bloques', group: 'commandAltShift', key: 'KeyB' },
+  toggle_sessions: { label: 'Mostrar u ocultar sesiones', group: 'commandAltShift', key: 'KeyL' },
+  save_workspace: { label: 'Guardar espacio', group: 'commandAltShift', key: 'KeyS' },
+  settings: { label: 'Abrir Ajustes', group: 'command', key: 'Comma' },
+  save_file: { label: 'Guardar archivo en el editor', group: 'command', key: 'KeyS' },
+  scroll_up: { label: 'Subir por el historial', group: 'shift', key: 'PageUp' },
+  scroll_down: { label: 'Bajar por el historial', group: 'shift', key: 'PageDown' },
+  return_live: { label: 'Volver al final de la terminal', group: 'plain', key: 'End' },
+  clear_selection: { label: 'Cancelar selección de terminal', group: 'plain', key: 'Escape' },
+} as const
+
+export type Shortcut = keyof typeof shortcuts
+export type ShortcutBindings = Record<Shortcut, string>
+export const shortcutEntries = Object.entries(shortcuts) as [Shortcut, (typeof shortcuts)[Shortcut]][]
 
 export const shortcutKeyLabel = (code: string) => ({
   ArrowLeft: '←', ArrowDown: '↓', ArrowUp: '↑', ArrowRight: '→',
+  Comma: ',', Period: '.', Semicolon: ';', PageUp: 'Re Pág', PageDown: 'Av Pág',
+  End: 'Fin', Home: 'Inicio', Escape: 'Esc', Insert: 'Insert',
 }[code] ?? code.replace(/^Key/, ''))
+
+export function shortcutConflict(bindings: ShortcutBindings): boolean {
+  return new Set(shortcutEntries.map(([action, item]) => `${item.group}:${bindings[action]}`)).size !== shortcutEntries.length
+}
 
 export const defaultAppearance = {
   terminal: { theme: 'weft-dark', font_size: 15 },
@@ -31,10 +61,7 @@ export const defaultAppearance = {
     font_family: '',
     cursor: 'underline' as 'underline' | 'bar' | 'block',
     density: 'normal' as 'compact' | 'normal' | 'comfortable',
-    shortcuts: {
-      new_tab: 'KeyT', close_tab: 'KeyW', split_right: 'ArrowRight',
-      split_down: 'ArrowDown', next_pane: 'ArrowLeft', search: 'KeyF',
-    } satisfies Record<Shortcut, string>,
+    shortcuts: Object.fromEntries(shortcutEntries.map(([action, item]) => [action, item.key])) as ShortcutBindings,
   },
 }
 
@@ -44,9 +71,13 @@ export function shortcutAction(event: {
   code: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean;
   altKey: boolean; isComposing: boolean; getModifierState: (key: string) => boolean;
 }, shortcuts: Appearance['desktop']['shortcuts']): Shortcut | undefined {
-  if (event.isComposing || event.getModifierState('AltGraph') || event.altKey ||
-      !event.shiftKey || !(event.ctrlKey || event.metaKey)) return
-  return (Object.keys(shortcutLabels) as Shortcut[]).find(action => shortcuts[action] === event.code)
+  if (event.isComposing || event.getModifierState('AltGraph')) return
+  const command = event.ctrlKey || event.metaKey
+  if (event.altKey && (!command || !event.shiftKey)) return
+  const group = command
+    ? event.shiftKey ? (event.altKey ? 'commandAltShift' : 'commandShift') : 'command'
+    : event.shiftKey ? 'shift' : 'plain'
+  return shortcutEntries.find(([action, item]) => item.group === group && shortcuts[action] === event.code)?.[0]
 }
 
 export const terminalFont = (family: string) =>
