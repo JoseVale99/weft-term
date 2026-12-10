@@ -3,16 +3,16 @@
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import { getCurrentWindow } from '@tauri-apps/api/window'
   import Terminal from './lib/Terminal.svelte'
-  import ProjectTools from './lib/ProjectTools.svelte'
+  import ProjectTools, { type FileDrafts } from './lib/ProjectTools.svelte'
   import Assistant from './lib/Assistant.svelte'
   import Usage from './lib/Usage.svelte'
   import ThemeEditor from './lib/ThemeEditor.svelte'
   import ProviderSettings from './lib/ProviderSettings.svelte'
-  import { defaultAppearance, shortcutAction, shortcutKeys, shortcutLabels, shortcutKeyLabel, spacing, terminalFont, type Appearance, type Shortcut } from './lib/appearance'
+  import { defaultAppearance, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './lib/appearance'
   import PaneTree from './lib/PaneTree.svelte'
   import { moveWithinGroup, panes, sessionNumber, type Layout, type Orientation } from './lib/layout'
   import { customPreset, filterThemes, resolveTheme, themes, type CustomTheme } from './lib/themes'
-  import { SquareTerminal, Plus, Minus, X, Pin, FolderOpen, Palette, RotateCcw, Save, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Bot, ChartPie, SlidersHorizontal, KeyRound, PanelLeft, PanelLeftClose, Ellipsis } from '@lucide/svelte'
+  import { SquareTerminal, Plus, Minus, X, Pin, FolderOpen, Palette, RotateCcw, Save, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Bot, ChartPie, SlidersHorizontal, KeyRound, Keyboard, PanelLeft, PanelLeftClose, Ellipsis } from '@lucide/svelte'
   import { createTerminal } from './lib/desktop'
 
   type PaneInfo = { title: string; exited: boolean; cwd: string | null }
@@ -22,7 +22,7 @@
   type Tab = { id: number; title: string; customTitle: string | null; pinned: boolean; space: number; layout: Layout; focused: number }
   let tabs = $state<Tab[]>([])
   let active = $state<number | null>(null)
-  let view = $state<'terminal' | 'appearance' | 'providers' | 'assistant' | 'usage'>('terminal')
+  let view = $state<'terminal' | 'appearance' | 'shortcuts' | 'providers' | 'assistant' | 'usage'>('terminal')
   let appearance = $state<Appearance>(structuredClone(defaultAppearance))
   let savedAppearance = $state.raw(structuredClone(defaultAppearance))
   const savedThemeLabel = $derived(savedAppearance.themes.find(item => item.name === savedAppearance.terminal.theme)?.name ?? themes.find(item => item.name === savedAppearance.terminal.theme)?.label ?? savedAppearance.terminal.theme)
@@ -42,8 +42,10 @@
   let spaceNames = $state<Partial<Record<number, string>>>({})
   let paneInfo = $state<Partial<Record<number, PaneInfo>>>({})
   const fontSize = $derived(appearance.terminal.font_size)
-  const shortcutEntries = Object.entries(shortcutLabels) as [Shortcut, string][]
-  const shortcutConflict = $derived(new Set(Object.values(appearance.desktop.shortcuts)).size !== shortcutEntries.length)
+  const conflictingKeys = $derived(shortcutConflict(appearance.desktop.shortcuts))
+  const inSettings = $derived(view === 'appearance' || view === 'shortcuts' || view === 'providers')
+  let fileDrafts = $state<FileDrafts>({})
+  let workspaceFocus: HTMLElement | null = null
 
   let themeQuery = $state('')
   let themeKind = $state<'all' | 'dark' | 'light' | 'custom'>('all')
@@ -180,12 +182,9 @@
   function shortcuts(event: KeyboardEvent) {
     if (!desktop || event.isComposing || event.getModifierState('AltGraph') ||
         renaming !== null || savingWorkspace || transfer || editingTheme) return
-    const command = event.ctrlKey || event.metaKey
     const action = shortcutAction(event, savedAppearance.desktop.shortcuts)
-    const reopen = command && event.shiftKey && event.altKey && event.code === 'KeyT'
-    const settings = command && !event.shiftKey && !event.altKey && event.code === 'Comma'
     if (event.key === 'Escape' && event.target instanceof HTMLElement) {
-      if (event.target.closest('[data-terminal-copy]')) return
+      if (event.target.closest('[data-terminal-clipboard]')) return
       const menu = event.target.closest<HTMLDetailsElement>('.workbench-menu[open]')
       if (menu) {
         event.preventDefault()
@@ -200,22 +199,34 @@
       closeTools()
       return
     }
-    if (!action && !reopen && !settings) return
+    if (!action || ['copy', 'paste', 'scroll_up', 'scroll_down', 'return_live', 'clear_selection', 'save_file'].includes(action)) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return
-    if (reopen) void reopenTab()
-    else if (settings) view = 'appearance'
+    if (action === 'reopen_tab') void reopenTab()
+    else if (action === 'settings') view = 'appearance'
     else if (action === 'new_tab') void addTab()
     else if (action === 'close_tab' && active !== null) void closeTab(active)
+    else if (action === 'toggle_sessions') sidebarExpanded = !sidebarExpanded
     else if (current && view === 'terminal') {
       if (action === 'split_right' || action === 'split_down') {
         void changePane(action === 'split_right' ? 'SideBySide' : 'Stacked')
+      } else if (action === 'close_pane' && 'Split' in current.layout) {
+        void changePane()
+      } else if (action === 'rename_tab') {
+        rename(current)
+      } else if (action === 'save_workspace') {
+        workspaceName = spaceNames[current.space] ?? ''
+        savingWorkspace = true
       } else if (action === 'next_pane') {
         const ids = panes(current.layout)
         focusPane(current.id, ids[(ids.indexOf(current.focused) + 1) % ids.length])
       } else if (action === 'search') {
         openTool('search')
+      } else if (action === 'toggle_explorer' || action === 'toggle_blocks') {
+        const mode = action === 'toggle_explorer' ? 'files' : 'blocks'
+        if (tools === mode) closeTools()
+        else openTool(mode)
       }
     }
   }
@@ -460,20 +471,22 @@
     } catch (reason) { error = String(reason) }
   }
 
+  async function returnToWorkspace() {
+    const previousFocus = workspaceFocus
+    view = 'terminal'
+    await tick()
+    if (view === 'terminal' && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+  }
+
   async function saveAppearance() {
-    if (!settingsReady || savingAppearance || savingTheme || shortcutConflict) return
+    if (!settingsReady || savingAppearance || savingTheme || conflictingKeys) return
     savingAppearance = true
     error = ''
     const draft = $state.snapshot(appearance)
     try {
       await invoke('settings_save', { appearance: draft })
-      if (draft.desktop.show_explorer !== savedAppearance.desktop.show_explorer) {
-        if (draft.desktop.show_explorer) tools = lastTool = 'files'
-        else if (tools === 'files') tools = null
-      }
       savedAppearance = draft
-      notice = 'Apariencia guardada'
-      view = 'terminal'
+      if (inSettings) await returnToWorkspace()
     } catch (reason) { error = String(reason) }
     finally { savingAppearance = false }
   }
@@ -481,7 +494,7 @@
   function cancelAppearance() {
     if (savingAppearance || savingTheme) return
     appearance = structuredClone(savedAppearance)
-    view = 'terminal'
+    void returnToWorkspace()
   }
 
   async function openTransfer(mode: 'import' | 'export') {
@@ -534,6 +547,14 @@
 
 <svelte:window onpointerdown={event => closeWorkbenchMenus(event.target)}
   onkeydown={event => { if (event.key === 'Escape') closeWorkbenchMenus() }} />
+
+{#snippet settingsActions()}
+  <div class="flex gap-2">
+    <button class="workbench-tool" disabled={savingAppearance || savingTheme} onclick={cancelAppearance}>Cancelar</button>
+    <button class="rounded-md bg-accent px-4 py-2 font-medium text-surface disabled:opacity-40"
+      disabled={!settingsReady || conflictingKeys || savingAppearance || savingTheme} onclick={saveAppearance}>Guardar cambios</button>
+  </div>
+{/snippet}
 
 {#snippet closeSession(tab: Tab)}
   <button class="grid size-6 shrink-0 place-items-center rounded text-muted hover:bg-content/10 hover:text-content disabled:opacity-40"
@@ -644,7 +665,7 @@
       {#if closedTabs.length > 0}<button class="sidebar-action" aria-label="Reabrir última pestaña" title="Reabrir última pestaña" onclick={reopenTab}><RotateCcw size={16} aria-hidden="true" />{#if sidebarExpanded}Reabrir pestaña{/if}</button>{/if}
       <button class="sidebar-action" aria-label="Asistente" title="Asistente" aria-current={view === 'assistant' ? 'page' : undefined} onclick={() => void openAssistant()}><Bot size={17} aria-hidden="true" />{#if sidebarExpanded}Asistente{/if}</button>
       <button class="sidebar-action" aria-label="Consumo de IA" title="Consumo de IA" onclick={openUsage}><ChartPie size={17} aria-hidden="true" />{#if sidebarExpanded}Consumo de IA{/if}</button>
-      <button class="sidebar-action" aria-label="Ajustes" title="Ajustes" aria-current={view === 'appearance' || view === 'providers' ? 'page' : undefined} onclick={() => { view = 'appearance'; notice = '' }}><SlidersHorizontal size={17} aria-hidden="true" />{#if sidebarExpanded}Ajustes{/if}</button>
+      <button class="sidebar-action" aria-label="Ajustes" title="Ajustes" aria-current={inSettings ? 'page' : undefined} onclick={() => { view = 'appearance'; notice = '' }}><SlidersHorizontal size={17} aria-hidden="true" />{#if sidebarExpanded}Ajustes{/if}</button>
     </div>
   </aside>
   <main class="flex min-w-0 flex-1 flex-col">
@@ -659,28 +680,12 @@
     {/if}
     {#if error}<div role="alert" class="flex items-start gap-2 border-b border-red-400/20 bg-red-400/10 px-6 py-3 text-red-400"><CircleAlert size={16} class="mt-0.5 shrink-0" aria-hidden="true" />{error}</div>{/if}
     {#if notice}<div role="status" class="flex items-center gap-2 px-6 py-2 text-xs text-accent"><CircleCheck size={15} aria-hidden="true" />{notice}</div>{/if}
-    {#if view === 'appearance' || view === 'providers'}
-      <nav aria-label="Ajustes" class="settings-nav">
-        <button aria-current={view === 'appearance' ? 'page' : undefined} onclick={() => view = 'appearance'}><Palette size={16} aria-hidden="true" /> Apariencia</button>
-        <button aria-current={view === 'providers' ? 'page' : undefined} onclick={() => view = 'providers'}><KeyRound size={16} aria-hidden="true" /> Proveedor de IA</button>
-      </nav>
-    {/if}
     {#if view === 'appearance'}
       <section class="mx-auto min-h-0 w-full max-w-5xl flex-1 overflow-auto px-6 py-6 lg:px-10">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <h1 class="text-2xl font-semibold tracking-tight">Apariencia</h1>
-          <div class="flex gap-2">
-            <button class="workbench-tool" disabled={savingAppearance || savingTheme} onclick={cancelAppearance}>Cancelar</button>
-            <button class="rounded-md bg-accent px-4 py-2 font-medium text-surface disabled:opacity-40" disabled={!settingsReady || shortcutConflict || savingAppearance || savingTheme} onclick={saveAppearance}>Guardar cambios</button>
-          </div>
+          {@render settingsActions()}
         </div>
-        <nav aria-label="Secciones de Apariencia" class="my-4 flex flex-wrap gap-2">
-          <a class="workbench-tool" href="#appearance-themes">Temas</a>
-          <a class="workbench-tool" href="#appearance-text">Texto y cursor</a>
-          <a class="workbench-tool" href="#appearance-window">Ventana</a>
-          <a class="workbench-tool" href="#appearance-panels">Paneles</a>
-          <a class="workbench-tool" href="#appearance-shortcuts">Atajos</a>
-        </nav>
         <fieldset id="appearance-themes" class="settings-card">
           <legend class="font-semibold">Temas</legend>
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -756,25 +761,35 @@
             Mostrar el explorador al abrir Weft
           </label>
         </fieldset>
-        <fieldset id="appearance-shortcuts" class="settings-card mt-5 grid gap-3">
-          <legend class="font-semibold">Atajos</legend>
-          {#each shortcutEntries as [action, label]}
-            <label class="flex items-center justify-between gap-4">{label}
-              <span class="flex items-center gap-2 text-muted">Ctrl / Cmd + Shift
-                <select class="rounded-md border border-content/15 bg-panel p-2 text-content" bind:value={appearance.desktop.shortcuts[action]}>
-                  {#each shortcutKeys as code}<option value={code}>{shortcutKeyLabel(code)}</option>{/each}
+        <div class="mt-8 flex flex-wrap justify-between gap-3">
+          <div class="flex flex-wrap gap-3">
+            <button class="rounded-lg px-3 py-2 text-muted hover:bg-content/5 disabled:opacity-40" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => openTransfer('import')}>Importar TOML</button>
+            <button class="rounded-lg px-3 py-2 text-muted hover:bg-content/5 disabled:opacity-40" disabled={!settingsReady || conflictingKeys || savingTheme || savingAppearance} onclick={() => openTransfer('export')}>Exportar TOML</button>
+          </div>
+        </div>
+      </section>
+    {:else if view === 'shortcuts'}
+      <section class="mx-auto min-h-0 w-full max-w-5xl flex-1 overflow-auto px-5 py-6 lg:px-10">
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <h1 class="text-2xl font-semibold tracking-tight">Atajos de teclado</h1>
+          {@render settingsActions()}
+        </div>
+        {#if conflictingKeys}<p role="alert" class="mb-3 text-sm text-red-400">Hay combinaciones repetidas. Elige una distinta para cada acción.</p>{/if}
+        <div class="divide-y divide-content/10 overflow-hidden rounded-xl border border-content/10 bg-panel">
+          {#each shortcutEntries as [action, item] (action)}
+            <label class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">{item.label}
+              <span class="flex items-center gap-2 text-xs text-muted">
+                <kbd class="rounded border border-content/15 bg-surface px-2 py-1">{shortcutGroups[item.group].label}</kbd>
+                <select aria-label={item.label} class="min-w-20 rounded-md border border-content/15 bg-surface p-1.5 text-content" bind:value={appearance.desktop.shortcuts[action]}>
+                  {#each shortcutGroups[item.group].keys as code}
+                    <option value={code}>{shortcutKeyLabel(code)}</option>
+                  {/each}
                 </select>
               </span>
             </label>
           {/each}
-          {#if shortcutConflict}<p role="alert" class="text-red-400">Cada acción debe tener un atajo distinto.</p>{/if}
-        </fieldset>
-        <div class="mt-8 flex flex-wrap justify-between gap-3">
-          <div class="flex flex-wrap gap-3">
-            <button class="rounded-lg px-3 py-2 text-muted hover:bg-content/5 disabled:opacity-40" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => openTransfer('import')}>Importar TOML</button>
-            <button class="rounded-lg px-3 py-2 text-muted hover:bg-content/5 disabled:opacity-40" disabled={!settingsReady || shortcutConflict || savingTheme || savingAppearance} onclick={() => openTransfer('export')}>Exportar TOML</button>
-          </div>
         </div>
+        <button class="workbench-tool mt-4" onclick={() => appearance.desktop.shortcuts = { ...defaultAppearance.desktop.shortcuts }}>Restablecer atajos</button>
       </section>
     {:else if view === 'assistant' || view === 'providers'}
       {#if view === 'providers'}
@@ -789,47 +804,53 @@
       {/if}
     {:else if view === 'usage'}
       <Usage />
-    {:else if current}
-      <div class="relative flex min-h-0 flex-1 overflow-hidden">
-        <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
-          {#key current.id}
-            {@const tab = current}
-            {#snippet pane(id: number)}
-              <div class={['terminal-frame flex h-full min-h-0 min-w-0 flex-col overflow-hidden', tab.focused === id && 'terminal-frame-focused']}>
-                <div class={['flex shrink-0 items-center gap-2 border-b px-2 py-1 text-xs', 'border-content/10 bg-surface']}>
-                  <span class="min-w-0 flex-1 truncate font-mono text-muted" title={paneInfo[id]?.cwd}>{id === panes(tab.layout)[0] ? 'Terminal' : 'Terminal dividida'}</span>
-                  {#if paneInfo[id]?.exited}<span class="shrink-0 text-muted">Terminado</span>{/if}
-                  {#if tab.focused === id}<span class="shrink-0 font-medium text-accent">● En foco</span>{/if}
-                  {#if 'Split' in tab.layout}
-                    <button class="grid size-6 shrink-0 place-items-center rounded text-muted hover:bg-content/10 hover:text-content disabled:opacity-40"
-                      aria-label={`Cerrar panel ${panes(tab.layout).indexOf(id) + 1}`} title="Cerrar panel"
-                      disabled={paneBusy} onclick={() => void changePane(undefined, id)}><X size={14} aria-hidden="true" /></button>
-                  {/if}
+    {/if}
+    <!-- Keep the workspace mounted so switching views preserves editor and PTY state. -->
+    {#if current}
+      <section aria-label="Espacio de terminal" onfocusin={event => {
+        if (event.target instanceof HTMLElement) workspaceFocus = event.target
+      }} class={['min-h-0 flex-1 flex-col', view === 'terminal' ? 'flex' : 'hidden']}>
+        <div class="relative flex min-h-0 flex-1 overflow-hidden">
+          <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
+            {#key current.id}
+              {@const tab = current}
+              {#snippet pane(id: number)}
+                <div class={['terminal-frame flex h-full min-h-0 min-w-0 flex-col overflow-hidden', tab.focused === id && 'terminal-frame-focused']}>
+                  <div class={['flex shrink-0 items-center gap-2 border-b px-2 py-1 text-xs', 'border-content/10 bg-surface']}>
+                    <span class="min-w-0 flex-1 truncate font-mono text-muted" title={paneInfo[id]?.cwd}>{id === panes(tab.layout)[0] ? 'Terminal' : 'Terminal dividida'}</span>
+                    {#if paneInfo[id]?.exited}<span class="shrink-0 text-muted">Terminado</span>{/if}
+                    {#if tab.focused === id}<span class="shrink-0 font-medium text-accent">● En foco</span>{/if}
+                    {#if 'Split' in tab.layout}
+                      <button class="grid size-6 shrink-0 place-items-center rounded text-muted hover:bg-content/10 hover:text-content disabled:opacity-40"
+                        aria-label={`Cerrar panel ${panes(tab.layout).indexOf(id) + 1}`} title="Cerrar panel"
+                        disabled={paneBusy} onclick={() => void changePane(undefined, id)}><X size={14} aria-hidden="true" /></button>
+                    {/if}
+                  </div>
+                  <div class="min-h-0 flex-1">
+                    <Terminal {id} shortcuts={savedAppearance.desktop.shortcuts} fontSize={savedAppearance.terminal.font_size} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
+                      fontFamily={savedAppearance.desktop.font_family} cursor={savedAppearance.desktop.cursor} density={savedAppearance.desktop.density}
+                      focused={view === 'terminal' && tab.focused === id} focusRequest={terminalFocus} onFocus={() => focusPane(tab.id, id)}
+                      onTitle={title => updatePane(id, { title: title || 'Terminal' })}
+                      onDirectory={cwd => updatePane(id, { cwd })}
+                      onExit={() => updatePane(id, { exited: true })} />
+                  </div>
                 </div>
-                <div class="min-h-0 flex-1">
-                  <Terminal {id} fontSize={savedAppearance.terminal.font_size} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
-                    fontFamily={savedAppearance.desktop.font_family} cursor={savedAppearance.desktop.cursor} density={savedAppearance.desktop.density}
-                    focused={tab.focused === id} focusRequest={terminalFocus} onFocus={() => focusPane(tab.id, id)}
-                    onTitle={title => updatePane(id, { title: title || 'Terminal' })}
-                    onDirectory={cwd => updatePane(id, { cwd })}
-                    onExit={() => updatePane(id, { exited: true })} />
-                </div>
-              </div>
-            {/snippet}
-            <PaneTree layout={tab.layout} {pane} update={layout => { if (!paneBusy) tab.layout = layout }} />
-          {/key}
+              {/snippet}
+              <PaneTree layout={tab.layout} {pane} update={layout => { if (!paneBusy) tab.layout = layout }} />
+            {/key}
+          </div>
+          {#if desktop}
+            {#key current.space}
+              <ProjectTools mode={tools ?? lastTool} open={tools !== null} focused={current.focused} cwd={currentDirectory ?? null} roots={workspaceRoots} focusRequest={toolsFocus} shortcuts={savedAppearance.desktop.shortcuts} bind:drafts={fileDrafts} onClose={closeTools} onPane={showPane} onMode={mode => openTool(mode)} />
+            {/key}
+          {/if}
         </div>
-        {#if desktop}
-          {#key current.space}
-            <ProjectTools mode={tools ?? lastTool} open={tools !== null} focused={current.focused} cwd={currentDirectory ?? null} roots={workspaceRoots} focusRequest={toolsFocus} onClose={closeTools} onPane={showPane} onMode={mode => openTool(mode)} />
-          {/key}
-        {/if}
-      </div>
-      <footer class="flex min-h-7 shrink-0 items-center justify-between gap-4 border-t border-content/10 px-3 text-xs text-muted">
-        <span class="min-w-0 truncate font-mono" >Terminal · {theme.label}</span>
-        <span class="shrink-0">{panes(current.layout).length} {panes(current.layout).length === 1 ? 'panel' : 'paneles'}</span>
-      </footer>
-    {:else}
+        <footer class="flex min-h-7 shrink-0 items-center justify-between gap-4 border-t border-content/10 px-3 text-xs text-muted">
+          <span class="min-w-0 truncate font-mono" >Terminal · {theme.label}</span>
+          <span class="shrink-0">{panes(current.layout).length} {panes(current.layout).length === 1 ? 'panel' : 'paneles'}</span>
+        </footer>
+      </section>
+    {:else if view === 'terminal'}
       <section class="flex flex-1 items-center justify-center p-8"><div class="max-w-sm">
         <h1 class="text-2xl font-semibold">Tu espacio, listo para trabajar</h1>
         <p class="mt-3 leading-relaxed text-muted">{desktop ? 'Abre una terminal para empezar una sesión con tu shell.' : 'Abre Weft mediante Tauri para conectar esta interfaz con el motor Rust.'}</p>
@@ -837,6 +858,22 @@
       </div></section>
     {/if}
   </main>
+  {#if inSettings}
+    <nav aria-label="Ajustes" class="settings-nav">
+      <h2 class="px-2 pb-2 text-xs font-semibold text-muted">Ajustes</h2>
+      <button aria-current={view === 'appearance' ? 'page' : undefined} onclick={() => view = 'appearance'}><Palette size={16} aria-hidden="true" /> Apariencia</button>
+      {#if view === 'appearance'}
+        <div class="settings-links">
+          <a href="#appearance-themes">Temas</a>
+          <a href="#appearance-text">Texto y cursor</a>
+          <a href="#appearance-window">Ventana</a>
+          <a href="#appearance-panels">Paneles</a>
+        </div>
+      {/if}
+      <button aria-current={view === 'shortcuts' ? 'page' : undefined} onclick={() => view = 'shortcuts'}><Keyboard size={16} aria-hidden="true" /> Atajos de teclado</button>
+      <button aria-current={view === 'providers' ? 'page' : undefined} onclick={() => view = 'providers'}><KeyRound size={16} aria-hidden="true" /> Proveedor de IA</button>
+    </nav>
+  {/if}
   </div>
   {#if editingTheme}
     <ThemeEditor initial={editingTheme.original} base={selectedCustomTheme ? resolveTheme(theme.kind === 'light' ? 'weft-light' : 'weft-dark', false, true) : theme}
