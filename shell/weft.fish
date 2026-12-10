@@ -6,6 +6,9 @@
 
 function __weft_prompt_start --on-event fish_prompt
     printf '\e]133;A\a'
+    if functions -q __weft_prompt_context
+        __weft_prompt_context
+    end
 end
 
 function __weft_preexec --on-event fish_preexec

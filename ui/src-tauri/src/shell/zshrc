@@ -1,0 +1,9 @@
+if [ "$WEFT_USER_ZDOTDIR_SET" = 1 ]; then
+    ZDOTDIR=$WEFT_USER_ZDOTDIR
+else
+    unset ZDOTDIR
+fi
+unset WEFT_USER_ZDOTDIR_SET WEFT_USER_ZDOTDIR
+if [ -r "${ZDOTDIR:-$HOME}/.zshrc" ]; then
+    source "${ZDOTDIR:-$HOME}/.zshrc"
+fi

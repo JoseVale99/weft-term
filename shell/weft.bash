@@ -22,6 +22,7 @@ __weft_prompt_command() {
     directory=${directory//$'\a'/%07}
     printf '\033]7;file://%s%s\007' "${HOSTNAME:-localhost}" "$directory"
     printf '\033]133;A\007'
+    if declare -F __weft_prompt_context >/dev/null; then __weft_prompt_context; fi
 }
 
 # Keep any existing PROMPT_COMMAND, but never install ourselves twice.

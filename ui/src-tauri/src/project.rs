@@ -244,10 +244,10 @@ pub async fn project_git_context(
     .await
 }
 
-mod platform {
+pub(crate) mod platform {
     use std::process::Command;
 
-    pub(super) fn git() -> Command {
+    pub(crate) fn git() -> Command {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
