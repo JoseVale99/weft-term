@@ -170,6 +170,7 @@ fn main() {
             project::terminal_blocks,
             settings::settings_load,
             settings::settings_save,
+            settings::settings_save_theme,
             settings::settings_import,
             settings::settings_export,
             workspaces::pane_change,

@@ -1,7 +1,7 @@
 //! Validated, portable appearance settings for the WebView.
 
 use serde::{Deserialize, Serialize};
-use weft_config::{Config, Desktop};
+use weft_config::{Config, Desktop, Theme};
 
 use crate::SettingsPath;
 
@@ -51,14 +51,7 @@ impl Appearance {
     }
 
     fn apply(self, config: &mut Config) -> Result<(), String> {
-        if crate::themes::resolve(&self.terminal.theme).name != self.terminal.theme
-            && !self
-                .themes
-                .iter()
-                .any(|theme| theme.name == self.terminal.theme)
-        {
-            return Err(format!("Tema desconocido: {}", self.terminal.theme));
-        }
+        validate_theme(&self.terminal.theme, &self.themes)?;
         config.terminal.theme = self.terminal.theme;
         config.terminal.font_size = self.terminal.font_size;
         config.desktop = self.desktop;
@@ -67,7 +60,34 @@ impl Appearance {
     }
 }
 
-// Both commands touch the disk, so they run off the main thread: a slow read
+fn validate_theme(name: &str, themes: &[Theme]) -> Result<(), String> {
+    if crate::themes::resolve(name).name != name && !themes.iter().any(|theme| theme.name == name) {
+        return Err(format!("Tema desconocido: {name}"));
+    }
+    Ok(())
+}
+
+fn apply_theme(
+    config: &mut Config,
+    name: String,
+    custom: Option<Theme>,
+    original: Option<&str>,
+) -> Result<(), String> {
+    if let Some(custom) = custom {
+        if custom.name != name {
+            return Err("El nombre del tema personalizado no coincide".into());
+        }
+        config
+            .themes
+            .retain(|theme| theme.name != name && Some(theme.name.as_str()) != original);
+        config.themes.push(custom);
+    }
+    validate_theme(&name, &config.themes)?;
+    config.terminal.theme = name;
+    config.validate().map_err(|error| error.to_string())
+}
+
+// Disk commands run off the main thread: a slow read
 // must not stall the first frame of the window.
 #[tauri::command]
 pub async fn settings_load(path: tauri::State<'_, SettingsPath>) -> Result<Appearance, String> {
@@ -91,6 +111,24 @@ pub async fn settings_save(
         let mut config = Config::load(&path).map_err(|error| error.to_string())?;
         appearance.apply(&mut config)?;
         config.save(&path).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn settings_save_theme(
+    path: tauri::State<'_, SettingsPath>,
+    name: String,
+    custom: Option<Theme>,
+    original: Option<String>,
+) -> Result<Vec<Theme>, String> {
+    let path = path.0.clone();
+    crate::background(move || {
+        let _write = config_write_lock()?;
+        let mut config = Config::load(&path).map_err(|error| error.to_string())?;
+        apply_theme(&mut config, name, custom, original.as_deref())?;
+        config.save(&path).map_err(|error| error.to_string())?;
+        Ok(config.themes)
     })
     .await
 }
@@ -175,6 +213,48 @@ mod tests {
             weft_config::WindowPalette::Light
         );
         assert!(appearance.desktop.use_terminal_accent);
+    }
+
+    #[test]
+    fn application_theme_scope_survives_export_and_import() {
+        let appearance = settings_import(String::new()).expect("legacy appearance");
+        assert_eq!(
+            appearance.desktop.theme_scope,
+            weft_config::ThemeScope::Terminal
+        );
+        let text = "[terminal]\ntheme = 'weft-light'\n[desktop]\ntheme_scope = 'application'\nfollow_system_theme = true";
+        let appearance = settings_import(text.into()).expect("whole app theme");
+        let exported = settings_export(appearance).expect("export");
+        let restored = settings_import(exported).expect("reimport");
+        assert_eq!(restored.terminal.theme, "weft-light");
+        assert_eq!(
+            restored.desktop.theme_scope,
+            weft_config::ThemeScope::Application
+        );
+        assert!(restored.desktop.follow_system_theme);
+    }
+
+    #[test]
+    fn selecting_a_theme_preserves_other_settings_and_custom_themes() {
+        let mut config: Config = toml::from_str(
+            "[terminal]\nfont_size = 21\n[desktop]\nshow_explorer = true\n[[themes]]\nname = 'Existing'",
+        )
+        .expect("existing settings");
+        apply_theme(&mut config, "weft-light".into(), None, None).expect("built-in theme");
+        assert_eq!(config.terminal.theme, "weft-light");
+        assert_eq!(config.terminal.font_size, 21);
+        assert!(config.desktop.show_explorer);
+        assert_eq!(config.themes[0].name, "Existing");
+
+        let custom = Theme {
+            name: "New".into(),
+            ..Theme::default()
+        };
+        apply_theme(&mut config, custom.name.clone(), Some(custom), None).expect("custom theme");
+        assert_eq!(config.terminal.theme, "New");
+        assert_eq!(config.themes.len(), 2);
+        assert!(apply_theme(&mut config, "missing".into(), None, None).is_err());
+        assert_eq!(config.terminal.theme, "New");
     }
 
     #[test]
