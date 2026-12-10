@@ -7,6 +7,7 @@ mod project;
 mod session;
 mod settings;
 mod themes;
+mod window;
 mod workspaces;
 
 use session::{DesktopSessions, Snapshot};
@@ -153,7 +154,8 @@ fn main() {
                 .iter()
                 .find(|window| window.label == "main")
                 .expect("the configuration has a main window");
-            tauri::WebviewWindowBuilder::from_config(app, window)?
+            let builder = tauri::WebviewWindowBuilder::from_config(app, window)?;
+            window::decorate(builder)
                 .enable_clipboard_access()
                 .build()?;
             Ok(())
