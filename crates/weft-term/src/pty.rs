@@ -18,6 +18,7 @@ use crate::sys;
 pub struct Session {
     master: File,
     child: Child,
+    closed: bool,
 }
 
 impl Session {
@@ -88,7 +89,11 @@ impl Session {
         }
 
         let child = command.spawn()?;
-        Ok(Self { master, child })
+        Ok(Self {
+            master,
+            child,
+            closed: false,
+        })
     }
 
     /// Sends bytes to the child, as typed input.
@@ -122,13 +127,18 @@ impl Session {
         self.child.try_wait()
     }
 
-    /// Terminates the child shell.
     /// Identifier of the process running on the other side of the PTY.
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
 
+    /// Terminates the shell and other processes attached to its PTY session.
     pub fn kill(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        sys::kill_terminal_session(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -136,15 +146,80 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // Closing the master would hang the child on its next write; end it.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.kill();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "child fixture for the PTY listener test"]
+    fn serve_on_loopback() {
+        let path = std::env::var_os("WEFT_PTY_TEST_PORT_FILE").expect("port file");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
+        std::fs::write(
+            path,
+            listener.local_addr().expect("address").port().to_string(),
+        )
+        .expect("announce port");
+        for connection in listener.incoming() {
+            drop(connection.expect("connection"));
+        }
+    }
+
+    #[test]
+    fn closing_a_pty_releases_a_background_servers_port() {
+        use std::net::TcpStream;
+        use std::time::{Duration, Instant};
+
+        let path = std::env::temp_dir().join(format!("weft-pty-port-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let executable = std::env::current_exe().expect("test executable");
+        let mut shell = Session::spawn_stamped(
+            "/bin/sh",
+            &[
+                "-ic",
+                "\"$@\" & wait",
+                "weft-test",
+                executable.to_str().expect("executable path"),
+                "--ignored",
+                "--exact",
+                "pty::tests::serve_on_loopback",
+            ],
+            80,
+            24,
+            &[(
+                "WEFT_PTY_TEST_PORT_FILE",
+                path.to_string_lossy().into_owned(),
+            )],
+        )
+        .expect("shell");
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let port = loop {
+            if let Some(port) = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| text.parse::<u16>().ok())
+            {
+                break port;
+            }
+            assert!(Instant::now() < deadline, "test server did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let address = ("127.0.0.1", port);
+        assert!(TcpStream::connect(address).is_ok());
+        shell.kill();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while TcpStream::connect(address).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "test server still holds the port"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(path).expect("cleanup");
+    }
 
     #[test]
     fn the_shell_starts_in_its_native_directory() {

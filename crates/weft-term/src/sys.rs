@@ -80,6 +80,8 @@ unsafe extern "C" {
     fn cfmakeraw(termios: *mut Termios);
     fn ioctl(fd: i32, request: u64, ...) -> i32;
     fn setsid() -> i32;
+    fn getsid(pid: i32) -> i32;
+    fn kill(pid: i32, signal: i32) -> i32;
     fn isatty(fd: i32) -> i32;
 }
 
@@ -161,6 +163,31 @@ pub fn is_tty(fd: RawFd) -> bool {
 pub fn new_session() -> i32 {
     // SAFETY: no memory is involved; the call only changes process attributes.
     unsafe { setsid() }
+}
+
+/// Stops processes in the PTY session, including the shell's separate job groups.
+#[cfg(unix)]
+pub fn kill_terminal_session(leader: u32) {
+    let Ok(sid) = i32::try_from(leader) else {
+        return;
+    };
+    let Ok(processes) = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid="])
+        .output()
+    else {
+        return;
+    };
+    const SIGKILL: i32 = 9;
+    for pid in String::from_utf8_lossy(&processes.stdout)
+        .split_whitespace()
+        .filter_map(|value| value.parse::<i32>().ok())
+    {
+        // SAFETY: queries and signals take positive process identifiers. Check
+        // membership before signalling to avoid touching other sessions.
+        if pid > 0 && pid != sid && unsafe { getsid(pid) } == sid {
+            unsafe { kill(pid, SIGKILL) };
+        }
+    }
 }
 
 /// Makes the terminal behind `fd` the controlling terminal of the session.
@@ -334,6 +361,7 @@ mod windows_glue {
     /// The handle value Windows documents as "no handle".
     pub const INVALID_HANDLE_VALUE: StdHandle = -1isize as StdHandle;
     pub const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x0002_0016;
+    const PROC_THREAD_ATTRIBUTE_JOB_LIST: usize = 0x0002_000D;
     pub const INFINITE: u32 = 0xFFFF_FFFF;
 
     #[allow(clippy::upper_case_acronyms)]
@@ -424,6 +452,8 @@ mod windows_glue {
         fn WaitForSingleObject(handle: StdHandle, milliseconds: u32) -> u32;
         fn GetExitCodeProcess(handle: StdHandle, code: *mut u32) -> Bool;
         fn GetProcessId(process: StdHandle) -> u32;
+        fn CreateJobObjectW(attributes: *const core::ffi::c_void, name: *const u16) -> StdHandle;
+        fn TerminateJobObject(job: StdHandle, code: u32) -> Bool;
         fn TerminateProcess(handle: StdHandle, code: u32) -> Bool;
         fn CloseHandle(handle: StdHandle) -> Bool;
     }
@@ -431,6 +461,7 @@ mod windows_glue {
     /// An open pseudo console. Closes itself on drop.
     pub struct Conpty {
         hpc: HPCON,
+        job: Option<std::os::windows::io::OwnedHandle>,
         // The console-side ends. They are released once a client is attached,
         // as the documentation requires, so they are owned here until then.
         input_read: StdHandle,
@@ -485,6 +516,7 @@ mod windows_glue {
             Ok((
                 Self {
                     hpc,
+                    job: None,
                     input_read,
                     output_write,
                 },
@@ -517,10 +549,20 @@ mod windows_glue {
             environment: &[u16],
             directory: Option<&[u16]>,
         ) -> io::Result<StdHandle> {
+            use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+            // SAFETY: null pointers request an unnamed job with default security.
+            let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if job.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: CreateJobObjectW returned a new, owned handle.
+            let job = unsafe { OwnedHandle::from_raw_handle(job) };
+            let mut handle = job.as_raw_handle();
             let mut list_size = 0usize;
             // SAFETY: a NULL list only asks for the required size.
             let measured = unsafe {
-                InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut list_size)
+                InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut list_size)
             };
             if measured == 0 {
                 // The documented answer to the measuring call is exactly
@@ -539,8 +581,8 @@ mod windows_glue {
             // backing store is aligned like one instead of like bytes.
             let mut storage = vec![0usize; list_size.div_ceil(std::mem::size_of::<usize>())];
             let list = storage.as_mut_ptr().cast::<core::ffi::c_void>();
-            // SAFETY: the buffer is sized and aligned for one attribute.
-            if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut list_size) } == 0 {
+            // SAFETY: the buffer is sized and aligned for both attributes.
+            if unsafe { InitializeProcThreadAttributeList(list, 2, 0, &mut list_size) } == 0 {
                 return Err(io::Error::last_os_error());
             }
             // SAFETY: this attribute takes the pseudo-console handle itself as
@@ -566,6 +608,25 @@ mod windows_glue {
                 return Err(error);
             }
 
+            // SAFETY: the list is initialized and the job-handle array stays
+            // alive until CreateProcessW. The child joins before it can spawn.
+            if unsafe {
+                UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                    std::ptr::addr_of_mut!(handle).cast(),
+                    std::mem::size_of_val(&handle),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            } == 0
+            {
+                let error = io::Error::last_os_error();
+                // SAFETY: the initialized list is no longer used.
+                unsafe { DeleteProcThreadAttributeList(list) };
+                return Err(error);
+            }
             let mut command_line = command_line.to_vec();
             let startup = StartupInfoExW {
                 info: zeroed_startup_info(std::mem::size_of::<StartupInfoExW>() as u32),
@@ -633,6 +694,7 @@ mod windows_glue {
                 CloseHandle(std::mem::take(&mut self.input_read));
                 CloseHandle(std::mem::take(&mut self.output_write));
             }
+            self.job = Some(job);
             Ok(information.process)
         }
 
@@ -657,6 +719,11 @@ mod windows_glue {
         /// Terminates the child.
         #[allow(clippy::not_unsafe_ptr_arg_deref)]
         pub fn kill(&self, process: StdHandle) {
+            use std::os::windows::io::AsRawHandle;
+            if let Some(job) = &self.job {
+                // SAFETY: this is the job owned by this pseudo-console.
+                unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+            }
             // SAFETY: the handle is owned; TerminateProcess is best effort and
             // the wait guarantees the handle is signalled before reuse.
             unsafe {
