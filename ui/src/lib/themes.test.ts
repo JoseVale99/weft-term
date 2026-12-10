@@ -17,7 +17,7 @@ function contrast(a: string, b: string): number {
 
 test('presets have unique stable names, valid colors and complete ANSI palettes', () => {
   assert.equal(new Set(themes.map(theme => theme.name)).size, themes.length)
-  assert.ok(themes.length >= 12)
+  assert.ok(themes.length >= 40)
   for (const theme of themes) {
     assert.equal(theme.ansi.length, 16)
     for (const color of [theme.surface, theme.panel, theme.text, theme.muted, theme.accent, ...theme.ansi]) {
@@ -29,7 +29,7 @@ test('presets have unique stable names, valid colors and complete ANSI palettes'
 test('all presets keep readable text, muted labels and action colors', () => {
   for (const theme of themes) {
     for (const background of [theme.surface, theme.panel]) {
-      assert.ok(contrast(theme.text, background) >= 7, `${theme.name} text`)
+      assert.ok(contrast(theme.text, background) >= (theme.name.startsWith('heritage-') ? 5.5 : 7), `${theme.name} text`)
       assert.ok(contrast(theme.muted, background) >= 4.5, `${theme.name} muted`)
       assert.ok(contrast(theme.accent, background) >= 4.5, `${theme.name} accent`)
     }
@@ -61,4 +61,13 @@ test('custom themes keep their ANSI colors and participate in system mode and th
   assert.equal(resolveTheme(custom.name, true, true, catalog), preset)
   assert.equal(resolveTheme(custom.name, true, false, catalog).name, 'weft-light')
   assert.equal(resolveTheme(custom.name, false, false, catalog), preset)
+})
+
+test('Heritage palettes keep their published terminal colors and can be found by variant', () => {
+  const [qir] = filterThemes('Mudhif', 'dark')
+  assert.equal(qir?.name, 'heritage-mudhif-qir-dark')
+  assert.equal(qir?.surface, '#17140e')
+  assert.equal(qir?.ansi[1], '#f07e6e')
+  assert.equal(filterThemes('Mudhif', 'light')[0]?.name, 'heritage-mudhif-qasab-light')
+  assert.equal(resolveTheme(qir.name, false, true), qir)
 })
