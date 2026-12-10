@@ -1,6 +1,7 @@
 <script lang="ts">
   import { spacing, terminalFont, type Appearance } from './appearance'
   import { untrack } from 'svelte'
+  import { Copy } from '@lucide/svelte'
   import { terminalPalette, type ThemePreset } from './themes'
   import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, type Cell, type CellPoint, type Snapshot } from './desktop'
 
@@ -43,6 +44,34 @@
   let container: HTMLDivElement
   let canvas: HTMLCanvasElement
   let input = $state<HTMLTextAreaElement>()
+  let copyMenu: HTMLDivElement
+  let copyButton: HTMLButtonElement
+
+  function openCopyMenu(event: MouseEvent) {
+    event.preventDefault()
+    if (!hasSelection) return
+    copyMenu.style.setProperty('--copy-x', `${event.clientX}px`)
+    copyMenu.style.setProperty('--copy-y', `${event.clientY}px`)
+    copyMenu.showPopover()
+    copyButton.focus({ preventScroll: true })
+  }
+
+  function copyFromMenu() {
+    void copySelection()
+    dismissCopyMenu()
+    input?.focus({ preventScroll: true })
+  }
+  function dismissCopyMenu() {
+    copyMenu?.hidePopover()
+  }
+
+  function closeCopyMenuOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !copyMenu?.matches(':popover-open')) return
+    event.preventDefault()
+    dismissCopyMenu()
+    input?.focus({ preventScroll: true })
+  }
+
   let error = $state('')
   let screenText = $state('')
   let scrollLabel = $state(0)
@@ -486,8 +515,18 @@
   })
 </script>
 
-<div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label="Sesión de terminal" onpointerdown={() => input?.focus({ preventScroll: true })}>
+<svelte:window onpointerdown={event => { if (!copyMenu?.contains(event.target as Node)) dismissCopyMenu() }}
+  onkeydown={closeCopyMenuOnEscape} />
+
+<div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label="Sesión de terminal" onpointerdown={event => { if (!copyMenu.contains(event.target as Node)) input?.focus({ preventScroll: true }) }}
+  oncontextmenu={openCopyMenu}>
   <canvas bind:this={canvas} class="block h-full w-full cursor-text touch-none select-none" aria-hidden="true"></canvas>
+  <div bind:this={copyMenu} popover="manual" data-terminal-copy aria-label="Acciones de selección"
+    class="fixed inset-auto m-0 w-36 rounded-lg border border-content/20 bg-panel p-1 text-content shadow-lg"
+    style="left: clamp(0.5rem, var(--copy-x, 0px), calc(100vw - 9.5rem)); top: clamp(0.5rem, var(--copy-y, 0px), calc(100dvh - 3.5rem))">
+    <button bind:this={copyButton} type="button" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-content/10 focus-visible:outline-accent"
+      onclick={copyFromMenu}><Copy size={15} aria-hidden="true" /> Copiar</button>
+  </div>
   <textarea data-terminal-input
     bind:this={input}
     class="absolute h-[22px] w-[2px] resize-none overflow-hidden border-0 bg-transparent p-0 text-transparent caret-transparent opacity-[0.01] outline-none"
@@ -501,14 +540,14 @@
     oncompositionend={() => { composing = false; queueMicrotask(commitInput) }}
     onpaste={paste}
   ></textarea>
-  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar y pulsa Control Shift C para copiar. Shift PageUp y PageDown recorren el historial y End vuelve a la salida actual.</p>
+  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar. Usa clic derecho y Copiar, o pulsa Control Shift C. Shift PageUp y PageDown recorren el historial y End vuelve a la salida actual.</p>
   <pre class="sr-only" aria-label="Contenido del terminal">{screenText}</pre>
   {#if !ready}
     <p class="absolute bottom-3 left-3 rounded-md bg-black/50 px-2.5 py-1 text-xs text-muted" role="status">Iniciando el shell…</p>
   {/if}
   {#if scrollLabel > 0 || hasSelection}
     <div class="absolute right-3 bottom-3 flex gap-3 rounded-md bg-black/70 px-3 py-1.5 text-xs text-white">
-      {#if hasSelection}<span>Selección · Ctrl-Shift-C copiar · Esc volver</span>{/if}
+      {#if hasSelection}<span>Selección · Clic derecho o Ctrl-Shift-C para copiar</span>{/if}
       {#if scrollLabel > 0}<button class="cursor-pointer underline underline-offset-2" onclick={() => returnLive()}>Historial · {scrollLabel} líneas · End volver</button>{/if}
     </div>
   {/if}
