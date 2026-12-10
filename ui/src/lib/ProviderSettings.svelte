@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { invoke } from '@tauri-apps/api/core'
-  import { KeyRound, Save } from '@lucide/svelte'
+  import { KeyRound } from '@lucide/svelte'
 
   let { desktop }: { desktop: boolean } = $props()
   const providers = [
@@ -82,8 +82,8 @@
       </label>
       <p class="text-xs leading-relaxed text-muted">La clave introducida aquí dura hasta cerrar Weft. Para conservarla entre sesiones, usa una variable de entorno del proveedor o WEFT_API_KEY.</p>
       <div class="flex flex-wrap items-center gap-3">
-        <button class="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 font-medium text-surface"><Save size={16} aria-hidden="true" />Guardar conexión</button>
-        {#if keyPresent}<button type="button" class="rounded-lg px-4 py-2 text-muted hover:text-content" onclick={() => void save(true)}>Quitar clave de sesión</button>{/if}
+        <button class="weft-button weft-button--primary">Guardar conexión</button>
+        {#if keyPresent}<button type="button" class="weft-button weft-button--quiet" onclick={() => void save(true)}>Quitar clave de sesión</button>{/if}
       </div>
     </fieldset>
     {#if !desktop}<p class="mt-4 text-muted">Abre Weft en Tauri para guardar la conexión.</p>{/if}

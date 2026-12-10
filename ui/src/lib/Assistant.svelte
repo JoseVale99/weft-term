@@ -3,7 +3,7 @@
   import { listen, type UnlistenFn } from '@tauri-apps/api/event'
   import { untrack } from 'svelte'
   import ConnectionTest from './ConnectionTest.svelte'
-  import { Bot, CircleAlert, CircleCheck, CircleX, RotateCcw, Send, Square, User } from '@lucide/svelte'
+  import { Bot, CircleAlert, User } from '@lucide/svelte'
   import {
     emptyConversation,
     formatMicroUsd,
@@ -151,7 +151,7 @@
           {:else}Modelo sin configurar{/if}
         </p>
       </div>
-      <button class="workbench-tool" onclick={onSettings}>Configurar proveedor</button>
+      <button class="weft-button" onclick={onSettings}>Configurar proveedor</button>
     </div>
     {#if visible}<ConnectionTest disabled={!ready || !connection?.model || conversation.busy} />{/if}
   </header>
@@ -193,8 +193,8 @@
             {terminal === null ? 'No hay terminal activa: aprueba y ejecútala tú.' : 'Se ejecutará en la terminal activa.'}
           </p>
           <div class="mt-3 flex gap-2">
-            <button class="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-surface" onclick={() => decide(true)}><CircleCheck size={14} aria-hidden="true" />Aprobar</button>
-            <button class="inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted hover:text-content" onclick={() => decide(false)}><CircleX size={14} aria-hidden="true" />Rechazar</button>
+            <button class="weft-button weft-button--primary" onclick={() => decide(true)}>Aprobar</button>
+            <button class="weft-button weft-button--quiet" onclick={() => decide(false)}>Rechazar</button>
           </div>
         </div>
       {/if}
@@ -235,12 +235,12 @@
       }}
     ></textarea>
     {#if conversation.busy}
-      <button type="button" class="inline-flex items-center gap-2 rounded-xl border border-content/15 px-3 py-2 text-sm text-muted hover:text-content" onclick={cancel}><Square size={14} aria-hidden="true" />Detener</button>
+      <button type="button" class="weft-button" onclick={cancel}>Detener</button>
     {:else}
-      <button class="inline-flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-sm font-medium text-surface disabled:opacity-40" disabled={!ready || !prompt.trim() || !!conversation.proposal}><Send size={14} aria-hidden="true" />Enviar</button>
+      <button class="weft-button weft-button--primary" disabled={!ready || !prompt.trim() || !!conversation.proposal}>Enviar</button>
     {/if}
     {#if !conversation.busy && !conversation.proposal && !!(conversation.error || error) && turnId !== null}
-      <button type="button" class="inline-flex items-center gap-2 rounded-xl border border-content/15 px-3 py-2 text-sm text-muted hover:text-content" onclick={retry}><RotateCcw size={14} aria-hidden="true" />Reintentar</button>
+      <button type="button" class="weft-button" onclick={retry}>Reintentar</button>
     {/if}
   </form>
 </section>

@@ -7,7 +7,7 @@
   import { tick } from 'svelte'
   import { projectPanelWidth } from './layout'
   import { invoke } from '@tauri-apps/api/core'
-  import { ArrowUp, ChevronRight, Copy, FileCode, FileText, Folder, FolderOpen, RefreshCw, Save, X } from '@lucide/svelte'
+  import { ArrowUp, ChevronRight, Copy, FileCode, FileText, Folder, FolderOpen, RefreshCw, X } from '@lucide/svelte'
 
   type Mode = 'files' | 'blocks' | 'search'
   type Root = { id: number; root: string }
@@ -266,13 +266,13 @@
     <header class="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-content/10 px-3">
       <h2 class="font-medium">{titles[mode]}</h2>
       <div class="flex gap-1">
-        <button class="rounded p-1.5 hover:bg-content/10" aria-label="Actualizar" onclick={() => refresh += 1}><RefreshCw size={15} aria-hidden="true" /></button>
-        {#if !showEditor}<button class="rounded p-1.5 hover:bg-content/10" aria-label="Cerrar herramientas" onclick={onClose}><X size={16} aria-hidden="true" /></button>{/if}
+        <button class="weft-button weft-button--icon weft-button--compact" aria-label="Actualizar" title="Actualizar" onclick={() => refresh += 1}><RefreshCw size={15} aria-hidden="true" /></button>
+        {#if !showEditor}<button class="weft-button weft-button--icon weft-button--compact" aria-label="Cerrar herramientas" title="Cerrar herramientas" onclick={onClose}><X size={16} aria-hidden="true" /></button>{/if}
       </div>
     </header>
     <div class="mx-3 mt-3 flex gap-0.5 rounded-md bg-surface p-1" role="group" aria-label="Herramientas del panel derecho">
       {#each [{ key: 'files', label: 'Archivos' }, { key: 'blocks', label: 'Bloques' }, { key: 'search', label: 'Buscar' }] as const as tool}
-        <button class="tool-switch min-w-0 flex-1 truncate rounded px-0.5 py-1.5 text-[11px]" aria-pressed={mode === tool.key} onclick={() => onMode(tool.key)}>{tool.label}</button>
+        <button class="weft-button weft-button--quiet weft-button--compact min-w-0 flex-1 !px-0.5 !text-[11px]" aria-pressed={mode === tool.key} onclick={() => onMode(tool.key)}><span class="truncate">{tool.label}</span></button>
       {/each}
     </div>
     {#if mode === 'files'}
@@ -286,7 +286,7 @@
           </label>
         {/if}
         <div class="flex min-w-0 items-center gap-2">
-          <button class="rounded p-1.5 hover:bg-content/10 disabled:opacity-40" aria-label="Subir a la carpeta superior"
+          <button class="weft-button weft-button--icon weft-button--compact" aria-label="Subir a la carpeta superior" title="Subir a la carpeta superior"
             disabled={!directory} onclick={() => { directory = directory.replace(/(^|[\\/])[^\\/]+$/, ''); scrollPositions.files = 0; clearPreview() }}><ArrowUp size={15} aria-hidden="true" /></button>
           <FolderOpen size={16} class="shrink-0 text-accent" aria-hidden="true" />
           <span class="min-w-0 truncate text-xs font-medium" title={directory ? `${available?.root}/${directory}` : available?.root}>{basename(directory || available?.root || '') || available?.root}</span>
@@ -332,9 +332,9 @@
             {#if block.cwd}<p class="font-mono text-xs break-words text-muted">{block.cwd}</p>{/if}
             {#if block.output}<pre class="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap break-words">{block.output}</pre>{/if}
             <div class="flex flex-wrap gap-2 text-xs">
-              {#if block.command}<button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => copy(block.command)}>Copiar comando</button>{/if}
-              {#if block.output}<button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => copy(block.output)}>Copiar salida</button>{/if}
-              <button class="rounded border border-content/15 p-1 hover:text-accent" onclick={() => onPane(block.pane)}>Ir al panel</button>
+              {#if block.command}<button class="weft-button weft-button--compact" onclick={() => copy(block.command)}>Copiar comando</button>{/if}
+              {#if block.output}<button class="weft-button weft-button--compact" onclick={() => copy(block.output)}>Copiar salida</button>{/if}
+              <button class="weft-button weft-button--compact" onclick={() => onPane(block.pane)}>Ir al panel</button>
             </div>
           </div>
         </details>
@@ -353,16 +353,16 @@
           <FileCode size={16} class="shrink-0 text-accent" aria-hidden="true" />
           <h3 class="min-w-0 truncate text-xs font-semibold" title={file.path}>{basename(file.path)}</h3>
           {#if dirty}<span class="shrink-0 text-accent" aria-label="Cambios sin guardar">●</span>{/if}
-          <button class="rounded p-1 text-muted hover:bg-content/10 hover:text-content" disabled={savingFile} aria-label="Cerrar archivo" title="Cerrar archivo"
+          <button class="weft-button weft-button--icon weft-button--compact" disabled={savingFile} aria-label="Cerrar archivo" title="Cerrar archivo"
             onclick={clearPreview}><X size={14} aria-hidden="true" /></button>
         </div>
         <div class="flex shrink-0 items-center gap-1">
-          <button class="workbench-tool !min-h-7 disabled:opacity-40" disabled={!dirty || savingFile} onclick={saveFile}>
-            <Save size={14} aria-hidden="true" /><span class="max-sm:sr-only">Guardar</span>
+          <button class="weft-button weft-button--primary weft-button--compact" disabled={!dirty || savingFile} onclick={saveFile}>
+            Guardar
           </button>
-          <button class="rounded p-1.5 text-muted hover:bg-content/10 hover:text-content disabled:opacity-40" aria-label="Copiar archivo" title="Copiar archivo"
+          <button class="weft-button weft-button--icon weft-button--compact" aria-label="Copiar archivo" title="Copiar archivo"
             disabled={file.contents === null} onclick={() => { if (file?.contents != null) void copy(editorText) }}><Copy size={15} aria-hidden="true" /></button>
-          <button class="rounded p-1.5 text-muted hover:bg-content/10 hover:text-content" aria-label="Cerrar herramientas" title="Cerrar herramientas"
+          <button class="weft-button weft-button--icon weft-button--compact" aria-label="Cerrar herramientas" title="Cerrar herramientas"
             onclick={onClose}><X size={16} aria-hidden="true" /></button>
         </div>
       </header>
@@ -392,7 +392,7 @@
         {/key}
         <footer class="flex shrink-0 items-center justify-between gap-2 border-t border-content/10 bg-panel px-3 py-1.5 text-xs text-muted">
           <span aria-live="polite">{savingFile ? 'Guardando…' : dirty ? 'Cambios sin guardar' : 'Guardado'}</span>
-          {#if dirty}<button class="ml-auto hover:text-content" disabled={savingFile} onclick={() => { delete drafts[fileKey]; saveError = '' }}>Descartar cambios</button>{/if}
+          {#if dirty}<button class="weft-button weft-button--quiet weft-button--compact ml-auto" disabled={savingFile} onclick={() => { delete drafts[fileKey]; saveError = '' }}>Descartar cambios</button>{/if}
           <span class="tabular-nums">{fileLines.length} {fileLines.length === 1 ? 'línea' : 'líneas'}</span>
         </footer>
       {:else}<p role="status" class="p-4 text-sm text-muted">Cargando archivo…</p>{/if}
