@@ -25,6 +25,7 @@ export const defaultAppearance = {
   desktop: {
     follow_system_theme: false,
     window_palette: 'dark' as 'dark' | 'light',
+    theme_scope: 'terminal' as 'terminal' | 'application',
     use_terminal_accent: false,
     show_explorer: false,
     font_family: '',
