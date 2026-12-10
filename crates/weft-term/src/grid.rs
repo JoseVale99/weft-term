@@ -246,6 +246,21 @@ impl Grid {
         self.row(line - history)
     }
 
+    /// Number of columns joined to the following viewport row by soft wrap.
+    pub fn view_row_wrap(&self, y: usize, offset: usize) -> usize {
+        let history = self.history_len();
+        let line = history - offset.min(history) + y;
+        if line < history {
+            self.scrollback[line].wrap
+        } else {
+            self.screen()
+                .wraps
+                .get(line - history)
+                .copied()
+                .unwrap_or(0)
+        }
+    }
+
     /// Text of row `y` of the viewport `offset` lines above the live screen.
     ///
     /// Trailing blanks are dropped, which is what a search or a copy wants:

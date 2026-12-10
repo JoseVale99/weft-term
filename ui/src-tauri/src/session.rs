@@ -43,6 +43,7 @@ pub struct Snapshot {
     pub cursor: CursorDto,
     /// A `null` row is unchanged since the previous snapshot of this session.
     pub lines: Vec<Option<Vec<CellDto>>>,
+    pub wraps: Vec<usize>,
     pub exited: bool,
     pub history_len: usize,
     pub scroll: usize,
@@ -106,7 +107,18 @@ impl Screen {
         palette: &Palette,
     ) -> Snapshot {
         let bracketed_paste = self.terminal.bracketed_paste();
-        let (cols, rows, title, cursor_x, cursor_y, cursor_visible, history_len, scroll, cells) = {
+        let (
+            cols,
+            rows,
+            title,
+            cursor_x,
+            cursor_y,
+            cursor_visible,
+            history_len,
+            scroll,
+            cells,
+            wraps,
+        ) = {
             let grid = &self.terminal.grid;
             let scroll = scroll.min(grid.history_len());
             let cells: Vec<Vec<CellDto>> = (0..grid.rows())
@@ -127,6 +139,9 @@ impl Screen {
                 grid.history_len(),
                 scroll,
                 cells,
+                (0..grid.rows())
+                    .map(|row| grid.view_row_wrap(row, scroll))
+                    .collect(),
             )
         };
         let previous = self.sent.as_ref().filter(|sent| {
@@ -166,6 +181,7 @@ impl Screen {
                 visible: cursor_visible && !self.exited && scroll == 0,
             },
             lines,
+            wraps,
             exited: self.exited,
             history_len,
             scroll,
@@ -223,6 +239,7 @@ impl RunningSession {
 #[derive(Default)]
 struct Registry {
     next_id: u64,
+    closing: bool,
     sessions: BTreeMap<u64, Arc<RunningSession>>,
 }
 
@@ -347,6 +364,9 @@ impl DesktopSessions {
             stopped: AtomicBool::new(false),
         });
         let mut registry = lock(&self.registry)?;
+        if registry.closing {
+            return Err("terminal host is closing".to_owned());
+        }
         let id = registry
             .next_id
             .checked_add(1)
@@ -590,6 +610,20 @@ impl DesktopSessions {
         result
     }
 
+    pub fn shutdown(&self) {
+        let sessions = {
+            let mut registry = self
+                .registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            registry.closing = true;
+            std::mem::take(&mut registry.sessions)
+        };
+        for session in sessions.into_values() {
+            let _ = session.terminate();
+        }
+    }
+
     fn session(&self, id: u64) -> Result<Arc<RunningSession>, String> {
         lock(&self.registry)?
             .sessions
@@ -601,14 +635,7 @@ impl DesktopSessions {
 
 impl Drop for DesktopSessions {
     fn drop(&mut self) {
-        // A poisoned registry must still release its child processes.
-        let registry = self
-            .registry
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for session in registry.sessions.values() {
-            let _ = session.terminate();
-        }
+        self.shutdown();
     }
 }
 

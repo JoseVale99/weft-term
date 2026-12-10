@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent;
+mod browser;
 mod project;
 mod session;
 mod settings;
@@ -163,6 +164,7 @@ fn main() {
             terminal_resize,
             terminal_snapshot,
             terminal_close,
+            browser::open_terminal_url,
             project::project_roots,
             project::project_git_context,
             project::project_list,
@@ -190,6 +192,11 @@ fn main() {
             agent::agent_usage,
             agent::agent_usage_clear
         ])
-        .run(tauri::generate_context!())
-        .expect("Weft desktop event loop");
+        .build(tauri::generate_context!())
+        .expect("Weft desktop event loop")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<Arc<DesktopSessions>>().shutdown();
+            }
+        });
 }
