@@ -1,4 +1,4 @@
-//! Read-only browsing rooted in the starting directory of a native pane.
+//! Read-only browsing rooted in a native pane directory.
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -136,17 +136,35 @@ fn preview(root: &Path, relative: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "La vista previa admite texto UTF-8".into())
 }
 
+fn browsing_root(sessions: &DesktopSessions, id: u64, follow_cwd: bool) -> Result<PathBuf, String> {
+    if follow_cwd
+        && let Some(cwd) = sessions.cwd(id)?
+        && let Some(directory) = existing_directory(Path::new(&cwd))
+    {
+        return Ok(directory);
+    }
+    sessions.project_root(id)
+}
+
+fn existing_directory(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    path.canonicalize().ok().filter(|path| path.is_dir())
+}
+
 #[tauri::command]
 pub async fn project_list(
     state: tauri::State<'_, Arc<DesktopSessions>>,
     id: u64,
     path: String,
     query: String,
+    follow_cwd: Option<bool>,
 ) -> Result<Listing, String> {
     let sessions = Arc::clone(state.inner());
     crate::background(move || {
         let mut listing = browse(
-            &sessions.project_root(id)?,
+            &browsing_root(&sessions, id, follow_cwd.unwrap_or(false))?,
             &path,
             &query.trim().to_lowercase(),
         )?;
@@ -244,6 +262,7 @@ mod platform {
 pub async fn project_roots(
     state: tauri::State<'_, Arc<DesktopSessions>>,
     ids: Vec<u64>,
+    follow_cwd: Option<bool>,
 ) -> Result<Vec<ProjectRoot>, String> {
     let sessions = Arc::clone(state.inner());
     crate::background(move || {
@@ -253,7 +272,7 @@ pub async fn project_roots(
         let mut seen = std::collections::BTreeSet::new();
         let mut roots = Vec::new();
         for id in ids {
-            let root = sessions.project_root(id)?;
+            let root = browsing_root(&sessions, id, follow_cwd.unwrap_or(false))?;
             if seen.insert(root.clone()) {
                 roots.push(ProjectRoot {
                     id,
@@ -271,9 +290,16 @@ pub async fn project_preview(
     state: tauri::State<'_, Arc<DesktopSessions>>,
     id: u64,
     path: String,
+    follow_cwd: Option<bool>,
 ) -> Result<String, String> {
     let sessions = Arc::clone(state.inner());
-    crate::background(move || preview(&sessions.project_root(id)?, &path)).await
+    crate::background(move || {
+        preview(
+            &browsing_root(&sessions, id, follow_cwd.unwrap_or(false))?,
+            &path,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -323,6 +349,52 @@ mod tests {
             })
         );
         assert_eq!(parse_git_context(""), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_browser_follows_directory_changes_outside_the_starting_project() {
+        let root = std::env::temp_dir().join(format!("weft-browser-cwd-{}", std::process::id()));
+        let start = root.join("project");
+        let current = root.join("current");
+        fs::create_dir_all(&start).expect("starting directory");
+        fs::create_dir_all(&current).expect("current directory");
+        fs::write(current.join("current.txt"), "current").expect("file");
+        let sessions = DesktopSessions::default();
+        let pane = sessions
+            .create_in(80, 24, Some(&start), Some("/bin/sh"))
+            .expect("pane");
+        sessions
+            .input(
+                pane,
+                "cd ../current && printf '\\033]7;file://localhost%s\\007' \"$PWD\"\r",
+            )
+            .expect("change directory");
+        let expected = current.canonicalize().expect("canonical cwd");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while browsing_root(&sessions, pane, true).expect("browser root") != expected {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "terminal did not report its cwd"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let tracked = browsing_root(&sessions, pane, true).expect("current root");
+        assert_eq!(tracked, current.canonicalize().expect("canonical cwd"));
+        assert_eq!(
+            browse(&tracked, "", "").expect("listing").entries[0].path,
+            "current.txt"
+        );
+        assert_eq!(
+            preview(&tracked, "current.txt").expect("preview"),
+            "current"
+        );
+        assert_eq!(
+            browsing_root(&sessions, pane, false).expect("fixed root"),
+            start.canonicalize().expect("canonical starting path")
+        );
+        drop(sessions);
+        fs::remove_dir_all(root).expect("cleanup");
     }
 
     #[test]

@@ -256,16 +256,17 @@
     }
   }
 
-  async function changePane(orientation?: Orientation) {
+  async function changePane(orientation?: Orientation, targetPane = current?.focused) {
     const tab = current
-    if (!tab || paneBusy) return
+    if (!tab || targetPane === undefined || paneBusy) return
+    closeWorkbenchMenus()
     paneBusy = true
     error = ''
     try {
-      const closing = orientation ? null : tab.focused
+      const closing = orientation ? null : targetPane
       const change = await invoke<{ layout: Layout; focused: number }>('pane_change', {
         layout: tab.layout,
-        focused: tab.focused,
+        focused: targetPane,
         action: orientation ? { Split: orientation } : 'Close',
       })
       if (closing !== null) delete paneInfo[closing]
@@ -273,7 +274,8 @@
       const latest = tabs.find(item => item.id === tab.id)
       if (latest) {
         latest.layout = change.layout
-        focusPane(latest.id, change.focused)
+        if (orientation || latest.focused === closing) focusPane(latest.id, change.focused)
+        if (active === latest.id) terminalFocus += 1
       }
     } catch (reason) { error = String(reason) }
     finally { paneBusy = false }
@@ -313,12 +315,12 @@
     if (event.button !== 0 || !event.isPrimary) return
     suppressTabClick = false
     dragStart = { id, pointer: event.pointerId, x: event.clientX, y: event.clientY }
-    event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  function dragTab(event: PointerEvent) {
+  function dragTab(event: PointerEvent & { currentTarget: HTMLButtonElement }) {
     if (dragStart?.pointer !== event.pointerId) return
     if (draggedTab === null && Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) < 6) return
+    if (draggedTab === null) event.currentTarget.setPointerCapture(event.pointerId)
     draggedTab = dragStart.id
     const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-tab-id]')
     const target = tabs.find(tab => tab.id === Number(row?.dataset.tabId))
@@ -346,7 +348,7 @@
   }
 
   function rename(tab: Tab) {
-    newName = tab.customTitle ?? paneTitle(tab)
+    newName = sessionLabel(tab)
     renaming = tab.id
   }
 
@@ -508,7 +510,14 @@
     else terminalFocus += 1
   }
 
+  function closeWorkbenchMenus(target?: EventTarget | null) {
+    for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.workbench-menu[open]')) {
+      if (!(target instanceof Node && menu.contains(target))) menu.open = false
+    }
+  }
+
   function openTool(mode: Tool, trigger?: HTMLElement) {
+    closeWorkbenchMenus()
     if (trigger) toolTrigger = trigger
     else if (!tools) toolTrigger = undefined
     tools = lastTool = mode
@@ -516,10 +525,14 @@
   }
 
   function toggleTool(mode: Tool, trigger: HTMLElement) {
+    closeWorkbenchMenus()
     if (tools === mode) closeTools()
     else openTool(mode, trigger)
   }
 </script>
+
+<svelte:window onpointerdown={event => closeWorkbenchMenus(event.target)}
+  onkeydown={event => { if (event.key === 'Escape') closeWorkbenchMenus() }} />
 
 {#snippet closeSession(tab: Tab)}
   <button class="grid size-6 shrink-0 place-items-center rounded text-muted hover:bg-content/10 hover:text-content disabled:opacity-40"
@@ -553,7 +566,7 @@
     {#if view === 'terminal' && current}
       {@const tab = current}
       <button class="workbench-tool border-transparent" aria-label="Buscar en el espacio" title="Buscar en el espacio" aria-pressed={tools === 'search'} onclick={event => toggleTool('search', event.currentTarget)}><Search size={16} aria-hidden="true" /><span class="ml-1 max-sm:sr-only">Buscar</span></button>
-      <details class="workbench-menu">
+      <details name="workbench-actions" class="workbench-menu">
         <summary class="workbench-tool border-transparent"><Columns2 size={16} aria-hidden="true" /><span class="ml-1 max-sm:sr-only">Dividir</span></summary>
         <div class="workbench-menu-items" role="group" aria-label="Divisiones">
           <button disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('SideBySide') }}>Dividir a la derecha</button>
@@ -561,14 +574,14 @@
           {#if 'Split' in tab.layout}<button disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane() }}>Cerrar panel</button>{/if}
         </div>
       </details>
-      <details class="workbench-menu">
+      <details name="workbench-actions" class="workbench-menu">
         <summary class="workbench-tool border-transparent" aria-label="Más acciones" title="Más acciones"><Ellipsis size={17} aria-hidden="true" /></summary>
         <div class="workbench-menu-items" role="group" aria-label="Acciones de sesión">
           <button onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); workspaceName = spaceNames[tab.space] ?? ''; savingWorkspace = true }}>Guardar espacio</button>
           <button onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); rename(tab) }}>Renombrar sesión</button>
-          <button onclick={() => tab.pinned = !tab.pinned}>{tab.pinned ? 'Desfijar sesión' : 'Fijar sesión'}</button>
-          <button onclick={() => moveTab(tab.id, -1)}>Mover a la izquierda</button>
-          <button onclick={() => moveTab(tab.id, 1)}>Mover a la derecha</button>
+          <button onclick={() => { closeWorkbenchMenus(); tab.pinned = !tab.pinned }}>{tab.pinned ? 'Desfijar sesión' : 'Fijar sesión'}</button>
+          <button onclick={() => { closeWorkbenchMenus(); moveTab(tab.id, -1) }}>Mover a la izquierda</button>
+          <button onclick={() => { closeWorkbenchMenus(); moveTab(tab.id, 1) }}>Mover a la derecha</button>
           <button onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void closeTab(tab.id) }}>Cerrar sesión</button>
         </div>
       </details>
@@ -605,7 +618,8 @@
                 title={paneInfo[tab.focused]?.cwd ?? sessionLabel(tab)}
                 onpointerdown={event => startTabDrag(event, tab.id)} onpointermove={dragTab}
                 onpointerup={endTabDrag} onpointercancel={endTabDrag} onlostpointercapture={endTabDrag}
-                onclick={event => selectTab(event, tab.id)}>
+                onclick={event => selectTab(event, tab.id)}
+                ondblclick={() => { if (!suppressTabClick) rename(tab) }}>
                 {sessionLabel(tab)} <small class="text-muted">{sessionDetail(tab)}</small>
               </button>
               {@render closeSession(tab)}
@@ -785,6 +799,11 @@
                   <span class="min-w-0 flex-1 truncate font-mono text-muted" title={paneInfo[id]?.cwd}>{id === panes(tab.layout)[0] ? 'Terminal' : 'Terminal dividida'}</span>
                   {#if paneInfo[id]?.exited}<span class="shrink-0 text-muted">Terminado</span>{/if}
                   {#if tab.focused === id}<span class="shrink-0 font-medium text-accent">● En foco</span>{/if}
+                  {#if 'Split' in tab.layout}
+                    <button class="grid size-6 shrink-0 place-items-center rounded text-muted hover:bg-content/10 hover:text-content disabled:opacity-40"
+                      aria-label={`Cerrar panel ${panes(tab.layout).indexOf(id) + 1}`} title="Cerrar panel"
+                      disabled={paneBusy} onclick={() => void changePane(undefined, id)}><X size={14} aria-hidden="true" /></button>
+                  {/if}
                 </div>
                 <div class="min-h-0 flex-1">
                   <Terminal {id} fontSize={savedAppearance.terminal.font_size} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
@@ -801,7 +820,7 @@
         </div>
         {#if desktop}
           {#key current.space}
-            <ProjectTools mode={tools ?? lastTool} open={tools !== null} focused={current.focused} roots={workspaceRoots} focusRequest={toolsFocus} onClose={closeTools} onPane={showPane} onMode={mode => openTool(mode)} />
+            <ProjectTools mode={tools ?? lastTool} open={tools !== null} focused={current.focused} cwd={currentDirectory ?? null} roots={workspaceRoots} focusRequest={toolsFocus} onClose={closeTools} onPane={showPane} onMode={mode => openTool(mode)} />
           {/key}
         {/if}
       </div>

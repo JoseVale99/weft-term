@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { invoke } from '@tauri-apps/api/core'
-  import { ArrowUp, FileText, Folder, RefreshCw, X } from '@lucide/svelte'
+  import { ArrowUp, ChevronRight, Copy, FileText, Folder, FolderOpen, RefreshCw, X } from '@lucide/svelte'
 
   type Mode = 'files' | 'blocks' | 'search'
   type Root = { id: number; root: string }
@@ -12,8 +12,8 @@
     exit_code: number | null; running: boolean; interrupted: boolean
   }
 
-  let { mode, open, focused, roots, focusRequest, onClose, onPane, onMode }: {
-    mode: Mode; open: boolean; focused: number; roots: number[]; focusRequest: number
+  let { mode, open, focused, cwd, roots, focusRequest, onClose, onPane, onMode }: {
+    mode: Mode; open: boolean; focused: number; cwd: string | null; roots: number[]; focusRequest: number
     onClose: () => void; onPane: (id: number) => void; onMode: (mode: Mode) => void
   } = $props()
 
@@ -35,10 +35,13 @@
   let pending = $state(false)
   let refresh = $state(0)
   let previewRequest = 0
+  let lastPane: number | undefined
+  let lastCwd: string | null = null
+  const fileLines = $derived(file?.contents?.replaceAll('\r\n', '\n').split('\n') ?? [])
   const root = $derived(selectedRoot ?? directories[0]?.id)
   const scope = $derived(roots.join(','))
   const available = $derived(directories.find(item => item.id === root))
-  const basename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
+  const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 
   $effect(() => {
     if (!open || focusRequest === lastFocusRequest) return
@@ -48,15 +51,27 @@
 
   $effect(() => {
     if (!open) return
-    const ids = scope.split(',').filter(Boolean).map(Number)
+    const pane = focused
+    const reportedCwd = cwd
+    const reset = lastPane !== pane || lastCwd !== reportedCwd
+    lastPane = pane
+    lastCwd = reportedCwd
+    if (reset) {
+      selectedRoot = null
+      directories = []
+      directory = ''
+      scrollPositions.files = 0
+      clearPreview()
+    }
+    const ids = [pane, ...scope.split(',').filter(Boolean).map(Number).filter(id => id !== pane)]
     let live = true
-    invoke<Root[]>('project_roots', { ids }).then(result => {
+    invoke<Root[]>('project_roots', { ids, followCwd: true }).then(result => {
       if (!live) return
       directories = result
       if (!result.some(item => item.id === selectedRoot)) {
         selectedRoot = result[0]?.id ?? null
         directory = ''
-        file = null
+        clearPreview()
       }
     }).catch(reason => { if (live) error = String(reason) })
     return () => { live = false }
@@ -90,7 +105,7 @@
         await Promise.all([
           loadBlocks(),
           currentMode === 'blocks' ? Promise.resolve() : Promise.all(sources.map(id =>
-            invoke<Listing>('project_list', { id, path, query: currentMode === 'search' ? search : '' })
+            invoke<Listing>('project_list', { id, path, followCwd: true, query: currentMode === 'search' ? search : '' })
           )).then(result => { if (live) listings = result }),
         ])
         if (currentMode === 'blocks' && live && refresh === version) {
@@ -120,18 +135,25 @@
     })
   })
 
+  function clearPreview() {
+    previewRequest += 1
+    file = null
+    fileError = ''
+  }
+
   function openEntry(id: number, entry: Entry) {
     if (entry.directory) {
       selectedRoot = id
       directory = entry.path
-      file = null
+      clearPreview()
+      scrollPositions.files = 0
       onMode('files')
       return
     }
     const request = ++previewRequest
     file = { root: id, path: entry.path, contents: null }
     fileError = ''
-    void invoke<string>('project_preview', { id, path: entry.path }).then(contents => {
+    void invoke<string>('project_preview', { id, path: entry.path, followCwd: true }).then(contents => {
       if (request === previewRequest && file) file = { ...file, contents }
     }).catch(reason => { if (request === previewRequest && file) fileError = String(reason) })
   }
@@ -149,7 +171,7 @@
   }
 </script>
 
-<aside id="project-tools" hidden={!open} data-wide={mode !== 'files' || file !== null} aria-label={titles[mode]} class="project-tools w-60 shrink-0 data-[wide=true]:w-72 flex-col border-l border-content/10 bg-panel max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:max-w-full">
+<aside id="project-tools" hidden={!open} data-wide={mode !== 'files' || file !== null} aria-label={titles[mode]} class="project-tools w-60 shrink-0 data-[wide=true]:w-[min(34rem,48vw)] flex-col border-l border-content/10 bg-panel max-w-[48vw]">
   <header class="flex items-center justify-between gap-2 border-b border-content/10 p-3">
     <h2 class="font-medium">{titles[mode]}</h2>
     <div class="flex gap-1">
@@ -167,15 +189,16 @@
       {#if directories.length > 1}
         <label class="grid gap-1 text-xs">Carpeta de proyecto
           <select class="min-w-0 rounded border border-content/15 bg-surface p-1.5" bind:value={selectedRoot}
-            onchange={() => { directory = ''; file = null }}>
+            onchange={() => { directory = ''; scrollPositions.files = 0; clearPreview() }}>
             {#each directories as item}<option value={item.id}>{item.root}</option>{/each}
           </select>
         </label>
       {/if}
       <div class="flex min-w-0 items-center gap-2">
         <button class="rounded p-1.5 hover:bg-content/10 disabled:opacity-40" aria-label="Subir a la carpeta superior"
-          disabled={!directory} onclick={() => { directory = directory.replace(/(^|[\\/])[^\\/]+$/, ''); file = null }}><ArrowUp size={15} aria-hidden="true" /></button>
-        <span class="truncate font-mono text-xs text-muted" title={directory || available?.root}>{directory || available?.root}</span>
+          disabled={!directory} onclick={() => { directory = directory.replace(/(^|[\\/])[^\\/]+$/, ''); scrollPositions.files = 0; clearPreview() }}><ArrowUp size={15} aria-hidden="true" /></button>
+        <FolderOpen size={16} class="shrink-0 text-accent" aria-hidden="true" />
+        <span class="min-w-0 truncate text-xs font-medium" title={directory ? `${available?.root}/${directory}` : available?.root}>{basename(directory || available?.root || '') || available?.root}</span>
       </div>
     </div>
   {:else}
@@ -186,31 +209,42 @@
         onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) onClose() }} />
     </div>
   {/if}
-  <div bind:this={results} onscroll={event => { if (!pending && open) scrollPositions[mode] = event.currentTarget.scrollTop }} class="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+  {#if file && mode !== 'blocks'}
+    <section aria-label="Vista previa del archivo" class="mx-3 mt-3 flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-content/15 bg-surface">
+      <header class="flex items-center gap-2 border-b border-content/10 bg-content/5 px-3 py-2">
+        <FileText size={15} class="shrink-0 text-accent" aria-hidden="true" />
+        <h3 class="min-w-0 flex-1 truncate font-medium" title={file.path}>{basename(file.path)}</h3>
+        <button class="rounded p-1 text-muted hover:bg-content/10 hover:text-content disabled:opacity-40" aria-label="Copiar archivo" title="Copiar archivo"
+          disabled={file.contents === null} onclick={() => { if (file?.contents != null) void copy(file.contents) }}><Copy size={14} aria-hidden="true" /></button>
+        <button class="rounded p-1 text-muted hover:bg-content/10 hover:text-content" aria-label="Cerrar vista previa" title="Cerrar vista previa" onclick={clearPreview}><X size={15} aria-hidden="true" /></button>
+      </header>
+      {#if fileError}<p role="alert" class="p-3 text-xs break-words text-red-400">{fileError}</p>
+      {:else if file.contents !== null}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to reach the scrollable preview.) -->
+        <div tabindex="0" role="region" aria-label="Contenido del archivo" class="max-h-[38dvh] overflow-auto outline-accent">
+          <div class="grid w-max min-w-full grid-cols-[auto_1fr] text-xs leading-5">
+            <pre class="sticky left-0 border-r border-content/10 bg-panel px-2.5 py-2 text-right text-muted select-none" aria-hidden="true">{fileLines.map((_, i) => i + 1).join('\n')}</pre>
+            <pre class="px-3 py-2" style:tab-size={4}>{fileLines.join('\n')}</pre>
+          </div>
+        </div>
+      {:else}<p role="status" class="p-3 text-xs text-muted">Cargando archivo…</p>{/if}
+    </section>
+  {/if}
+  <div bind:this={results} onscroll={event => { if (!pending && open) scrollPositions[mode] = event.currentTarget.scrollTop }} class="min-h-0 flex-1 overflow-auto px-3 py-2">
     {#if error}<p role="alert" class="text-sm break-words text-red-400">{error}</p>{/if}
     {#if pending}<p role="status" class="text-sm text-muted">Cargando…</p>{/if}
-    {#if file}
-      <section class="rounded border border-content/10 bg-surface p-2">
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="min-w-0 truncate text-sm" title={file.path}>{basename(file.path)}</h3>
-          <button class="rounded p-1 hover:bg-content/10" aria-label="Cerrar vista previa" onclick={() => { previewRequest += 1; file = null }}><X size={14} aria-hidden="true" /></button>
-        </div>
-        {#if fileError}<p role="alert" class="text-red-400">{fileError}</p>
-        {:else if file.contents !== null}<pre class="max-h-64 overflow-auto text-xs whitespace-pre-wrap break-words">{file.contents}</pre>
-        {:else}<p role="status" class="text-muted">Cargando archivo…</p>{/if}
-      </section>
-    {/if}
     {#if mode !== 'blocks'}
       {#each listings as listing (listing.id)}
         {#if mode === 'search' && listing.entries.length}
           <h3 class="truncate font-medium" title={listing.root}>Archivos · {listing.root}</h3>
         {/if}
         {#each listing.entries as entry (entry.path)}
-          <button class={['flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono hover:bg-content/5', entry.directory && 'font-semibold', file?.root === listing.id && file?.path === entry.path && 'bg-accent/15 text-accent']}
+          <button class={['flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-content/5', entry.directory && 'font-semibold', file?.root === listing.id && file?.path === entry.path && 'bg-accent/15 text-accent']}
             title={entry.path} onclick={() => openEntry(listing.id, entry)}>
             {#if entry.directory}<Folder size={15} class="shrink-0 text-accent" aria-hidden="true" />
             {:else}<FileText size={15} class="shrink-0 text-muted" aria-hidden="true" />{/if}
-            <span class="truncate">{mode === 'files' ? basename(entry.path) : entry.path}</span>
+            <span class="min-w-0 flex-1 truncate">{mode === 'files' ? basename(entry.path) : entry.path}</span>
+            {#if entry.directory}<ChevronRight size={13} class="shrink-0 text-muted" aria-hidden="true" />{/if}
           </button>
         {/each}
         {#if listing.limited}<p class="text-xs text-muted">Se alcanzó el límite de resultados de esta carpeta.</p>{/if}
