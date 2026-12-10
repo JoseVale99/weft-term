@@ -23,7 +23,7 @@
 </script>
 
 <div class="flex flex-wrap items-center gap-3">
-  <button type="button" class="workbench-tool" disabled={disabled || checking} onclick={check}>
+  <button type="button" class="weft-button" disabled={disabled || checking} onclick={check}>
     {checking ? 'Comprobando conexión…' : 'Probar conexión'}
   </button>
   {#if status}<p class={failed ? 'text-red-400' : 'text-accent'} role={failed ? 'alert' : 'status'}>{status}</p>{/if}
