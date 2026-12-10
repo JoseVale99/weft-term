@@ -228,6 +228,28 @@ pub struct Desktop {
     pub use_terminal_accent: bool,
     /// Show the project explorer when the desktop starts.
     pub show_explorer: bool,
+    /// Show project context in the shell prompt.
+    pub terminal_context: bool,
+    /// Include the machine name in the shell prompt.
+    pub prompt_host: bool,
+    /// Include the current user in the shell prompt.
+    pub prompt_user: bool,
+    /// Include the active Node version and its version picker.
+    pub prompt_node: bool,
+    /// Include the local time in the shell prompt.
+    pub prompt_time: bool,
+    /// Omit the current directory from the shell prompt.
+    pub prompt_hide_directory: bool,
+    /// Input marker shown by the Weft prompt.
+    pub prompt_symbol: PromptSymbol,
+    /// Omit the Git branch from the shell prompt.
+    pub prompt_hide_git: bool,
+    /// Enable icons in interactive directory listings.
+    pub listing_icons: bool,
+    /// Use the sidebar as the primary tab list.
+    pub vertical_tabs: bool,
+    /// Position the tab close button before the tab title.
+    pub tab_close_left: bool,
     /// Preferred monospace font family, with platform fallback.
     pub font_family: String,
     /// Cursor geometry.
@@ -236,6 +258,30 @@ pub struct Desktop {
     pub density: Density,
     /// Physical key codes for desktop actions, using Control or Command + Shift.
     pub shortcuts: Shortcuts,
+}
+
+/// Literal markers available before shell input.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptSymbol {
+    /// Greater-than sign.
+    #[default]
+    Chevron,
+    /// Dollar sign.
+    Dollar,
+    /// Colon.
+    Colon,
+}
+
+impl PromptSymbol {
+    /// Literal text shown before user input.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Chevron => ">",
+            Self::Dollar => "$",
+            Self::Colon => ":",
+        }
+    }
 }
 
 /// Language of the desktop interface.
