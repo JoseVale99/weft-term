@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { language, t } from './lib/i18n.svelte'
   import { onMount, tick } from 'svelte'
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -45,7 +46,9 @@
   const fontSize = $derived(appearance.terminal.font_size)
   const conflictingKeys = $derived(shortcutConflict(appearance.desktop.shortcuts))
   const inSettings = $derived(view === 'appearance' || view === 'shortcuts' || view === 'providers')
+  $effect(() => { language.current = savedAppearance.desktop.language; document.documentElement.lang = language.current })
   let fileDrafts = $state<FileDrafts>({})
+  let projectTools: ProjectTools | undefined = $state()
   let workspaceFocus: HTMLElement | null = null
 
   let themeQuery = $state('')
@@ -208,6 +211,7 @@
     if (!desktop || event.isComposing || event.getModifierState('AltGraph') ||
         renaming !== null || savingWorkspace || transfer || editingTheme) return
     const action = shortcutAction(event, savedAppearance.desktop.shortcuts)
+    if (event.target instanceof HTMLElement && event.target.closest('dialog[open]')) return
     if (event.key === 'Escape' && event.target instanceof HTMLElement) {
       if (event.target.closest('[data-terminal-clipboard]')) return
       const menu = event.target.closest<HTMLDetailsElement>('.workbench-menu[open]')
@@ -224,7 +228,7 @@
       closeTools()
       return
     }
-    if (!action || ['copy', 'paste', 'scroll_up', 'scroll_down', 'return_live', 'clear_selection', 'save_file'].includes(action)) return
+    if (!action || ['copy', 'paste', 'scroll_up', 'scroll_down', 'return_live', 'clear_selection', 'save_file', 'close_file'].includes(action)) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return
@@ -473,7 +477,7 @@
       })
       savingWorkspace = false
       spaceNames[space] = workspaceName.trim()
-      notice = `Espacio ${workspaceName.trim()} guardado`
+      notice = `${t('Espacio guardado')}: ${workspaceName.trim()}`
       await refreshWorkspaces()
     } catch (reason) { error = String(reason) }
   }
@@ -487,7 +491,7 @@
       tabs = [...tabs, ...added]
       active = added[opened.active]?.id ?? active
       view = 'terminal'
-      notice = `Espacio ${name} abierto`
+      notice = `${t('Espacio abierto')}: ${name}`
     } catch (reason) { error = String(reason) }
   }
 
@@ -537,6 +541,11 @@
   }
 
   function closeTools() {
+    if (projectTools) projectTools.requestClose()
+    else hideTools()
+  }
+
+  function hideTools() {
     tools = null
     const trigger = toolTrigger
     toolTrigger = undefined
@@ -570,15 +579,15 @@
 
 {#snippet settingsActions()}
   <div class="flex gap-2">
-    <button class="weft-button" disabled={savingAppearance || savingTheme} onclick={cancelAppearance}>Cancelar</button>
+    <button class="weft-button" disabled={savingAppearance || savingTheme} onclick={cancelAppearance}>{t("Cancelar")}</button>
     <button class="weft-button weft-button--primary"
-      disabled={!settingsReady || conflictingKeys || savingAppearance || savingTheme} onclick={saveAppearance}>Guardar cambios</button>
+      disabled={!settingsReady || conflictingKeys || savingAppearance || savingTheme} onclick={saveAppearance}>{t("Guardar cambios")}</button>
   </div>
 {/snippet}
 
 {#snippet closeSession(tab: Tab)}
   <button class="weft-button weft-button--icon weft-button--compact"
-    aria-label={`Cerrar terminal ${sessionLabel(tab)} ${sessionDetail(tab)}`.trim()} title="Cerrar terminal"
+    aria-label={`${t("Cerrar terminal")} ${sessionLabel(tab)} ${sessionDetail(tab)}`.trim()} title={t("Cerrar terminal")}
     disabled={paneBusy} onclick={() => void closeTab(tab.id)}><X size={14} aria-hidden="true" /></button>
 {/snippet}
 
@@ -592,10 +601,10 @@
       <WindowControls controls={windowControlLayout.left} side="left" onError={reason => error = reason} />
     {/if}
     <span class="flex shrink-0 items-center gap-2 font-semibold tracking-tight select-none" data-tauri-drag-region={desktop || undefined}><span class="weft-mark pointer-events-none"><SquareTerminal size={17} aria-hidden="true" /></span>Weft</span>
-    <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1" aria-label="Pestañas abiertas">
+    <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1" aria-label={t("Pestañas abiertas")}>
       {#each ordered as tab (tab.id)}
         <div class={['session-tab flex shrink-0 items-center gap-1 rounded-md px-2', dropTab === tab.id && 'outline-1 outline-accent', active === tab.id && view === 'terminal' && 'session-tab-active']} data-tab-id={tab.id}>
-          {#if tab.pinned}<Pin size={12} aria-label="Fijada" />{/if}
+          {#if tab.pinned}<Pin size={12} aria-label={t("Fijada")} />{/if}
           <button class="max-w-36 cursor-grab truncate py-1.5 text-left font-semibold" aria-current={active === tab.id && view === 'terminal' ? 'page' : undefined}
             title={paneInfo[tab.focused]?.cwd ?? sessionLabel(tab)}
             onpointerdown={event => startTabDrag(event, tab.id)} onpointermove={dragTab}
@@ -608,28 +617,28 @@
       {/each}
       {#if desktop}<div class="min-w-6 flex-1 self-stretch" data-tauri-drag-region></div>{/if}
     </nav>
-    <button class="weft-button weft-button--icon" aria-label="Nueva pestaña" title="Nueva pestaña" disabled={!desktop || creating} onclick={addTab}><Plus size={17} aria-hidden="true" /></button>
-    <button class="weft-button weft-button--icon" bind:this={sidebarToggle} aria-label="Sesiones y espacios guardados" title="Sesiones y espacios guardados" aria-expanded={sidebarExpanded} onclick={() => sidebarExpanded = !sidebarExpanded}><PanelLeft size={16} aria-hidden="true" /></button>
+    <button class="weft-button weft-button--icon" aria-label={t("Nueva pestaña")} title={t("Nueva pestaña")} disabled={!desktop || creating} onclick={addTab}><Plus size={17} aria-hidden="true" /></button>
+    <button class="weft-button weft-button--icon" bind:this={sidebarToggle} aria-label={t("Sesiones y espacios guardados")} title={t("Sesiones y espacios guardados")} aria-expanded={sidebarExpanded} onclick={() => sidebarExpanded = !sidebarExpanded}><PanelLeft size={16} aria-hidden="true" /></button>
     {#if view === 'terminal' && current}
       {@const tab = current}
-      <button class="weft-button weft-button--quiet" aria-label="Buscar en el espacio" title="Buscar en el espacio" aria-pressed={tools === 'search'} onclick={event => toggleTool('search', event.currentTarget)}><Search size={16} aria-hidden="true" /><span class="max-sm:sr-only">Buscar</span></button>
+      <button class="weft-button weft-button--quiet" aria-label={t("Buscar en el espacio")} title={t("Buscar en el espacio")} aria-pressed={tools === 'search'} onclick={event => toggleTool('search', event.currentTarget)}><Search size={16} aria-hidden="true" /><span class="max-sm:sr-only">{t("Buscar")}</span></button>
       <details name="workbench-actions" class="workbench-menu">
-        <summary class="weft-button weft-button--quiet"><Columns2 size={16} aria-hidden="true" /><span class="max-sm:sr-only">Dividir</span></summary>
-        <div class="workbench-menu-items" role="group" aria-label="Divisiones">
-          <button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('SideBySide') }}>Dividir a la derecha</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('Stacked') }}>Dividir abajo</button>
-          {#if 'Split' in tab.layout}<button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane() }}>Cerrar panel</button>{/if}
+        <summary class="weft-button weft-button--quiet"><Columns2 size={16} aria-hidden="true" /><span class="max-sm:sr-only">{t("Dividir")}</span></summary>
+        <div class="workbench-menu-items" role="group" aria-label={t("Divisiones")}>
+          <button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('SideBySide') }}>{t("Dividir a la derecha")}</button>
+          <button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('Stacked') }}>{t("Dividir abajo")}</button>
+          {#if 'Split' in tab.layout}<button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane() }}>{t("Cerrar panel")}</button>{/if}
         </div>
       </details>
       <details name="workbench-actions" class="workbench-menu">
-        <summary class="weft-button weft-button--icon" aria-label="Más acciones" title="Más acciones"><Ellipsis size={17} aria-hidden="true" /></summary>
-        <div class="workbench-menu-items" role="group" aria-label="Acciones de sesión">
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); workspaceName = spaceNames[tab.space] ?? ''; savingWorkspace = true }}>Guardar espacio</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); rename(tab) }}>Renombrar sesión</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); tab.pinned = !tab.pinned }}>{tab.pinned ? 'Desfijar sesión' : 'Fijar sesión'}</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); moveTab(tab.id, -1) }}>Mover a la izquierda</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); moveTab(tab.id, 1) }}>Mover a la derecha</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void closeTab(tab.id) }}>Cerrar sesión</button>
+        <summary class="weft-button weft-button--icon" aria-label={t("Más acciones")} title={t("Más acciones")}><Ellipsis size={17} aria-hidden="true" /></summary>
+        <div class="workbench-menu-items" role="group" aria-label={t("Acciones de sesión")}>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); workspaceName = spaceNames[tab.space] ?? ''; savingWorkspace = true }}>{t("Guardar espacio")}</button>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); rename(tab) }}>{t("Renombrar sesión")}</button>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); tab.pinned = !tab.pinned }}>{tab.pinned ? t("Desfijar sesión") : t("Fijar sesión")}</button>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); moveTab(tab.id, -1) }}>{t("Mover a la izquierda")}</button>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); moveTab(tab.id, 1) }}>{t("Mover a la derecha")}</button>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void closeTab(tab.id) }}>{t("Cerrar sesión")}</button>
         </div>
       </details>
     {/if}
@@ -638,14 +647,14 @@
     {/if}
   </header>
   <div class="flex min-h-0 flex-1">
-  <aside class="workbench-sidebar flex shrink-0 flex-col border-r border-content/10" class:sidebar-expanded={sidebarExpanded} class:w-12={!sidebarExpanded} aria-label="Navegación de Weft">
+  <aside class="workbench-sidebar flex shrink-0 flex-col border-r border-content/10" class:sidebar-expanded={sidebarExpanded} class:w-12={!sidebarExpanded} aria-label={t("Navegación de Weft")}>
     {#if sidebarExpanded}
     <div class="flex items-center justify-between gap-2 px-4 pt-2">
-      <h2 class="text-xs font-semibold text-muted">Sesiones</h2>
+      <h2 class="text-xs font-semibold text-muted">{t("Sesiones")}</h2>
       <div class="flex gap-1">
-        <button class="weft-button weft-button--icon" aria-label="Nueva terminal" title="Nueva terminal"
+        <button class="weft-button weft-button--icon" aria-label={t("Nueva terminal")} title={t("Nueva terminal")}
           disabled={!desktop || creating} onclick={addTab}><Plus size={16} aria-hidden="true" /></button>
-        <button class="weft-button weft-button--icon" aria-label="Plegar sesiones" title="Plegar sesiones" onclick={collapseSidebar}>
+        <button class="weft-button weft-button--icon" aria-label={t("Plegar sesiones")} title={t("Plegar sesiones")} onclick={collapseSidebar}>
           <PanelLeftClose size={16} aria-hidden="true" />
         </button>
       </div>
@@ -653,7 +662,7 @@
     <div class="min-h-0 flex-1 overflow-auto px-2">
       {#each [true, false] as pinned}
         {#if ordered.some(tab => tab.pinned === pinned)}
-          <h2 class="px-2 py-2 text-xs font-semibold text-muted">{pinned ? 'Fijadas' : 'Abiertas'}</h2>
+          <h2 class="px-2 py-2 text-xs font-semibold text-muted">{pinned ? 'Fijadas' : t("Abiertas")}</h2>
           {#each ordered.filter(tab => tab.pinned === pinned) as tab (tab.id)}
             <div class={['flex items-center gap-1 rounded-md pr-1 hover:bg-content/5',
               active === tab.id && view === 'terminal' && 'session-tab-active',
@@ -677,20 +686,20 @@
     </div>
     {#if workspaceNames.length > 0}
       <div class="max-h-48 overflow-auto border-t border-content/10 px-3 py-4">
-        <h2 class="mb-2 px-2 text-[11px] font-medium uppercase tracking-widest text-muted">Espacios guardados</h2>
+        <h2 class="mb-2 px-2 text-[11px] font-medium uppercase tracking-widest text-muted">{t("Espacios guardados")}</h2>
         {#each workspaceNames as name}
           <button class="flex w-full items-center gap-2 truncate rounded-lg px-2 py-2 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => openWorkspace(name)}><FolderOpen size={16} class="shrink-0" aria-hidden="true" /><span class="truncate">{name}</span></button>
         {/each}
       </div>
     {/if}
     {:else}
-      <button class="weft-button weft-button--icon mx-auto mt-2" aria-label="Espacios guardados" title="Espacios guardados" onclick={() => sidebarExpanded = true}><FolderOpen size={16} aria-hidden="true" /></button>
+      <button class="weft-button weft-button--icon mx-auto mt-2" aria-label={t("Espacios guardados")} title={t("Espacios guardados")} onclick={() => sidebarExpanded = true}><FolderOpen size={16} aria-hidden="true" /></button>
     {/if}
     <div class="mt-auto grid gap-1 border-t border-content/10 p-1">
-      {#if closedTabs.length > 0}<button class="weft-button weft-button--quiet sidebar-action" aria-label="Reabrir última pestaña" title="Reabrir última pestaña" onclick={reopenTab}><RotateCcw size={16} aria-hidden="true" />{#if sidebarExpanded}Reabrir pestaña{/if}</button>{/if}
-      <button class="weft-button weft-button--quiet sidebar-action" aria-label="Asistente" title="Asistente" aria-current={view === 'assistant' ? 'page' : undefined} onclick={() => void openAssistant()}><Bot size={17} aria-hidden="true" />{#if sidebarExpanded}Asistente{/if}</button>
-      <button class="weft-button weft-button--quiet sidebar-action" aria-label="Consumo de IA" title="Consumo de IA" onclick={openUsage}><ChartPie size={17} aria-hidden="true" />{#if sidebarExpanded}Consumo de IA{/if}</button>
-      <button class="weft-button weft-button--quiet sidebar-action" aria-label="Ajustes" title="Ajustes" aria-current={inSettings ? 'page' : undefined} onclick={() => { view = 'appearance'; notice = '' }}><SlidersHorizontal size={17} aria-hidden="true" />{#if sidebarExpanded}Ajustes{/if}</button>
+      {#if closedTabs.length > 0}<button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Reabrir última pestaña")} title={t("Reabrir última pestaña")} onclick={reopenTab}><RotateCcw size={16} aria-hidden="true" />{#if sidebarExpanded}{t("Reabrir pestaña")}{/if}</button>{/if}
+      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Asistente")} title={t("Asistente")} aria-current={view === 'assistant' ? 'page' : undefined} onclick={() => void openAssistant()}><Bot size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Asistente")}{/if}</button>
+      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Consumo de IA")} title={t("Consumo de IA")} onclick={openUsage}><ChartPie size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Consumo de IA")}{/if}</button>
+      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Ajustes")} title={t("Ajustes")} aria-current={inSettings ? 'page' : undefined} onclick={() => { view = 'appearance'; notice = '' }}><SlidersHorizontal size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Ajustes")}{/if}</button>
     </div>
   </aside>
   <main class="flex min-w-0 flex-1 flex-col">
@@ -699,39 +708,46 @@
         <div class="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={currentDirectory ?? undefined}>
           {shortDirectory ?? sessionLabel(current)}
         </div>
-        {#if gitContext}<span class="max-w-40 truncate font-mono text-xs text-accent" title={gitContext.branch}>◇ {gitContext.branch}</span><span class="hidden whitespace-nowrap text-xs text-muted sm:inline">{gitContext.dirty ? 'Cambios locales' : 'Árbol limpio'}</span>{/if}
-        <button class="weft-button weft-button--quiet" aria-label="Panel derecho" aria-expanded={!!tools} aria-controls="project-tools" aria-pressed={!!tools} onclick={event => tools ? closeTools() : openTool(lastTool, event.currentTarget)}>Panel derecho</button>
+        {#if gitContext}<span class="max-w-40 truncate font-mono text-xs text-accent" title={gitContext.branch}>◇ {gitContext.branch}</span><span class="hidden whitespace-nowrap text-xs text-muted sm:inline">{gitContext.dirty ? t("Cambios locales") : t("Árbol limpio")}</span>{/if}
+        <button class="weft-button weft-button--quiet" aria-label={t("Panel derecho")} aria-expanded={!!tools} aria-controls="project-tools" aria-pressed={!!tools} onclick={event => tools ? closeTools() : openTool(lastTool, event.currentTarget)}>{t("Panel derecho")}</button>
       </div>
     {/if}
-    {#if error}<div role="alert" class="flex items-start gap-2 border-b border-red-400/20 bg-red-400/10 px-6 py-3 text-red-400"><CircleAlert size={16} class="mt-0.5 shrink-0" aria-hidden="true" />{error}</div>{/if}
-    {#if notice}<div role="status" class="flex items-center gap-2 px-6 py-2 text-xs text-accent"><CircleCheck size={15} aria-hidden="true" />{notice}</div>{/if}
+    {#if error}<div role="alert" class="flex items-start gap-2 border-b border-red-400/20 bg-red-400/10 px-6 py-3 text-red-400"><CircleAlert size={16} class="mt-0.5 shrink-0" aria-hidden="true" />{t(error)}</div>{/if}
+    {#if notice}<div role="status" class="flex items-center gap-2 px-6 py-2 text-xs text-accent"><CircleCheck size={15} aria-hidden="true" />{t(notice)}</div>{/if}
     {#if view === 'appearance'}
       <section class="mx-auto min-h-0 w-full max-w-5xl flex-1 overflow-auto px-6 py-6 lg:px-10">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <h1 class="text-2xl font-semibold tracking-tight">Apariencia</h1>
+          <h1 class="text-2xl font-semibold tracking-tight">{t("Apariencia")}</h1>
           {@render settingsActions()}
         </div>
+        <label class="my-4 flex items-center justify-between gap-4 rounded-xl border border-content/10 bg-panel px-4 py-3">
+          {t("Idioma")}
+          <select class="settings-input" bind:value={appearance.desktop.language}>
+            <option value="es" lang="es">Español</option>
+            <option value="en" lang="en">English</option>
+          </select>
+        </label>
         <fieldset id="appearance-themes" class="settings-card">
-          <legend class="font-semibold">Temas</legend>
+          <legend class="font-semibold">{t("Temas")}</legend>
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <span class="text-sm font-medium" aria-live="polite">{savingTheme ? 'Guardando tema…' : `Tema activo: ${savedThemeLabel}`}</span>
+            <span class="text-sm font-medium" aria-live="polite">{savingTheme ? t("Guardando tema…") : `${t("Tema activo")}: ${savedThemeLabel}`}</span>
             <div class="flex gap-2">
-              <button class="weft-button" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => editingTheme = {}}>Crear tema</button>
-              {#if selectedCustomTheme}<button class="weft-button" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => editingTheme = { original: selectedCustomTheme }}>Editar tema</button>{/if}
+              <button class="weft-button" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => editingTheme = {}}>{t("Crear tema")}</button>
+              {#if selectedCustomTheme}<button class="weft-button" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => editingTheme = { original: selectedCustomTheme }}>{t("Editar tema")}</button>{/if}
             </div>
           </div>
           <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div class="relative min-w-40 flex-1">
               <Search size={16} class="pointer-events-none absolute top-3 left-3 text-muted" aria-hidden="true" />
-              <input aria-label="Buscar temas" type="search" bind:value={themeQuery} placeholder="Buscar un tema…" class="w-full rounded-lg border border-content/15 bg-panel py-2.5 pr-3 pl-9 text-sm outline-accent placeholder:text-muted" />
+              <input aria-label={t("Buscar temas")} type="search" bind:value={themeQuery} placeholder={t("Buscar un tema…")} class="w-full rounded-lg border border-content/15 bg-panel py-2.5 pr-3 pl-9 text-sm outline-accent placeholder:text-muted" />
             </div>
-            <div role="group" aria-label="Filtrar temas" class="flex rounded-lg border border-content/10 p-1">
-              {#each [{ value: 'all', label: 'Todos' }, { value: 'dark', label: 'Oscuros' }, { value: 'light', label: 'Claros' }, { value: 'custom', label: 'Personalizados' }] as filter}
+            <div role="group" aria-label={t("Filtrar temas")} class="flex rounded-lg border border-content/10 p-1">
+              {#each [{ value: 'all', label: t("Todos") }, { value: 'dark', label: t("Oscuros") }, { value: 'light', label: t("Claros") }, { value: 'custom', label: t("Personalizados") }] as filter}
                 <button aria-pressed={themeKind === filter.value} class="weft-button weft-button--quiet weft-button--compact" onclick={() => themeKind = filter.value as typeof themeKind}>{filter.label}</button>
               {/each}
             </div>
           </div>
-          <div role="region" aria-label="Catálogo de temas" class="grid h-[clamp(13rem,42dvh,25rem)] grid-cols-2 content-start gap-3 overflow-y-auto overscroll-contain p-1 lg:grid-cols-3">
+          <div role="region" aria-label={t("Catálogo de temas")} class="grid h-[clamp(13rem,42dvh,25rem)] grid-cols-2 content-start gap-3 overflow-y-auto overscroll-contain p-1 lg:grid-cols-3">
             {#each visibleThemes as option (option.name)}
               <button aria-label={option.label} aria-pressed={themeName === option.name} class={['theme-tile rounded-xl border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent', themeName === option.name ? 'border-accent bg-accent/5' : 'border-content/10 hover:border-content/30']} aria-disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => void saveTheme(option.name)}>
                 <span class="mb-3 block rounded-md p-3 font-mono text-[11px] leading-relaxed" style={`background:${option.surface};color:${option.text}`}>
@@ -742,26 +758,26 @@
                 <span class="flex items-center justify-between gap-2"><span class="text-xs font-medium">{option.label}</span>{#if themeName === option.name}<Check size={15} class="text-accent" aria-hidden="true" />{/if}</span>
               </button>
             {/each}
-            {#if visibleThemes.length === 0}<p role="status" class="col-span-full py-6 text-sm text-muted">Ningún tema coincide con la búsqueda.</p>{/if}
+            {#if visibleThemes.length === 0}<p role="status" class="col-span-full py-6 text-sm text-muted">{t("Ningún tema coincide con la búsqueda.")}</p>{/if}
           </div>
         </fieldset>
         <fieldset id="appearance-text" class="settings-card mt-5">
-          <legend class="font-semibold">Texto y cursor</legend>
+          <legend class="font-semibold">{t("Texto y cursor")}</legend>
           <div class="flex items-center justify-between gap-6">
-            <label for="font" class="flex items-center gap-2 font-medium"><Type size={17} aria-hidden="true" />Tamaño de letra</label>
+            <label for="font" class="flex items-center gap-2 font-medium"><Type size={17} aria-hidden="true" />{t("Tamaño de letra")}</label>
             <div class="flex items-center gap-4"><input id="font" type="range" min="8" max="48" bind:value={appearance.terminal.font_size} class="w-32 accent-accent" /><output for="font" class="w-12 text-right text-muted tabular-nums">{fontSize} px</output></div>
           </div>
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
-            <label class="grid gap-2">Familia monoespaciada
-              <input class="rounded-md border border-content/15 bg-panel p-2" placeholder="Fuente del sistema" maxlength="80" bind:value={appearance.desktop.font_family} />
+            <label class="grid gap-2">{t("Familia monoespaciada")}
+              <input class="rounded-md border border-content/15 bg-panel p-2" placeholder={t("Fuente del sistema")} maxlength="80" bind:value={appearance.desktop.font_family} />
             </label>
             <label class="grid gap-2">Cursor
               <select class="rounded-md border border-content/15 bg-panel p-2" bind:value={appearance.desktop.cursor}>
-                <option value="underline">Subrayado</option><option value="bar">Barra</option><option value="block">Bloque</option>
+                <option value="underline">{t("Subrayado")}</option><option value="bar">{t("Barra")}</option><option value="block">{t("Bloque")}</option>
               </select>
             </label>
           </div>
-          <div class="mt-4 overflow-auto rounded-lg border border-content/10 bg-surface" aria-label="Vista previa del terminal"
+          <div class="mt-4 overflow-auto rounded-lg border border-content/10 bg-surface" aria-label={t("Vista previa del terminal")}
             style:background={theme.surface} style:color={theme.text}
             style:font-size={`${fontSize}px`} style:font-family={terminalFont(appearance.desktop.font_family)}
             style:line-height={spacing[appearance.desktop.density].height} style:padding={`${spacing[appearance.desktop.density].padding}px`}>
@@ -772,53 +788,53 @@
           </div>
         </fieldset>
         <fieldset id="appearance-window" class="settings-card mt-5">
-          <legend class="font-semibold">Ventana</legend>
-          <label class="grid gap-2">Densidad
+          <legend class="font-semibold">{t("Ventana")}</legend>
+          <label class="grid gap-2">{t("Densidad")}
             <select class="rounded-md border border-content/15 bg-panel p-2" bind:value={appearance.desktop.density}>
-              <option value="compact">Compacta</option><option value="normal">Normal</option><option value="comfortable">Amplia</option>
+              <option value="compact">{t("Compacta")}</option><option value="normal">Normal</option><option value="comfortable">{t("Amplia")}</option>
             </select>
           </label>
         </fieldset>
         <fieldset id="appearance-panels" class="settings-card mt-5">
-          <legend class="font-semibold">Paneles</legend>
+          <legend class="font-semibold">{t("Paneles")}</legend>
           <label class="flex items-center gap-2">
             <input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.show_explorer} />
-            Mostrar el explorador al abrir Weft
+            {t("Mostrar el explorador al abrir Weft")}
           </label>
         </fieldset>
         <div class="mt-8 flex flex-wrap justify-between gap-3">
           <div class="flex flex-wrap gap-3">
-            <button class="weft-button weft-button--quiet" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => openTransfer('import')}>Importar TOML</button>
-            <button class="weft-button weft-button--quiet" disabled={!settingsReady || conflictingKeys || savingTheme || savingAppearance} onclick={() => openTransfer('export')}>Exportar TOML</button>
+            <button class="weft-button weft-button--quiet" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => openTransfer('import')}>{t("Importar TOML")}</button>
+            <button class="weft-button weft-button--quiet" disabled={!settingsReady || conflictingKeys || savingTheme || savingAppearance} onclick={() => openTransfer('export')}>{t("Exportar TOML")}</button>
           </div>
         </div>
       </section>
     {:else if view === 'shortcuts'}
       <section class="mx-auto min-h-0 w-full max-w-5xl flex-1 overflow-auto px-5 py-6 lg:px-10">
         <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h1 class="text-2xl font-semibold tracking-tight">Atajos de teclado</h1>
+          <h1 class="text-2xl font-semibold tracking-tight">{t("Atajos de teclado")}</h1>
           {@render settingsActions()}
         </div>
-        {#if conflictingKeys}<p role="alert" class="mb-3 text-sm text-red-400">Hay combinaciones repetidas. Elige una distinta para cada acción.</p>{/if}
+        {#if conflictingKeys}<p role="alert" class="mb-3 text-sm text-red-400">{t("Hay combinaciones repetidas. Elige una distinta para cada acción.")}</p>{/if}
         <div class="divide-y divide-content/10 overflow-hidden rounded-xl border border-content/10 bg-panel">
           {#each shortcutEntries as [action, item] (action)}
-            <label class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">{item.label}
+            <label class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">{t(item.label)}
               <span class="flex items-center gap-2 text-xs text-muted">
-                <kbd class="rounded border border-content/15 bg-surface px-2 py-1">{shortcutGroups[item.group].label}</kbd>
-                <select aria-label={item.label} class="min-w-20 rounded-md border border-content/15 bg-surface p-1.5 text-content" bind:value={appearance.desktop.shortcuts[action]}>
+                <kbd class="rounded border border-content/15 bg-surface px-2 py-1">{t(shortcutGroups[item.group].label)}</kbd>
+                <select aria-label={t(item.label)} class="min-w-20 rounded-md border border-content/15 bg-surface p-1.5 text-content" bind:value={appearance.desktop.shortcuts[action]}>
                   {#each shortcutGroups[item.group].keys as code}
-                    <option value={code}>{shortcutKeyLabel(code)}</option>
+                    <option value={code}>{t(shortcutKeyLabel(code))}</option>
                   {/each}
                 </select>
               </span>
             </label>
           {/each}
         </div>
-        <button class="weft-button mt-4" onclick={() => appearance.desktop.shortcuts = { ...defaultAppearance.desktop.shortcuts }}>Restablecer atajos</button>
+        <button class="weft-button mt-4" onclick={() => appearance.desktop.shortcuts = { ...defaultAppearance.desktop.shortcuts }}>{t("Restablecer atajos")}</button>
       </section>
     {:else if view === 'assistant' || view === 'providers'}
       {#if view === 'providers'}
-        {#if assistantSettings}<button class="weft-button mx-5 mt-3 w-fit" onclick={() => view = 'assistant'}>Volver al asistente</button>{/if}
+        {#if assistantSettings}<button class="weft-button mx-5 mt-3 w-fit" onclick={() => view = 'assistant'}>{t("Volver al asistente")}</button>{/if}
         <ProviderSettings {desktop} />
       {/if}
       {#if view === 'assistant' || assistantSettings}
@@ -832,7 +848,7 @@
     {/if}
     <!-- Keep the workspace mounted so switching views preserves editor and PTY state. -->
     {#if current}
-      <section aria-label="Espacio de terminal" onfocusin={event => {
+      <section aria-label={t("Espacio de terminal")} onfocusin={event => {
         if (event.target instanceof HTMLElement) workspaceFocus = event.target
       }} class={['min-h-0 flex-1 flex-col', view === 'terminal' ? 'flex' : 'hidden']}>
         <div class="relative flex min-h-0 flex-1 overflow-hidden">
@@ -842,12 +858,12 @@
               {#snippet pane(id: number)}
                 <div class={['terminal-frame flex h-full min-h-0 min-w-0 flex-col overflow-hidden', tab.focused === id && 'terminal-frame-focused']}>
                   <div class={['flex shrink-0 items-center gap-2 border-b px-2 py-1 text-xs', 'border-content/10 bg-surface']}>
-                    <span class="min-w-0 flex-1 truncate font-mono text-muted" title={paneInfo[id]?.cwd}>{id === panes(tab.layout)[0] ? 'Terminal' : 'Terminal dividida'}</span>
-                    {#if paneInfo[id]?.exited}<span class="shrink-0 text-muted">Terminado</span>{/if}
-                    {#if tab.focused === id}<span class="shrink-0 font-medium text-accent">● En foco</span>{/if}
+                    <span class="min-w-0 flex-1 truncate font-mono text-muted" title={paneInfo[id]?.cwd}>{id === panes(tab.layout)[0] ? 'Terminal' : t("Terminal dividida")}</span>
+                    {#if paneInfo[id]?.exited}<span class="shrink-0 text-muted">{t("Terminado")}</span>{/if}
+                    {#if tab.focused === id}<span class="shrink-0 font-medium text-accent">{t("● En foco")}</span>{/if}
                     {#if 'Split' in tab.layout}
                       <button class="weft-button weft-button--icon weft-button--compact"
-                        aria-label={`Cerrar panel ${panes(tab.layout).indexOf(id) + 1}`} title="Cerrar panel"
+                        aria-label={`${t("Cerrar panel")} ${panes(tab.layout).indexOf(id) + 1}`} title={t("Cerrar panel")}
                         disabled={paneBusy} onclick={() => void changePane(undefined, id)}><X size={14} aria-hidden="true" /></button>
                     {/if}
                   </div>
@@ -866,37 +882,37 @@
           </div>
           {#if desktop}
             {#key current.space}
-              <ProjectTools mode={tools ?? lastTool} open={tools !== null} focused={current.focused} cwd={currentDirectory ?? null} roots={workspaceRoots} focusRequest={toolsFocus} shortcuts={savedAppearance.desktop.shortcuts} bind:drafts={fileDrafts} onClose={closeTools} onPane={showPane} onMode={mode => openTool(mode)} />
+              <ProjectTools bind:this={projectTools} mode={tools ?? lastTool} open={tools !== null} focused={current.focused} cwd={currentDirectory ?? null} roots={workspaceRoots} focusRequest={toolsFocus} shortcuts={savedAppearance.desktop.shortcuts} bind:drafts={fileDrafts} onClose={hideTools} onPane={showPane} onMode={mode => openTool(mode)} />
             {/key}
           {/if}
         </div>
         <footer class="flex min-h-7 shrink-0 items-center justify-between gap-4 border-t border-content/10 px-3 text-xs text-muted">
           <span class="min-w-0 truncate font-mono" >Terminal · {theme.label}</span>
-          <span class="shrink-0">{panes(current.layout).length} {panes(current.layout).length === 1 ? 'panel' : 'paneles'}</span>
+          <span class="shrink-0">{panes(current.layout).length} {panes(current.layout).length === 1 ? t("panel") : t("paneles")}</span>
         </footer>
       </section>
     {:else if view === 'terminal'}
       <section class="flex flex-1 items-center justify-center p-8"><div class="max-w-sm">
-        <h1 class="text-2xl font-semibold">Tu espacio, listo para trabajar</h1>
-        <p class="mt-3 leading-relaxed text-muted">{desktop ? 'Abre una terminal para empezar una sesión con tu shell.' : 'Abre Weft mediante Tauri para conectar esta interfaz con el motor Rust.'}</p>
-        <button disabled={!desktop || creating} class="weft-button weft-button--primary mt-6" onclick={addTab}>{creating ? 'Abriendo…' : 'Nueva terminal'}</button>
+        <h1 class="text-2xl font-semibold">{t("Tu espacio, listo para trabajar")}</h1>
+        <p class="mt-3 leading-relaxed text-muted">{desktop ? t("Abre una terminal para empezar una sesión con tu shell.") : t("Abre Weft mediante Tauri para conectar esta interfaz con el motor Rust.")}</p>
+        <button disabled={!desktop || creating} class="weft-button weft-button--primary mt-6" onclick={addTab}>{creating ? t("Abriendo…") : t("Nueva terminal")}</button>
       </div></section>
     {/if}
   </main>
   {#if inSettings}
-    <nav aria-label="Ajustes" class="settings-nav">
-      <h2 class="px-2 pb-2 text-xs font-semibold text-muted">Ajustes</h2>
-      <button class="weft-button weft-button--quiet" aria-current={view === 'appearance' ? 'page' : undefined} onclick={() => view = 'appearance'}><Palette size={16} aria-hidden="true" /> Apariencia</button>
+    <nav aria-label={t("Ajustes")} class="settings-nav">
+      <h2 class="px-2 pb-2 text-xs font-semibold text-muted">{t("Ajustes")}</h2>
+      <button class="weft-button weft-button--quiet" aria-current={view === 'appearance' ? 'page' : undefined} onclick={() => view = 'appearance'}><Palette size={16} aria-hidden="true" /> {t("Apariencia")}</button>
       {#if view === 'appearance'}
         <div class="settings-links">
-          <a href="#appearance-themes">Temas</a>
-          <a href="#appearance-text">Texto y cursor</a>
-          <a href="#appearance-window">Ventana</a>
-          <a href="#appearance-panels">Paneles</a>
+          <a href="#appearance-themes">{t("Temas")}</a>
+          <a href="#appearance-text">{t("Texto y cursor")}</a>
+          <a href="#appearance-window">{t("Ventana")}</a>
+          <a href="#appearance-panels">{t("Paneles")}</a>
         </div>
       {/if}
-      <button class="weft-button weft-button--quiet" aria-current={view === 'shortcuts' ? 'page' : undefined} onclick={() => view = 'shortcuts'}><Keyboard size={16} aria-hidden="true" /> Atajos de teclado</button>
-      <button class="weft-button weft-button--quiet" aria-current={view === 'providers' ? 'page' : undefined} onclick={() => view = 'providers'}><KeyRound size={16} aria-hidden="true" /> Proveedor de IA</button>
+      <button class="weft-button weft-button--quiet" aria-current={view === 'shortcuts' ? 'page' : undefined} onclick={() => view = 'shortcuts'}><Keyboard size={16} aria-hidden="true" /> {t("Atajos de teclado")}</button>
+      <button class="weft-button weft-button--quiet" aria-current={view === 'providers' ? 'page' : undefined} onclick={() => view = 'providers'}><KeyRound size={16} aria-hidden="true" /> {t("Proveedor de IA")}</button>
     </nav>
   {/if}
   </div>
@@ -907,31 +923,31 @@
   {#if savingWorkspace}
     <dialog use:openDialog class="m-auto w-full max-w-md rounded-2xl bg-panel p-0 text-content backdrop:bg-black/50" oncancel={() => { savingWorkspace = false; renaming = null }}>
       <form class="w-full max-w-md rounded-2xl border border-content/15 bg-panel p-6" onsubmit={saveWorkspace}>
-        <label for="workspace-name" class="text-lg font-semibold">Guardar espacio</label>
+        <label for="workspace-name" class="text-lg font-semibold">{t("Guardar espacio")}</label>
         <input id="workspace-name" required bind:value={workspaceName} maxlength="80" class="mt-4 w-full rounded-lg border border-content/20 bg-surface px-3 py-2 outline-accent" />
-        <p class="mt-2 text-xs text-muted">Guarda las pestañas de este espacio, sus divisiones y directorios. Un nombre existente actualiza ese espacio.</p>
-        <div class="mt-6 flex justify-end gap-3"><button type="button" class="weft-button weft-button--quiet" onclick={() => savingWorkspace = false}>Cancelar</button><button class="weft-button weft-button--primary">Guardar</button></div>
+        <p class="mt-2 text-xs text-muted">{t("Guarda las pestañas de este espacio, sus divisiones y directorios. Un nombre existente actualiza ese espacio.")}</p>
+        <div class="mt-6 flex justify-end gap-3"><button type="button" class="weft-button weft-button--quiet" onclick={() => savingWorkspace = false}>{t("Cancelar")}</button><button class="weft-button weft-button--primary">{t("Guardar")}</button></div>
       </form>
     </dialog>
   {/if}
   {#if renaming !== null}
     <dialog use:openDialog class="m-auto w-full max-w-md rounded-2xl bg-panel p-0 text-content backdrop:bg-black/50" oncancel={() => { savingWorkspace = false; renaming = null }}>
       <form class="w-full max-w-md rounded-2xl border border-content/15 bg-panel p-6" onsubmit={saveName}>
-        <label for="tab-name" class="text-lg font-semibold">Nombre de pestaña</label>
+        <label for="tab-name" class="text-lg font-semibold">{t("Nombre de pestaña")}</label>
         <input id="tab-name" bind:value={newName} maxlength="128" class="mt-4 w-full rounded-lg border border-content/20 bg-surface px-3 py-2 outline-accent" />
-        <p class="mt-2 text-xs text-muted">Un nombre vacío recupera el título del shell.</p>
-        <div class="mt-6 flex justify-end gap-3"><button type="button" class="weft-button weft-button--quiet" onclick={() => renaming = null}>Cancelar</button><button class="weft-button weft-button--primary">Guardar</button></div>
+        <p class="mt-2 text-xs text-muted">{t("Un nombre vacío recupera el título del shell.")}</p>
+        <div class="mt-6 flex justify-end gap-3"><button type="button" class="weft-button weft-button--quiet" onclick={() => renaming = null}>{t("Cancelar")}</button><button class="weft-button weft-button--primary">{t("Guardar")}</button></div>
       </form>
     </dialog>
   {/if}
   {#if transfer}
     <dialog use:openDialog class="m-auto w-full max-w-lg rounded-2xl bg-panel p-0 text-content backdrop:bg-black/50" oncancel={() => transfer = null}>
       <form class="grid gap-4 rounded-2xl border border-content/15 p-6" onsubmit={importAppearance}>
-        <label for="appearance-toml" class="text-lg font-semibold">{transfer === 'import' ? 'Importar apariencia' : 'Exportar apariencia'}</label>
+        <label for="appearance-toml" class="text-lg font-semibold">{transfer === 'import' ? t("Importar apariencia") : t("Exportar apariencia")}</label>
         <textarea id="appearance-toml" class="min-h-48 resize-y rounded-md border border-content/15 bg-surface p-3 font-mono"
-          placeholder="Pega el TOML" bind:value={transferText} readonly={transfer === 'export'} required></textarea>
+          placeholder={t("Pega el TOML")} bind:value={transferText} readonly={transfer === 'export'} required></textarea>
         {#if transfer === 'import'}
-          <label class="grid gap-2 text-muted">O selecciona un archivo TOML
+          <label class="grid gap-2 text-muted">{t("O selecciona un archivo TOML")}
             <input type="file" accept=".toml,text/plain" onchange={async event => {
               const file = event.currentTarget.files?.[0]
               if (!file) return
@@ -941,16 +957,16 @@
             }} />
           </label>
         {/if}
-        {#if transferError}<p role="alert" class="text-red-400">{transferError}</p>{/if}
+        {#if transferError}<p role="alert" class="text-red-400">{t(transferError)}</p>{/if}
         <div class="flex justify-end gap-3">
-          <button type="button" class="weft-button weft-button--quiet" onclick={() => transfer = null}>Cerrar</button>
+          <button type="button" class="weft-button weft-button--quiet" onclick={() => transfer = null}>{t("Cerrar")}</button>
           {#if transfer === 'import'}
-            <button class="weft-button weft-button--primary">Cargar vista previa</button>
+            <button class="weft-button weft-button--primary">{t("Cargar vista previa")}</button>
           {:else if transferText}
             <button type="button" class="weft-button weft-button--primary" onclick={async () => {
               try { await navigator.clipboard.writeText(transferText); transfer = null; notice = 'TOML copiado' }
               catch (reason) { transferError = String(reason) }
-            }}>Copiar TOML</button>
+            }}>{t("Copiar TOML")}</button>
           {/if}
         </div>
       </form>
