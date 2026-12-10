@@ -3,5 +3,5 @@
   "identifier": "main-window",
   "description": "Local Weft interface",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-minimize"]
 }
