@@ -155,6 +155,29 @@ mod tests {
     }
 
     #[test]
+    fn legacy_appearance_keeps_its_terminal_palette_and_new_window_preferences_round_trip() {
+        let old = "[terminal]\ntheme = 'weft-light'\n[desktop]\nfollow_system_theme = true";
+        let appearance = settings_import(old.into()).expect("legacy settings");
+        assert_eq!(appearance.terminal.theme, "weft-light");
+        assert!(appearance.desktop.follow_system_theme);
+        assert_eq!(
+            appearance.desktop.window_palette,
+            weft_config::WindowPalette::Dark
+        );
+        assert!(!appearance.desktop.use_terminal_accent);
+        let new = format!("{old}\nwindow_palette = 'light'\nuse_terminal_accent = true");
+        let exported =
+            settings_export(settings_import(new).expect("new settings")).expect("export");
+        let appearance = settings_import(exported).expect("reimport");
+        assert_eq!(appearance.terminal.theme, "weft-light");
+        assert_eq!(
+            appearance.desktop.window_palette,
+            weft_config::WindowPalette::Light
+        );
+        assert!(appearance.desktop.use_terminal_accent);
+    }
+
+    #[test]
     fn imports_report_invalid_options_and_conflicting_shortcuts() {
         for text in [
             "[terminal]\nfont_size = 99",

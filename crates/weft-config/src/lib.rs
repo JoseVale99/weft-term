@@ -218,6 +218,10 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 pub struct Desktop {
     /// Follow the `WebView` system light/dark preference.
     pub follow_system_theme: bool,
+    /// Window surfaces when system appearance is disabled.
+    pub window_palette: WindowPalette,
+    /// Use the selected terminal palette accent on window controls.
+    pub use_terminal_accent: bool,
     /// Show the project explorer when the desktop starts.
     pub show_explorer: bool,
     /// Preferred monospace font family, with platform fallback.
@@ -228,6 +232,17 @@ pub struct Desktop {
     pub density: Density,
     /// Physical key codes for desktop actions, using Control or Command + Shift.
     pub shortcuts: Shortcuts,
+}
+
+/// The window palette, independent of the terminal scheme.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowPalette {
+    /// Dark window surfaces.
+    #[default]
+    Dark,
+    /// Light window surfaces.
+    Light,
 }
 
 /// Available terminal cursor shapes.

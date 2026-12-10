@@ -24,6 +24,8 @@ export const defaultAppearance = {
   themes: [] as CustomTheme[],
   desktop: {
     follow_system_theme: false,
+    window_palette: 'dark' as 'dark' | 'light',
+    use_terminal_accent: false,
     show_explorer: false,
     font_family: '',
     cursor: 'underline' as 'underline' | 'bar' | 'block',
