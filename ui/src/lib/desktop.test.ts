@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { encodeTerminalKey, encodeTerminalPaste, type TerminalKey } from './desktop.ts'
+import { encodeTerminalKey, encodeTerminalPaste, terminalLinkAt, type TerminalKey } from './desktop.ts'
 
 import { moveWithinGroup, panes, projectPanelWidth, sessionNumber, splitRatio } from './layout.ts'
 import { defaultAppearance, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups } from './appearance.ts'
@@ -145,4 +145,17 @@ test('project panel resizing leaves room for the terminal and the open editor', 
   assert.equal(projectPanelWidth(0, true), 33)
   assert.equal(projectPanelWidth(0, false), 15)
   assert.equal(projectPanelWidth(25, false), 25)
+})
+
+test('local server addresses open from their cells including wrapped and bracketed output', () => {
+  const line = (text: string) => [...text].map(text => ({
+    text, fg: null, bg: null, bold: false, italic: false, underline: false, wide: 1 as const,
+  }))
+  assert.equal(terminalLinkAt([line(' INFO [http://127.0.0.1:8002].')], [0], { row: 0, column: 16 }), 'http://127.0.0.1:8002/')
+  assert.equal(terminalLinkAt([line('http://local'), line('host:5173/   ')], [12, 0], { row: 1, column: 4 }), 'http://localhost:5173/')
+  assert.equal(terminalLinkAt([line('Serving on [::1]:8000')], [0], { row: 0, column: 16 }), 'http://[::1]:8000/')
+  assert.equal(terminalLinkAt([line('localhost:3000')], [0], { row: 0, column: 3 }), 'http://localhost:3000/')
+  assert.equal(terminalLinkAt([line('http://localhost:99999')], [0], { row: 0, column: 8 }), undefined)
+  assert.equal(terminalLinkAt([line('file:///etc/hosts')], [0], { row: 0, column: 8 }), undefined)
+  assert.equal(terminalLinkAt([line('http://localhost:5173  ')], [0], { row: 0, column: 21 }), undefined)
 })

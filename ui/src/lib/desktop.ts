@@ -20,6 +20,7 @@ export interface Snapshot {
   title: string
   cursor: { x: number; y: number; visible: boolean }
   lines: Cell[][]
+  wraps: number[]
   exited: boolean
   history_len: number
   scroll?: number
@@ -127,4 +128,39 @@ export function selectionText(lines: Cell[][], anchor: CellPoint, focus: CellPoi
     selected.push(text.replace(/[ \t]+$/, ''))
   }
   return selected.join('\n')
+}
+
+export function terminalLinkAt(lines: Cell[][], wraps: number[], { row, column }: CellPoint): string | undefined {
+  if (!lines[row]?.[column]) return
+  let first = row
+  while (first > 0 && wraps[first - 1]) first--
+  let text = ''
+  let hit = -1
+  for (let y = first; y < lines.length; y++) {
+    const available = wraps[y] || lines[y].length
+    for (let x = 0; x < available; x++) {
+      const cell = lines[y][x]
+      if (y === row && x <= column && x + cell.wide > column) hit = text.length
+      if (cell.wide !== 0) text += cell.text
+    }
+    if (!wraps[y]) break
+  }
+  if (hit < 0) return
+
+  const links = /https?:\/\/[^\s<>"'`]+|(?<![\w/:@.-])(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-f:]+\]):\d{1,5}(?:[/?#][^\s<>"'`]*)?(?![\w:-])/gi
+  for (const match of text.matchAll(links)) {
+    let address = match[0].replace(/[.,;!]+$/, '')
+    for (const [open, close] of [['[', ']'], ['(', ')'], ['{', '}']]) {
+      const extra = address.split(close).length - address.split(open).length
+      if (extra > 0 && address.endsWith(close)) address = address.slice(0, -extra)
+    }
+    const start = match.index
+    if (hit < start || hit >= start + address.length) continue
+    try {
+      const url = new URL(/^https?:/i.test(address) ? address : `http://${address}`)
+      if (!url.username && !url.password) return url.href
+    } catch {
+      // Terminal output may contain incomplete or malformed addresses.
+    }
+  }
 }
