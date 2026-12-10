@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke, isTauri } from '@tauri-apps/api/core'
-  import { Bot, CircleAlert, CircleCheck, Trash2 } from '@lucide/svelte'
+  import { Bot, CircleAlert, CircleCheck } from '@lucide/svelte'
   import {
     filterUsage,
     formatMicroUsd,
@@ -66,7 +66,7 @@
 <section class="mx-auto w-full max-w-3xl overflow-auto px-8 py-10" aria-label="Consumo de IA">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <h1 class="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Bot size={22} aria-hidden="true" />Consumo de IA</h1>
-    <button class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-muted hover:bg-content/5 disabled:opacity-40" disabled={records.length === 0} onclick={clearUsage}><Trash2 size={15} aria-hidden="true" />Borrar registro</button>
+    <button class="weft-button weft-button--quiet" disabled={records.length === 0} onclick={clearUsage}>Borrar registro</button>
   </div>
   <p class="mt-2 text-muted">Solicitudes registradas localmente: tokens, latencia, estado y coste estimado con las tarifas configuradas.</p>
 
@@ -90,7 +90,7 @@
   <div class="mt-6 flex flex-wrap items-center gap-3">
     <div role="group" aria-label="Período" class="flex rounded-lg border border-content/10 p-1">
       {#each periods as option}
-        <button aria-pressed={period === option.value} class={['rounded-md px-3 py-1.5 text-xs', period === option.value ? 'bg-accent/15 text-accent' : 'text-muted hover:text-content']} onclick={() => (period = option.value)}>{option.label}</button>
+        <button aria-pressed={period === option.value} class="weft-button weft-button--quiet weft-button--compact" onclick={() => (period = option.value)}>{option.label}</button>
       {/each}
     </div>
     <label class="text-xs text-muted">Proyecto
