@@ -201,6 +201,16 @@
       sameColor(a.fg, b.fg) && sameColor(a.bg, b.bg)
     let renderedFor: Snapshot | null = null
     let appliedFont = ''
+    const rowPaint = new WeakMap<Cell[], { text: string; paint: boolean }>()
+
+    function paintInfo(cells: Cell[]) {
+      const cached = rowPaint.get(cells)
+      if (cached) return cached
+      const text = cells.map(cell => cell.text).join('')
+      const row = { text, paint: !!text.trim() || cells.some(cell => cell.bg !== null) }
+      rowPaint.set(cells, row)
+      return row
+    }
 
     // Neighbouring cells that share a style paint as one run, so a frame costs a
     // handful of fillText calls instead of one per cell.
@@ -223,7 +233,7 @@
       // The accessible copy only changes with the view itself, not on every redraw.
       if (view !== renderedFor) {
         renderedFor = view
-        screenText = view.lines.map((line) => line.map((cell) => cell.text).join('')).join('\n')
+        screenText = view.lines.map(line => paintInfo(line).text).join('\n')
       }
       const anchor = selection ? selection.anchor.row * view.cols + selection.anchor.column : 0
       const focus = selection ? selection.focus.row * view.cols + selection.focus.column : 0
@@ -231,6 +241,7 @@
       const selectionEnd = Math.max(anchor, focus)
       for (let row = 0; row < view.lines.length; row++) {
         const cells = view.lines[row]
+        if (!paintInfo(cells).paint) continue
         const y = padding + row * lineHeight
         for (let column = 0; column < cells.length;) {
           const background = cells[column].bg
@@ -262,7 +273,7 @@
       if (selection && selectionStart !== selectionEnd) {
         const firstRow = Math.min(selection.anchor.row, selection.focus.row)
         const lastRow = Math.min(view.lines.length - 1, Math.max(selection.anchor.row, selection.focus.row))
-        context.fillStyle = caretColor
+        context.fillStyle = defaultForeground
         context.globalAlpha = 0.25
         for (let row = firstRow; row <= lastRow; row++) {
           const cells = view.lines[row]
