@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { encodeTerminalKey, encodeTerminalPaste, type TerminalKey } from './desktop.ts'
 
-import { moveWithinGroup, panes, splitRatio } from './layout.ts'
+import { moveWithinGroup, panes, sessionNumber, splitRatio } from './layout.ts'
 import { defaultAppearance, shortcutAction } from './appearance.ts'
 
 const key = (value: string, overrides: Partial<TerminalKey> = {}) => encodeTerminalKey({
@@ -99,4 +99,19 @@ test('desktop bindings respect remapping, terminal shortcuts, and native composi
   assert.equal(shortcutAction({ ...event, code: 'KeyC' }, binding), undefined)
   assert.equal(shortcutAction({ ...event, isComposing: true }, binding), undefined)
   assert.equal(shortcutAction({ ...event, getModifierState: () => true }, binding), undefined)
+})
+
+test('session numbers follow the open tabs with the same label after closing and reopening', () => {
+  const first = { id: 8, label: 'src-tauri' }
+  const second = { id: 9, label: 'src-tauri' }
+  const other = { id: 10, label: 'ui' }
+  const reopened = { id: 15, label: 'src-tauri' }
+  const label = (tab: typeof first) => tab.label
+
+  assert.equal(sessionNumber([first, other, second], first, label), '#1')
+  assert.equal(sessionNumber([first, other, second], second, label), '#2')
+  assert.equal(sessionNumber([first, other, second], other, label), '')
+  assert.equal(sessionNumber([other, second], second, label), '')
+  assert.equal(sessionNumber([other, second, reopened], second, label), '#1')
+  assert.equal(sessionNumber([other, second, reopened], reopened, label), '#2')
 })
