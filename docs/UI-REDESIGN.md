@@ -30,6 +30,8 @@ Las referencias de Termius aportadas por el usuario orientan la variedad de pale
 
 **Criterio de cierre.** Con dos sesiones de igual nombre y dos paneles, se puede cambiar de sesión, dividir, buscar un archivo y recuperar un espacio guardado usando ratón o teclado.
 
+**Evidencia.** En Fedora se abrieron dos pestañas del mismo proyecto, se dividió una con el atajo, se localizó y previsualizó un archivo, y se volvió de Bloques a Búsqueda con la consulta y la vista previa conservadas. Escape cerró el panel. Se guardó y reabrió el espacio desde el lateral izquierdo.
+
 ## 3. Convertir Temas en una herramienta del terminal
 
 - [x] Mantener Temas en Apariencia, con miniatura de salida ANSI, nombre legible y marca del tema seleccionado. Mantener la búsqueda y añadir el filtro para temas personalizados a los filtros claro y oscuro.
@@ -40,11 +42,19 @@ Las referencias de Termius aportadas por el usuario orientan la variedad de pale
 
 **Criterio de cierre.** En Apariencia se puede filtrar, previsualizar, cancelar y aplicar un tema. Tras reiniciar se recuperan la paleta elegida y la configuración de la ventana. Los colores ANSI se comprueban sobre salida real.
 
+**Evidencia.** En Apariencia se previsualizó Paper con Carbon todavía aplicado. Cancelar recuperó Carbon. Guardar y reiniciar recuperó Paper en el terminal con la ventana oscura. Las pruebas del escritorio comprueban la paleta guardada en un TOML anterior, la validación y el intercambio de las nuevas preferencias. Las pruebas del catálogo comprueban los valores ANSI importados.
+
 ## 4. Validar la ventana nativa y cerrar la revisión
 
-- [ ] Probar tema claro y oscuro a 1× y 2× en Fedora, con la ventana ancha y al mínimo admitido. Verificar contraste, foco visible, navegación por teclado y devolución del foco al cerrar paneles.
-- [ ] Recorrer con sesiones existentes el flujo de dividir el terminal, buscar un archivo, revisar un bloque, cambiar de tema y volver al asistente. Comprobar que el proveedor y sus controles de aprobación siguen operativos.
-- [ ] Probar la actualización desde un TOML anterior, la reapertura de un espacio guardado y la cancelación de una vista previa. Comparar arranque y eco de teclado con la medición de la versión anterior.
-- [ ] Adjuntar capturas nativas y anotar qué se verificó por fase. Ejecutar las comprobaciones del repositorio y revisar los resultados de GitHub cuando se publiquen los cambios.
+- [x] Probar tema claro y oscuro a 1× y 2× en Fedora, con la ventana ancha y al mínimo admitido. Verificar contraste, foco visible, navegación por teclado y devolución del foco al cerrar paneles.
+- [x] Recorrer con sesiones existentes el flujo de dividir el terminal, buscar un archivo, revisar un bloque, cambiar de tema y volver al asistente. Comprobar que el proveedor y sus controles de aprobación siguen operativos.
+- [x] Probar la actualización desde un TOML anterior, la reapertura de un espacio guardado y la cancelación de una vista previa. Comparar arranque y eco de teclado con la medición de la versión anterior.
+- [x] Adjuntar capturas nativas al recorrido y anotar qué se verificó por fase. Ejecutar las comprobaciones del repositorio. La revisión en GitHub corresponde al momento de publicar los cambios.
 
 **Criterio de cierre.** La interfaz conserva las sesiones y las preferencias existentes, y cambiar de tema en Apariencia permite volver a la misma sesión. Las capturas muestran la dirección aprobada en ambos modos de color y escalas.
+
+**Validación local.** Fedora 42, WebKitGTK y un compositor virtual. Se comprobó la ventana de 1.280 × 800 y el mínimo lógico de 640 × 400 a escalas 1× y 2×. Se consultó un proveedor simulado y el archivo de prueba solo apareció después de aprobar la orden. Pasaron `cargo xtask gate`, Clippy del escritorio con advertencias como errores, 37 pruebas del escritorio, 24 pruebas de interfaz y la compilación de escritorio.
+
+**Rendimiento.** Se alternaron la compilación anterior a los cambios de barra (`791079a`) y la compilación nueva, ambas con la interfaz empaquetada. El primer contraste detectó un eco más lento en la nueva ventana. El renderizado ahora reutiliza el texto de las filas intactas y omite las filas sin texto visible ni fondo propio. En la última muestra, con cinco arranques y 25 pulsaciones por versión, la mediana de arranque fue de 902 a 963 ms y la de eco de 32,8 a 33,4 ms. Son cifras orientativas de X11 a 1× con una muestra pequeña. El tiempo de arranque varió entre corridas.
+
+**GitHub.** Tras publicar la implementación de la barra, los paneles y los temas, aprobaron los seis trabajos de la matriz en `b232309`. La optimización posterior del renderizado también pasó el chequeo de Svelte, las pruebas de interfaz, la compilación nativa y una comprobación visual de los espacios con fondo ANSI. [Ejecución de CI](https://github.com/JoseVale99/weft-term/actions/runs/48464362762)
