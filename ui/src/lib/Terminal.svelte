@@ -1,9 +1,10 @@
 <script lang="ts">
   import { shortcutAction, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './appearance'
   import { untrack } from 'svelte'
+  import { invoke } from '@tauri-apps/api/core'
   import { ClipboardPaste, Copy } from '@lucide/svelte'
   import { terminalPalette, type ThemePreset } from './themes'
-  import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, type Cell, type CellPoint, type Snapshot } from './desktop'
+  import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, terminalLinkAt, type Cell, type CellPoint, type Snapshot } from './desktop'
 
   let {
     id,
@@ -455,16 +456,28 @@
     scrollBy = (rows) => setScroll(scrollOffset + rows)
     returnLive = () => setScroll(0)
 
-    function point(event: PointerEvent): CellPoint {
+    function point(event: MouseEvent, round = Math.round): CellPoint {
       const bounds = canvas.getBoundingClientRect()
       const view = frozen ?? snapshot
       return {
-        column: Math.max(0, Math.min(view?.cols ?? 0, Math.round((event.clientX - bounds.left - padding) / cellWidth))),
+        column: Math.max(0, Math.min(view?.cols ?? 0, round((event.clientX - bounds.left - padding) / cellWidth))),
         row: Math.max(0, Math.min((view?.rows ?? 1) - 1, Math.floor((event.clientY - bounds.top - padding) / lineHeight))),
       }
     }
+    function linkUnderPointer(event: MouseEvent) {
+      if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey) return
+      const view = frozen ?? snapshot
+      if (view) return terminalLinkAt(view.lines, view.wraps, point(event, Math.floor))
+    }
+
+    function openLink(event: MouseEvent) {
+      const address = linkUnderPointer(event)
+      if (!address) return
+      event.preventDefault()
+      void invoke('open_terminal_url', { address }).catch(reason => { error = String(reason) })
+    }
     function pointerdown(event: PointerEvent) {
-      if (event.button !== 0 || !snapshot) return
+      if (event.button !== 0 || !snapshot || linkUnderPointer(event)) return
       event.preventDefault()
       input?.focus({ preventScroll: true })
       frozen = snapshot
@@ -475,7 +488,10 @@
       draw()
     }
     function pointermove(event: PointerEvent) {
-      if (!dragging || !selection) return
+      if (!dragging || !selection) {
+        canvas.style.cursor = linkUnderPointer(event) ? 'pointer' : ''
+        return
+      }
       selection.focus = point(event)
       hasSelection = selectionText(frozen?.lines ?? [], selection.anchor, selection.focus).length > 0
       draw()
@@ -498,6 +514,7 @@
         scrollBy(-steps)
       }
     }
+    canvas.addEventListener('click', openLink)
     canvas.addEventListener('pointerdown', pointerdown)
     canvas.addEventListener('pointermove', pointermove)
     canvas.addEventListener('pointerup', pointerup)
@@ -518,6 +535,7 @@
       scrollBy = () => {}
       returnLive = () => {}
       clearSelection = () => {}
+      canvas.removeEventListener('click', openLink)
       canvas.removeEventListener('pointerdown', pointerdown)
       canvas.removeEventListener('pointermove', pointermove)
       canvas.removeEventListener('pointerup', pointerup)
@@ -560,7 +578,7 @@
     oncompositionend={() => { composing = false; queueMicrotask(commitInput) }}
     onpaste={paste}
   ></textarea>
-  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar. Usa clic derecho y Copiar, o pulsa Ctrl / Cmd + Shift + {shortcutKeyLabel(shortcuts.copy)}. Usa clic derecho y Pegar para insertar texto del portapapeles.</p>
+  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar. Usa clic derecho y Copiar, o pulsa Ctrl / Cmd + Shift + {shortcutKeyLabel(shortcuts.copy)}. Usa clic derecho y Pegar para insertar texto del portapapeles. Ctrl o Cmd más clic abre una dirección web.</p>
   <pre class="sr-only" aria-label="Contenido del terminal">{screenText}</pre>
   {#if !ready}
     <p class="absolute bottom-3 left-3 rounded-md bg-black/50 px-2.5 py-1 text-xs text-muted" role="status">Iniciando el shell…</p>
