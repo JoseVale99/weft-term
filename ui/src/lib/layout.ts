@@ -33,3 +33,7 @@ export function sessionNumber<T extends { id: number }>(
   const index = matching.findIndex(other => other.id === tab.id)
   return matching.length > 1 && index >= 0 ? `#${index + 1}` : ''
 }
+
+export function projectPanelWidth(percent: number, editor: boolean): number {
+  return Math.max(editor ? 33 : 15, Math.min(80, Math.round(percent)))
+}

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { encodeTerminalKey, encodeTerminalPaste, type TerminalKey } from './desktop.ts'
 
-import { moveWithinGroup, panes, sessionNumber, splitRatio } from './layout.ts'
-import { defaultAppearance, shortcutAction } from './appearance.ts'
+import { moveWithinGroup, panes, projectPanelWidth, sessionNumber, splitRatio } from './layout.ts'
+import { defaultAppearance, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups } from './appearance.ts'
 
 const key = (value: string, overrides: Partial<TerminalKey> = {}) => encodeTerminalKey({
   key: value, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...overrides,
@@ -96,9 +96,32 @@ test('desktop bindings respect remapping, terminal shortcuts, and native composi
   }
   assert.equal(shortcutAction(event, binding), 'search')
   assert.equal(shortcutAction({ ...event, code: 'KeyF' }, binding), undefined)
-  assert.equal(shortcutAction({ ...event, code: 'KeyC' }, binding), undefined)
+  assert.equal(shortcutAction({ ...event, code: 'KeyC' }, binding), 'copy')
   assert.equal(shortcutAction({ ...event, isComposing: true }, binding), undefined)
   assert.equal(shortcutAction({ ...event, getModifierState: () => true }, binding), undefined)
+})
+
+test('every configurable shortcut dispatches with its chosen key and modifier group', () => {
+  const defaults = defaultAppearance.desktop.shortcuts
+  const modifiers = {
+    commandShift: { ctrlKey: true, shiftKey: true, altKey: false },
+    commandAltShift: { ctrlKey: true, shiftKey: true, altKey: true },
+    command: { ctrlKey: true, shiftKey: false, altKey: false },
+    shift: { ctrlKey: false, shiftKey: true, altKey: false },
+    plain: { ctrlKey: false, shiftKey: false, altKey: false },
+  }
+  for (const [action, item] of shortcutEntries) {
+    const occupied = shortcutEntries.filter(([, other]) => other.group === item.group).map(([other]) => defaults[other])
+    const key = shortcutGroups[item.group].keys.find(code => !occupied.includes(code))
+    assert.ok(key)
+    const event = { code: key, ...modifiers[item.group], metaKey: false, isComposing: false, getModifierState: () => false }
+    assert.equal(shortcutAction(event, defaults), undefined)
+    const updated = { ...defaults, [action]: key }
+    assert.equal(shortcutConflict(updated), false)
+    assert.equal(shortcutAction(event, updated), action)
+    assert.equal(shortcutAction({ ...event, code: defaults[action] }, updated), undefined)
+  }
+  assert.equal(shortcutConflict({ ...defaults, search: defaults.copy }), true)
 })
 
 test('session numbers follow the open tabs with the same label after closing and reopening', () => {
@@ -114,4 +137,12 @@ test('session numbers follow the open tabs with the same label after closing and
   assert.equal(sessionNumber([other, second], second, label), '')
   assert.equal(sessionNumber([other, second, reopened], second, label), '#1')
   assert.equal(sessionNumber([other, second, reopened], reopened, label), '#2')
+})
+
+test('project panel resizing leaves room for the terminal and the open editor', () => {
+  assert.equal(projectPanelWidth(54.6, true), 55)
+  assert.equal(projectPanelWidth(120, true), 80)
+  assert.equal(projectPanelWidth(0, true), 33)
+  assert.equal(projectPanelWidth(0, false), 15)
+  assert.equal(projectPanelWidth(25, false), 25)
 })
