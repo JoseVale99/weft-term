@@ -216,6 +216,8 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Desktop {
+    /// Language used for desktop interface messages.
+    pub language: DesktopLanguage,
     /// Follow the `WebView` system light/dark preference.
     pub follow_system_theme: bool,
     /// Window surfaces when system appearance is disabled.
@@ -234,6 +236,17 @@ pub struct Desktop {
     pub density: Density,
     /// Physical key codes for desktop actions, using Control or Command + Shift.
     pub shortcuts: Shortcuts,
+}
+
+/// Language of the desktop interface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopLanguage {
+    /// Spanish.
+    #[default]
+    Es,
+    /// English.
+    En,
 }
 
 /// The window palette, independent of the terminal scheme.
@@ -318,6 +331,8 @@ pub struct Shortcuts {
     pub settings: String,
     /// Save an edited file.
     pub save_file: String,
+    /// Close the file editor while it has focus.
+    pub close_file: String,
     /// Copy the terminal selection.
     pub copy: String,
     /// Paste into the terminal.
@@ -350,6 +365,7 @@ impl Default for Shortcuts {
             save_workspace: "KeyS".into(),
             settings: "Comma".into(),
             save_file: "KeyS".into(),
+            close_file: "KeyW".into(),
             copy: "KeyC".into(),
             paste: "KeyV".into(),
             scroll_up: "PageUp".into(),
@@ -398,8 +414,8 @@ impl Desktop {
                 true,
             ),
             (
-                &[&s.settings, &s.save_file],
-                &["Comma", "Period", "Semicolon", "KeyS", "F2", "F4"],
+                &[&s.settings, &s.save_file, &s.close_file],
+                &["Comma", "Period", "Semicolon", "KeyS", "KeyW", "F2", "F4"],
                 false,
             ),
             (
