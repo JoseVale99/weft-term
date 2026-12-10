@@ -6,7 +6,7 @@ const arrows = ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight']
 export const shortcutGroups = {
   commandShift: { label: 'Ctrl / Cmd + Shift', keys: [...letters, ...arrows] },
   commandAltShift: { label: 'Ctrl / Cmd + Alt + Shift', keys: [...letters, ...arrows] },
-  command: { label: 'Ctrl / Cmd', keys: ['Comma', 'Period', 'Semicolon', 'KeyS', 'F2', 'F4'] },
+  command: { label: 'Ctrl / Cmd', keys: ['Comma', 'Period', 'Semicolon', 'KeyS', 'KeyW', 'F2', 'F4'] },
   shift: { label: 'Shift', keys: ['PageUp', 'PageDown', ...arrows] },
   plain: { label: 'Sin modificador', keys: ['End', 'Home', 'Escape', 'Insert'] },
 } as const
@@ -29,6 +29,7 @@ export const shortcuts = {
   save_workspace: { label: 'Guardar espacio', group: 'commandAltShift', key: 'KeyS' },
   settings: { label: 'Abrir Ajustes', group: 'command', key: 'Comma' },
   save_file: { label: 'Guardar archivo en el editor', group: 'command', key: 'KeyS' },
+  close_file: { label: 'Cerrar archivo en el editor', group: 'command', key: 'KeyW' },
   scroll_up: { label: 'Subir por el historial', group: 'shift', key: 'PageUp' },
   scroll_down: { label: 'Bajar por el historial', group: 'shift', key: 'PageDown' },
   return_live: { label: 'Volver al final de la terminal', group: 'plain', key: 'End' },
@@ -53,6 +54,7 @@ export const defaultAppearance = {
   terminal: { theme: 'weft-dark', font_size: 15 },
   themes: [] as CustomTheme[],
   desktop: {
+    language: 'es' as 'es' | 'en',
     follow_system_theme: false,
     window_palette: 'dark' as 'dark' | 'light',
     theme_scope: 'terminal' as 'terminal' | 'application',
