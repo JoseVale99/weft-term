@@ -168,6 +168,61 @@ fn resize_keeps_visible_content() {
 }
 
 #[test]
+fn narrowing_and_widening_reflows_the_prompt_and_keeps_hard_line_breaks() {
+    let mut terminal = term(16, 3);
+    terminal.feed(b"previous\r\nABCDEFGHIJKLMNO!");
+    terminal.resize(5, 3);
+    assert_eq!(terminal.grid.history_len(), 3);
+    assert_eq!(text(&terminal, 0), "FGHIJ");
+    assert_eq!(text(&terminal, 2), "!");
+    assert_eq!(terminal.grid.cursor().x, 1);
+
+    terminal.resize(16, 4);
+    assert_eq!(text(&terminal, 0), "previous");
+    assert_eq!(text(&terminal, 1), "ABCDEFGHIJKLMNO!");
+    terminal.feed(b">");
+    assert_eq!(text(&terminal, 2), ">");
+}
+
+#[test]
+fn shrinking_a_stacked_pane_keeps_the_prompt_on_screen_and_output_in_history() {
+    let mut terminal = term(30, 5);
+    terminal.feed(b"first\r\nsecond\r\nthird\r\nlast");
+    terminal.resize(30, 2);
+    assert_eq!(terminal.grid.view_line(0, 2), "first");
+    assert_eq!(text(&terminal, 0), "third");
+    assert_eq!(text(&terminal, 1), "last");
+    assert_eq!(terminal.grid.cursor().y, 1);
+
+    terminal.resize(30, 5);
+    assert_eq!(text(&terminal, 0), "first");
+    assert_eq!(text(&terminal, 3), "last");
+}
+
+#[test]
+fn reflow_keeps_both_cells_of_a_wide_character_together() {
+    let mut terminal = term(12, 3);
+    terminal.feed("ab界c".as_bytes());
+    terminal.resize(3, 3);
+    assert_eq!(text(&terminal, 0), "ab");
+    assert_eq!(text(&terminal, 1), "界c");
+    terminal.resize(12, 3);
+    assert_eq!(text(&terminal, 0), "ab界c");
+    assert_eq!(terminal.grid.cursor().x, 5);
+}
+
+#[test]
+fn resizing_an_alternate_screen_preserves_the_reflowed_shell_cursor_on_exit() {
+    let mut terminal = term(16, 4);
+    terminal.feed(b"abcdefghij\x1b[?1049hAPPLICATION");
+    terminal.resize(6, 4);
+    assert_eq!(text(&terminal, 0), "APPLIC");
+    terminal.feed(b"\x1b[?1049l>");
+    assert_eq!(text(&terminal, 0), "abcdef");
+    assert_eq!(text(&terminal, 1), "ghij>");
+}
+
+#[test]
 fn malformed_sequences_do_not_crash_or_print() {
     let mut terminal = term(10, 2);
     terminal.feed(b"\x1b[999999999999999999D");
