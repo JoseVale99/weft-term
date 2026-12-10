@@ -21,22 +21,22 @@ Las referencias de Termius aportadas por el usuario orientan la variedad de pale
 
 ## 2. Rediseñar la barra superior y los laterales
 
-- [ ] Dar a la barra superior tres responsabilidades visibles. Mostrar la sesión activa, ofrecer nueva sesión y división, y dar acceso a herramientas del espacio. Agrupar las acciones menos frecuentes, como renombrar y guardar, en un menú contextual con acceso por teclado.
-- [ ] Mostrar el nombre personalizado o el nombre del proyecto como título. Diferenciar sesiones con nombres iguales mediante su contexto o una numeración estable. La ruta completa estará disponible al enfocar o consultar el título, y se mostrará una sola vez en forma abreviada cuando haya espacio.
-- [ ] Hacer el lateral izquierdo plegable. Agrupar sesiones fijadas, sesiones abiertas y espacios guardados. Dejar Ajustes, Asistente y Consumo en una zona de navegación secundaria.
-- [ ] Usar un lateral derecho contextual para Explorador, Bloques y Búsqueda. Mantener el encabezado, el botón de cierre y el foco coherentes al cambiar de herramienta. Conservar la búsqueda y el estado de lectura cuando se vuelve a un panel durante la misma sesión.
-- [ ] Reducir marcos y líneas repetidas. Mantener la rama y el estado Git cerca del contexto de la sesión y distinguir el foco con una señal que funcione también con temas suaves o de alto contraste.
-- [ ] Definir el comportamiento a ancho reducido. Las acciones prioritarias permanecen a mano y el lateral derecho se puede cerrar con Escape, que devuelve el foco al control que lo abrió. [Patrón de barra de herramientas del W3C](https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/)
+- [x] Dar a la barra superior tres responsabilidades visibles. Mostrar la sesión activa, ofrecer nueva sesión y división, y dar acceso a herramientas del espacio. Agrupar las acciones menos frecuentes, como renombrar y guardar, en un menú contextual con acceso por teclado.
+- [x] Mostrar el nombre personalizado o el nombre del proyecto como título. Diferenciar sesiones con nombres iguales mediante un número estable mientras están abiertas. Mostrar una ruta abreviada y ofrecer la ruta completa en el título de la pestaña y en la franja de contexto.
+- [x] Hacer el lateral izquierdo plegable. Agrupar sesiones fijadas, sesiones abiertas y espacios guardados. Dejar Ajustes, Asistente y Consumo en una zona de navegación secundaria.
+- [x] Usar un lateral derecho contextual para Explorador, Bloques y Búsqueda. Mantener el encabezado, el botón de cierre y el foco coherentes al cambiar de herramienta. Conservar la búsqueda y la posición de lectura al volver a la herramienta dentro del espacio.
+- [x] Reducir marcos y líneas repetidas. Mantener la rama y el estado Git cerca del contexto de la sesión y distinguir el foco con una franja de acento y una etiqueta.
+- [x] Definir el comportamiento a ancho reducido. Las acciones prioritarias permanecen a mano y el lateral derecho puede cerrarse con Escape desde la interfaz, que devuelve el foco al control que lo abrió. Con el foco en la terminal, Escape se envía al shell.
 
 **Criterio de cierre.** Con dos sesiones de igual nombre y dos paneles, se puede cambiar de sesión, dividir, buscar un archivo y recuperar un espacio guardado usando ratón o teclado.
 
 ## 3. Convertir Temas en una herramienta del terminal
 
-- [ ] Mantener Temas en Apariencia, con miniatura de salida ANSI, nombre legible y marca del tema aplicado. Mantener la búsqueda y los filtros claro y oscuro, y valorar un filtro para temas personalizados.
-- [ ] Afinar la vista previa en Apariencia. Distinguir la paleta que se está probando de la guardada y recuperar la anterior con «Cancelar».
-- [ ] Separar el tema del terminal de las superficies de la aplicación. Por defecto, la paleta cambia fondo, texto, cursor y ANSI del terminal. La ventana conserva su modo claro u oscuro, incluido el modo del sistema. Incluir una opción explícita para usar el acento del tema en la interfaz.
+- [x] Mantener Temas en Apariencia, con miniatura de salida ANSI, nombre legible y marca del tema seleccionado. Mantener la búsqueda y añadir el filtro para temas personalizados a los filtros claro y oscuro.
+- [x] Afinar la vista previa en Apariencia. Distinguir la paleta que se está probando de la guardada y recuperar la anterior con «Cancelar».
+- [x] Separar el tema del terminal de las superficies de la aplicación. Por defecto, la paleta cambia fondo, texto, cursor y ANSI del terminal. La ventana conserva su modo claro u oscuro, incluido el modo del sistema. Incluir una opción explícita para usar el acento del tema en la interfaz.
 - [x] Ampliar el catálogo a 79 paletas integradas. Se incorporaron las 65 variantes de [Heritage Themes](https://github.com/heritage-themes/heritage-themes/tree/a3e6e495e09c6ecce6ed30163fa332c574761b7c), bajo [licencia MIT](../ui/public/heritage-themes-license.txt), y se conservaron los 14 temas de Weft. Los temas nuevos preservan los colores de terminal de origen y adaptan las superficies y los estados de la interfaz al contraste de Weft.
-- [ ] Mantener a mano el tamaño de texto y el editor de temas. Conservar los temas personalizados, las preferencias guardadas y el intercambio TOML. Si una configuración anterior usaba un tema para toda la ventana, conservar su paleta de terminal al actualizar y documentar cómo se elige el nuevo aspecto de la interfaz.
+- [x] Mantener a mano el tamaño de texto y el editor de temas. Conservar los temas personalizados, las preferencias guardadas y el intercambio TOML. Al actualizar, se conserva la paleta guardada del terminal. El ajuste anterior de seguir el sistema controla ahora la ventana. Los perfiles sin modo del sistema usan la ventana oscura inicialmente y pueden elegir Clara en Apariencia → Ventana.
 
 **Criterio de cierre.** En Apariencia se puede filtrar, previsualizar, cancelar y aplicar un tema. Tras reiniciar se recuperan la paleta elegida y la configuración de la ventana. Los colores ANSI se comprueban sobre salida real.
 
