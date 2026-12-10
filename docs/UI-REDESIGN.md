@@ -1,70 +1,50 @@
-# Plan de rediseño de Weft
+# Plan de rediseño de Weft · Segunda revisión
 
-El objetivo es que la ventana de escritorio se sienta como una herramienta de trabajo: sesiones fáciles de identificar, terminal protagonista, paneles legibles y ajustes coherentes. Este plan desarrolla la mejora visual del [plan funcional](UI-ROADMAP.md). La [certificación del escritorio](DESKTOP-PHASES.md#fase-5--certificación-y-distribución) conserva su propio seguimiento.
+La meta es que el terminal siga ocupando el centro y que la parte superior y los laterales tengan una jerarquía propia de Weft. Cambiar de tema debe sentirse tan directo como cambiar de sesión. El [plan funcional](UI-ROADMAP.md) y la [certificación del escritorio](DESKTOP-PHASES.md#fase-5--certificación-y-distribución) mantienen su seguimiento.
 
-## Punto de partida
+El rediseño previo dejó operativos las sesiones, las divisiones, la búsqueda, los bloques, el editor de temas, el intercambio TOML y el asistente. La versión anterior del plan y sus comprobaciones quedan registradas en el commit `1488b2c`. Las capturas de esta revisión muestran tres problemas concretos. La barra superior da el mismo peso a casi todas las acciones, el lateral izquierdo ocupa espacio aun cuando hay pocas sesiones y los temas cambian superficies extensas de la ventana cuando la intención puede ser cambiar solo el terminal.
 
-Ya están disponibles las pestañas, los splits, los espacios guardados, el explorador, los bloques y la búsqueda. Apariencia tiene galería con vista previa, sincronización con el sistema e importación y exportación TOML. Los ajustes de IA ya permiten elegir proveedor, URL y modelo e introducir una clave de sesión.
+Las referencias de Termius aportadas por el usuario orientan la variedad de paletas y las miniaturas. El catálogo vive en Apariencia. De Warp se toma como referencia funcional el acceso rápido a sesiones, divisiones y acciones del terminal. Weft tendrá su propia composición, iconografía y paletas, con las convenciones de cada plataforma para los controles de ventana. [Organización de pestañas en Warp](https://docs.warp.dev/terminal/windows/tabs/)
 
-## 1. Acordar la dirección visual
+## 1. Aprobar la nueva dirección visual
 
-- [x] Diseñar primero la pantalla de trabajo con un proyecto abierto, dos sesiones, el explorador visible y un comando ya ejecutado.
-- [x] Aplicar esa dirección a dos pantallas adicionales: Apariencia y Asistente.
-- [x] Unificar tipografía, espaciado, contraste y estados de selección y foco. Usar monoespaciada para comandos, rutas y salida.
-- [x] Revisar las tres pantallas con el usuario y registrar las decisiones antes de extender el diseño.
+- [x] Preparar dos composiciones propias de la misma escena, con dos sesiones que comparten carpeta, un split y un comando ejecutado. Probar una barra de pestañas superior con lateral plegable y una variante con sesiones agrupadas en el lateral.
+- [x] Mostrar cada composición con un tema claro y uno oscuro. Revisar por separado la galería de Apariencia con la ampliación del catálogo.
+- [x] Definir superficies, contraste, separadores, tipografía de interfaz y monoespaciada, iconos, densidad y estados de selección, foco de teclado y error.
+- [x] Revisar las propuestas con el usuario y registrar la dirección elegida antes de extenderla al código de la aplicación.
 
-**Criterio de cierre.** La propuesta permite reconocer la sesión activa, el panel enfocado y las acciones principales sin abrir menús. Las tres pantallas comparten la misma jerarquía visual.
+**Criterio de cierre.** Se distingue a primera vista la sesión activa, el panel enfocado y el tema aplicado. Las acciones de abrir una sesión, buscar y dividir tienen una ubicación inequívoca.
 
-**Evidencia.** El [prototipo navegable](ui-redesign/index.html) tiene tres vistas con datos de ejemplo. Se revisaron sus capturas en Chromium a 1280 × 850. Los enlaces laterales cambian de vista y los controles ilustran el diseño.
+**Evidencia.** El [prototipo de la segunda revisión](ui-redesign/revision-2.html) compara dos distribuciones a 1280 × 780 en Chromium. La opción A coloca las pestañas arriba y deja un lateral izquierdo estrecho. La opción B agrupa las sesiones y espacios guardados a la izquierda. Ambas comparten la franja de contexto con ruta y Git, el explorador derecho y la galería de Apariencia con ocho muestras del catálogo integrado.
 
-**Dirección aprobada.** La terminal ocupa el centro, el nombre de la sesión precede a la ruta y la barra superior reúne las herramientas. En las tres vistas se usa tipografía de sistema para la interfaz y monoespaciada para rutas, comandos y salida. La selección usa fondo y borde con acento. El panel enfocado suma la etiqueta «En foco» y las órdenes pendientes se distinguen con ámbar y texto explícito.
+**Dirección elegida.** El diseño combinado conserva las pestañas superiores y el lateral compacto de A, junto con el panel derecho de B. El panel derecho agrupa Archivos y Bloques bajo un encabezado propio y puede cerrarse para recuperar espacio. Apariencia conserva la galería de temas. Se mantienen las superficies neutras, el acento verde, los separadores finos y la etiqueta de foco sobre el terminal activo.
 
-## 2. Rediseñar el espacio de trabajo
+## 2. Rediseñar la barra superior y los laterales
 
-- [x] Dar prioridad al nombre de la sesión o del proyecto y mostrar la ruta como contexto secundario. Mantener visibles los nombres personalizados y las sesiones fijadas.
-- [x] Agrupar búsqueda, explorador, bloques y divisiones en la barra de trabajo, con un estado visible para la herramienta activa.
-- [x] Dar más espacio útil a la terminal y distinguir con claridad el panel enfocado. Mostrar directorio, rama y estado cuando estén disponibles.
-- [x] Mejorar la jerarquía de carpetas, archivos y bloques. Conservar las acciones de copiar, plegar y buscar con ratón y teclado.
+- [ ] Dar a la barra superior tres responsabilidades visibles. Mostrar la sesión activa, ofrecer nueva sesión y división, y dar acceso a herramientas del espacio. Agrupar las acciones menos frecuentes, como renombrar y guardar, en un menú contextual con acceso por teclado.
+- [ ] Mostrar el nombre personalizado o el nombre del proyecto como título. Diferenciar sesiones con nombres iguales mediante su contexto o una numeración estable. La ruta completa estará disponible al enfocar o consultar el título, y se mostrará una sola vez en forma abreviada cuando haya espacio.
+- [ ] Hacer el lateral izquierdo plegable. Agrupar sesiones fijadas, sesiones abiertas y espacios guardados. Dejar Ajustes, Asistente y Consumo en una zona de navegación secundaria.
+- [ ] Usar un lateral derecho contextual para Explorador, Bloques y Búsqueda. Mantener el encabezado, el botón de cierre y el foco coherentes al cambiar de herramienta. Conservar la búsqueda y el estado de lectura cuando se vuelve a un panel durante la misma sesión.
+- [ ] Reducir marcos y líneas repetidas. Mantener la rama y el estado Git cerca del contexto de la sesión y distinguir el foco con una señal que funcione también con temas suaves o de alto contraste.
+- [ ] Definir el comportamiento a ancho reducido. Las acciones prioritarias permanecen a mano y el lateral derecho se puede cerrar con Escape, que devuelve el foco al control que lo abrió. [Patrón de barra de herramientas del W3C](https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/)
 
-**Criterio de cierre.** Desde una ventana con dos sesiones se puede cambiar de sesión, dividir un panel, ubicar un archivo y revisar un bloque. Renombrar, reordenar y restaurar un espacio conserva su comportamiento.
+**Criterio de cierre.** Con dos sesiones de igual nombre y dos paneles, se puede cambiar de sesión, dividir, buscar un archivo y recuperar un espacio guardado usando ratón o teclado.
 
-**Evidencia.** En la ventana nativa de Fedora 42 a 1280 × 800 se verificó el cambio entre dos sesiones, su renombrado y reordenado, la fijación, la división horizontal y el foco. Se abrió la carpeta `docs`, se buscó y previsualizó `informe-weft.md`, se desplegó un bloque y se comprobó el comando copiado en el portapapeles. El espacio guardado recuperó los nombres, el orden, la sesión fijada y la división. La barra mostró la rama de prueba y el paso de árbol limpio a cambios locales.
+## 3. Convertir Temas en una herramienta del terminal
 
-La interfaz usa el directorio que reporta el terminal. El estado Git corresponde al panel enfocado y se actualiza en segundo plano cada cinco segundos. Los cambios internos de los submódulos quedan fuera de ese indicador.
+- [ ] Mantener Temas en Apariencia, con miniatura de salida ANSI, nombre legible y marca del tema aplicado. Mantener la búsqueda y los filtros claro y oscuro, y valorar un filtro para temas personalizados.
+- [ ] Afinar la vista previa en Apariencia. Distinguir la paleta que se está probando de la guardada y recuperar la anterior con «Cancelar».
+- [ ] Separar el tema del terminal de las superficies de la aplicación. Por defecto, la paleta cambia fondo, texto, cursor y ANSI del terminal. La ventana conserva su modo claro u oscuro, incluido el modo del sistema. Incluir una opción explícita para usar el acento del tema en la interfaz.
+- [x] Ampliar el catálogo a 79 paletas integradas. Se incorporaron las 65 variantes de [Heritage Themes](https://github.com/heritage-themes/heritage-themes/tree/a3e6e495e09c6ecce6ed30163fa332c574761b7c), bajo [licencia MIT](../ui/public/heritage-themes-license.txt), y se conservaron los 14 temas de Weft. Los temas nuevos preservan los colores de terminal de origen y adaptan las superficies y los estados de la interfaz al contraste de Weft.
+- [ ] Mantener a mano el tamaño de texto y el editor de temas. Conservar los temas personalizados, las preferencias guardadas y el intercambio TOML. Si una configuración anterior usaba un tema para toda la ventana, conservar su paleta de terminal al actualizar y documentar cómo se elige el nuevo aspecto de la interfaz.
 
-## 3. Ampliar la personalización
+**Criterio de cierre.** En Apariencia se puede filtrar, previsualizar, cancelar y aplicar un tema. Tras reiniciar se recuperan la paleta elegida y la configuración de la ventana. Los colores ANSI se comprueban sobre salida real.
 
-- [x] Organizar los ajustes en Temas, Texto y cursor, Ventana, Paneles y Atajos.
-- [x] Dar acceso directo a la densidad, el tamaño de texto y la visibilidad de los paneles.
-- [x] Añadir un editor de temas para fondo, texto, acento y paleta ANSI, con vista previa y acciones de guardar, cancelar y restablecer.
-- [x] Comprobar que los cambios conviven con el modo del sistema y que la apariencia se puede exportar e importar mediante TOML.
+## 4. Validar la ventana nativa y cerrar la revisión
 
-**Criterio de cierre.** Se puede crear un tema, aplicarlo, reiniciar Weft y recuperar la misma apariencia. Cancelar devuelve los valores guardados. Un TOML con valores inválidos informa el error y conserva la configuración vigente.
+- [ ] Probar tema claro y oscuro a 1× y 2× en Fedora, con la ventana ancha y al mínimo admitido. Verificar contraste, foco visible, navegación por teclado y devolución del foco al cerrar paneles.
+- [ ] Recorrer con sesiones existentes el flujo de dividir el terminal, buscar un archivo, revisar un bloque, cambiar de tema y volver al asistente. Comprobar que el proveedor y sus controles de aprobación siguen operativos.
+- [ ] Probar la actualización desde un TOML anterior, la reapertura de un espacio guardado y la cancelación de una vista previa. Comparar arranque y eco de teclado con la medición de la versión anterior.
+- [ ] Adjuntar capturas nativas y anotar qué se verificó por fase. Ejecutar las comprobaciones del repositorio y revisar los resultados de GitHub cuando se publiquen los cambios.
 
-**Evidencia.** En la ventana nativa se creó y guardó un tema con un fondo personalizado, se reinició Weft y se recuperaron el tema y el explorador abierto. Al probar otro tema y cancelar se recuperó el aspecto guardado. Las pruebas automatizadas verifican el intercambio TOML, el rechazo de colores inválidos y la selección de temas personalizados con el modo del sistema activo.
-
-## 4. Integrar mejor el asistente
-
-- [x] Mostrar el proveedor y el modelo activos en la conversación, con acceso directo a sus ajustes.
-- [x] Añadir una prueba de conexión que indique si el problema es la credencial, el modelo o el servidor, según la respuesta recibida.
-- [x] Dar estados visuales claros a la respuesta en curso, el error, el reintento y las acciones pendientes de aprobación.
-
-**Criterio de cierre.** Desde el asistente se puede revisar la conexión, enviar un mensaje y reconocer el estado de la respuesta. Las órdenes propuestas siguen requiriendo la aprobación configurada y la prueba de conexión no muestra la clave.
-
-**Evidencia.** Se probó la conexión, el intercambio de mensajes y la aprobación en la ventana con un proveedor compatible simulado en localhost. La orden de prueba solo creó el archivo de verificación después de aprobarla. La comprobación consulta `GET /models` con la configuración guardada y clasifica problemas de acceso, disponibilidad del servidor y ausencia del modelo en el catálogo. Los errores de la comprobación usan mensajes propios y omiten el contenido devuelto por el proveedor.
-
-## 5. Validar en la ventana nativa
-
-- [x] Revisar la ventana de Fedora con temas claro y oscuro, escalas normal y HiDPI, y navegación con teclado.
-- [x] Recorrer el flujo de trabajo completo: abrir un proyecto, dividir el terminal, buscar un archivo, cambiar el tema y consultar al asistente.
-- [x] Comparar arranque y respuesta del teclado con la versión anterior. Registrar resultados y corregir regresiones del recorrido.
-
-**Criterio de cierre.** El recorrido funciona en la ventana nativa, los controles siguen siendo legibles y operables en las escalas revisadas, y quedan registradas las comprobaciones de rendimiento.
-
-**Evidencia.** En Fedora 42 con WebKitGTK y un compositor virtual se revisaron los temas Carbon y Paper a 1× (1280 × 800) y 2× (2560 × 1600). Se abrió un proyecto de prueba, se dividió el terminal por teclado, se abrió la vista previa de un archivo encontrado, se cambió el tema y se obtuvo una respuesta del asistente. El recorrido detectó que faltaba registrar en Tauri el emisor de eventos del asistente. Tras corregirlo se repitieron el intercambio de mensajes y la aprobación de una orden.
-
-**Rendimiento.** Se alternaron la compilación de la fase 2 y la del rediseño con el mismo proyecto y tema oscuro. En tres arranques por versión, la mediana desde el lanzamiento hasta el primer prompt visible pasó de 1.523 a 1.204 ms. En 15 pulsaciones por versión, la mediana hasta el eco visible pasó de 45,1 a 33,2 ms. Son mediciones orientativas a escala 1×, con entrada X11 y detección de cambios en pantalla.
-
-## Cómo trabajar el plan
-
-Completar la primera pantalla de la etapa 1 antes de extender el diseño al resto. Para cada etapa, dejar una captura o evidencia del recorrido, anotar qué se verificó y marcar solo las tareas terminadas. Añadir una prueba de comportamiento cuando cambie una interacción o una preferencia persistente.
+**Criterio de cierre.** La interfaz conserva las sesiones y las preferencias existentes, y cambiar de tema en Apariencia permite volver a la misma sesión. Las capturas muestran la dirección aprobada en ambos modos de color y escalas.

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weft · Revisión visual</title>
+<style>
+:root{color-scheme:dark;--chrome:#191c20;--side:#202328;--term:#141619;--line:#353940;--fg:#edf0f4;--muted:#aab3bd;--accent:#b9e99d;--selection:#2d3f30;--error:#ffad99;font:14px/1.5 system-ui,sans-serif}
+:root[data-tone="light"]{color-scheme:light;--chrome:#f0f0eb;--side:#e8e9e1;--term:#fbfaf5;--line:#ced2c7;--fg:#232923;--muted:#4d5b50;--accent:#2e6229;--selection:#dee9d8;--error:#9e3828}
+*{box-sizing:border-box} body{margin:0;background:var(--term);color:var(--fg)}button,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}button:disabled{cursor:default}
+h1,h2,p,pre{margin:0}h1{font-size:15px}h2{font-size:13px}.mono,code,pre{font-family:"IBM Plex Mono","DejaVu Sans Mono",monospace}.muted,small{color:var(--muted)}
+.review{display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--side);border-bottom:1px solid var(--line);padding:12px 28px}.review-controls,.actions,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.review strong{letter-spacing:.02em}.btn,select,summary{border:1px solid var(--line);border-radius:6px;background:var(--chrome);padding:6px 10px;white-space:nowrap}.btn:hover{border-color:var(--muted)}.btn[aria-pressed="true"],.active{background:var(--selection);color:var(--accent);border-color:transparent}.quiet{border-color:transparent}.primary{background:var(--accent);color:var(--term);font-weight:650;border-color:transparent}.status{color:var(--accent)}.failed{color:var(--error)}
+.window{margin:26px auto;width:min(calc(100% - 48px),1350px);border:1px solid var(--line);border-radius:13px;overflow:clip;background:var(--chrome);box-shadow:0 12px 45px #0002}.top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;min-height:49px;border-bottom:1px solid var(--line)}.brand{display:inline-flex;align-items:center;gap:8px;font-weight:700}.mark{font:700 13px monospace;background:var(--accent);color:var(--term);padding:4px 6px;border-radius:5px}.tabs{display:flex;align-items:center;gap:6px;flex:1}.tab{border:0;background:transparent;padding:7px 10px;border-radius:6px;text-align:left;white-space:nowrap}.tab.active{background:var(--selection);color:var(--accent);font-weight:650}.tab small{margin-left:4px}.context{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:45px;padding:7px 12px;border-bottom:1px solid var(--line)}.context code{color:var(--muted);white-space:nowrap}.context .row{gap:14px}
+.body{display:grid;grid-template-columns:auto minmax(0,1fr) auto;min-height:520px}.rail{width:48px;background:var(--side);border-right:1px solid var(--line);padding:8px 5px;display:flex;flex-direction:column;gap:6px}.rail .btn{padding:5px 0}.rail>.btn:last-child,.sessions>.btn:last-child{margin-top:auto}.sessions{width:208px;padding:12px;background:var(--side);border-right:1px solid var(--line);flex-direction:column;gap:7px}.sessions h2{color:var(--muted);margin:4px 3px}.sessions button{text-align:left}.sessions .tab small{display:block;margin:1px 0 0}.variant-b,.sessions{display:none}[data-layout="b"] .variant-a{display:none}[data-layout="b"] .variant-b,[data-layout="b"] .sessions{display:flex}[data-layout="b"] .rail{display:none}
+.panes{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);background:var(--preview-bg,var(--term));color:var(--preview-fg,var(--fg))}.pane{min-width:0}.pane:first-child{border-right:1px solid var(--line)}.pane-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:9px 12px;border-bottom:1px solid var(--line);color:var(--muted);background:var(--chrome)}.pane-focused .pane-head{box-shadow:inset 0 2px var(--accent);color:var(--fg)}.pane-head small{white-space:nowrap}.block{margin:17px 14px;border-block:1px solid var(--line)}.block header{color:var(--fg);display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--chrome);padding:8px 10px}.block pre{padding:10px 0}pre{font-size:12px;overflow:auto;line-height:1.7}.prompt{padding:0 14px;font-size:12px}.pane-side pre{padding:15px 12px}.cursor{display:inline-block;width:.62em;height:1em;background:var(--accent);vertical-align:middle}
+.tools{width:210px;padding:12px;background:var(--side);border-left:1px solid var(--line)}.tools header{display:flex;justify-content:space-between;align-items:center;padding:0 0 10px}.tools ul{list-style:none;margin:0;padding:0}.tools li{padding:5px 7px;border-radius:4px}.tools .indent{padding-left:20px}.footer{display:flex;justify-content:space-between;gap:10px;padding:6px 12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.settings{max-width:880px;margin:auto;padding:24px 22px 42px;min-height:520px}.settings h1{font-size:24px;margin-bottom:15px}.settings .row{justify-content:space-between;margin-bottom:14px}.settings input{border:1px solid var(--line);background:var(--term);color:var(--fg);border-radius:6px;padding:7px 10px;min-width:16rem}.theme-list{display:grid;grid-template-columns:1fr 1fr;gap:8px}.theme-item{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:7px;background:var(--side);padding:7px;text-align:left}.theme-item[aria-pressed="true"]{border-color:var(--accent)}.swatch{display:block;flex:0 0 99px;border-radius:4px;padding:5px 7px;font-size:10px;background:var(--swatch-bg);color:var(--swatch-fg)}.swatch i{display:block;height:3px;margin-top:5px;background:var(--bars);border-radius:2px}.theme-item small{display:block}.settings[hidden],.body[hidden],.context[hidden],.tools[hidden],.rail[hidden],.sessions[hidden],.theme-item[hidden]{display:none}
+@media(max-width:950px){.window{width:calc(100% - 20px);margin:12px auto}.tools{width:160px}.sessions{width:155px}.top,.review{flex-wrap:wrap}}
+@media(max-width:680px){.body{grid-template-columns:auto minmax(0,1fr)}.tools{grid-column:2;width:auto;border-top:1px solid var(--line)}.panes,.theme-list{grid-template-columns:1fr}.pane:first-child{border-right:0}.context{flex-wrap:wrap}.settings input{min-width:0;width:100%}.sessions{width:116px}}
+.rail,.sessions{grid-column:1;grid-row:1}.panes{grid-column:2;grid-row:1}.tools{grid-column:3;grid-row:1}
+[data-layout="combined"] .tools{width:224px}
+.tools-nav,.tool-summary{display:none}
+[data-layout="combined"] .tools-nav{display:flex;gap:4px;margin:0 0 12px;padding:3px;border:1px solid var(--line);border-radius:7px}
+.tools-nav button{flex:1;padding:4px 6px}
+[data-layout="combined"] .tool-summary{display:block;color:var(--muted);padding:0 7px 6px;font-size:12px}
+.tools [hidden]{display:none}
+.tool-block{margin-bottom:8px;border:1px solid var(--line);border-radius:6px;padding:7px;background:var(--chrome)}
+.tool-block small{display:block;margin-top:3px}
+@media(max-width:680px){.tools{grid-column:2;grid-row:2}[data-layout="combined"] .tools{width:auto}}
+</style>
+<div class="review">
+  <strong>Weft · Propuestas de escritorio</strong>
+  <div class="review-controls" aria-label="Controles del prototipo">
+    <button class="btn" data-action="combined">Diseño combinado</button><button class="btn" data-action="a">A · Pestañas arriba</button><button class="btn" data-action="b">B · Sesiones a la izquierda</button>
+    <select aria-label="Apariencia de ventana"><option value="dark">Oscura</option><option value="light">Clara</option></select>
+    <button class="btn" data-action="settings">Apariencia</button>
+  </div>
+</div>
+<main class="window">
+  <header class="top">
+    <span class="brand"><span class="mark" aria-hidden="true">w_</span>Weft</span>
+    <div class="tabs variant-a" aria-label="Sesiones abiertas">
+      <button class="tab active" aria-current="true">Weft <small>· Desarrollo</small></button>
+      <button class="tab">Weft <small>· Pruebas</small></button>
+      <button class="btn quiet" aria-label="Nueva sesión" title="Nueva sesión">＋</button>
+    </div>
+    <div class="tabs variant-b"><h1>Weft · Desarrollo</h1></div>
+    <div class="actions">
+      <button class="btn quiet" data-action="sidebar" aria-label="Mostrar u ocultar sesiones" title="Mostrar u ocultar sesiones">▤</button>
+      <button class="btn quiet">Buscar</button>
+      <button class="btn quiet">Dividir ▾</button>
+      <button class="btn primary variant-b">＋ Sesión</button>
+      <button class="btn quiet" aria-label="Más acciones" title="Más acciones">···</button>
+    </div>
+  </header>
+  <div class="context">
+    <div class="row"><code>~/proyectos/weft</code><small class="mono status">◇ main</small><small>Árbol limpio</small></div>
+    <div class="actions"><button class="btn" data-action="files" aria-pressed="true">Explorador</button><button class="btn quiet" data-action="blocks" aria-pressed="false">Bloques</button></div>
+  </div>
+  <div class="body">
+    <nav class="rail" aria-label="Navegación">
+      <button class="btn quiet" aria-label="Espacios guardados" title="Espacios guardados">▱</button>
+      <button class="btn quiet" aria-label="Asistente" title="Asistente">✦</button>
+      <button class="btn quiet" data-action="settings" aria-label="Apariencia" title="Apariencia">⚙</button>
+    </nav>
+    <nav class="sessions" aria-label="Sesiones y espacios">
+      <h2>Fijadas</h2><button class="tab active" aria-current="true">Weft <small>Desarrollo</small></button>
+      <h2>Abiertas</h2><button class="tab">Weft <small>Pruebas</small></button>
+      <h2>Espacios guardados</h2><button class="tab">▱ Weft local</button>
+      <button class="btn quiet" data-action="settings">⚙ Apariencia</button>
+    </nav>
+    <div class="panes" aria-label="Terminal dividida">
+      <section class="pane pane-focused" aria-label="Panel enfocado">
+        <header class="pane-head"><h2>Terminal</h2><small class="status">● En foco</small></header>
+        <article class="block">
+          <header><code>cargo test -p weft-term</code><small class="status">✓ Salida 0</small></header>
+          <pre>running 3 tests
+test grid_scrolls              ... <span class="status">ok</span>
+test alternate_screen_restores ... <span class="status">ok</span>
+test prompt_marks_block        ... <span class="status">ok</span>
+
+test result: <span class="status">ok</span>. 3 passed; 0 failed</pre>
+        </article>
+        <p class="prompt mono"><span class="status">weft</span> $ <span class="cursor" aria-hidden="true"></span></p>
+      </section>
+      <section class="pane pane-side" aria-label="Panel de revisión">
+        <header class="pane-head"><h2>Revisión</h2><small>zsh</small></header>
+        <pre>weft $ git status --short
+<span class="muted">Árbol limpio</span>
+
+weft $ cargo test -p demo
+<span class="failed">error: package demo not found</span>
+weft $</pre>
+      </section>
+    </div>
+    <aside class="tools" aria-label="Explorador">
+      <header><h2>Explorador</h2><button class="btn quiet" data-action="close-tools" aria-label="Cerrar panel derecho">×</button></header>
+      <div class="tools-nav" role="group" aria-label="Herramientas del panel derecho">
+        <button class="btn quiet" data-action="files" aria-pressed="true">Archivos</button>
+        <button class="btn quiet" data-action="blocks" aria-pressed="false">Bloques</button>
+      </div>
+      <div data-tool="files">
+        <p class="tool-summary">Proyecto Weft</p>
+        <ul class="mono"><li>▾ docs</li><li class="indent active">UI-REDESIGN.md</li><li class="indent">ARCHITECTURE.md</li><li>▸ crates</li><li>▸ ui</li><li>  Cargo.toml</li></ul>
+      </div>
+      <div data-tool="blocks" hidden>
+        <div class="tool-block"><code>cargo test -p weft-term</code><small class="status">✓ Salida 0</small></div>
+        <div class="tool-block"><code>cargo test -p demo</code><small class="failed">⚠ Salida 101</small></div>
+      </div>
+    </aside>
+  </div>
+  <section class="settings" hidden>
+    <h1>Apariencia</h1>
+    <div class="row"><h2>Temas del terminal <small>· 79 integrados</small></h2><input type="search" placeholder="Buscar en esta muestra" aria-label="Buscar temas de la muestra"></div>
+    <div class="theme-list"></div>
+  </section>
+  <footer class="footer"><span>Terminal · <span class="theme-name">Carbon</span></span><span>2 paneles · zsh</span></footer>
+</main>
+<script>
+const root=document.documentElement
+const $=selector=>document.querySelector(selector)
+const samples=[{"name":"weft-dark","label":"Carbon","kind":"dark","surface":"#12151a","panel":"#191e25","text":"#d6d9e0","muted":"#9ba5b5","accent":"#82c3f5","ansi":["#191e25","#ef8a9c","#93d9b0","#e9ca83","#82c3f5","#c3a6ec","#8cd7db","#d6d9e0","#9ba5b5","#ffa9b7","#b1edc7","#f6dda4","#82c3f5","#dfc6fa","#b0edef","#ffffff"]},{"name":"weft-light","label":"Paper","kind":"light","surface":"#f5f6f8","panel":"#e8ebf0","text":"#202733","muted":"#59677b","accent":"#255f99","ansi":["#e8ebf0","#b22f49","#216a49","#805f17","#255f99","#7046a3","#176b76","#586477","#59677b","#a31f3d","#175837","#6e5011","#255f99","#643690","#0d5c67","#202733"]},{"name":"weft-ocean","label":"Ocean","kind":"dark","surface":"#091b26","panel":"#102b39","text":"#e0eff5","muted":"#9cbaca","accent":"#79d1ed","ansi":["#102b39","#ef8a9c","#93d9b0","#e9ca83","#79d1ed","#c3a6ec","#8cd7db","#e0eff5","#9cbaca","#ffa9b7","#b1edc7","#f6dda4","#79d1ed","#dfc6fa","#b0edef","#ffffff"]},{"name":"heritage-mudhif-qasab-light","label":"Mudhif Qasab (Light)","kind":"light","surface":"#f4eedc","panel":"#faf6ea","text":"#463c28","muted":"#665a40","accent":"#7a5600","ansi":["#f0e9d5","#a3201e","#2b6925","#785600","#1f55a8","#8e2a90","#006674","#665c44","#665a40","#a3201e","#2b6925","#785600","#1f55a8","#8e2a90","#006674","#463c28"]},{"name":"heritage-mudhif-qir-dark","label":"Mudhif Qir (Dark)","kind":"dark","surface":"#17140e","panel":"#1f1b14","text":"#c2b596","muted":"#978c72","accent":"#e2b44a","ansi":["#15120d","#f07e6e","#8cc878","#eecc5a","#82aef0","#de8ad0","#6cccd0","#a09478","#978c72","#f07e6e","#8cc878","#eecc5a","#82aef0","#de8ad0","#6cccd0","#c2b596"]},{"name":"heritage-ainu-kaparamip-dark","label":"Ainu Kaparamip (Dark)","kind":"dark","surface":"#141a2d","panel":"#1b2238","text":"#b0b4c0","muted":"#959bb0","accent":"#ee705e","ansi":["#121829","#f78474","#8cc878","#eecc5a","#82aef0","#de8ad0","#6cccd0","#9aa0b6","#959bb0","#f78474","#8cc878","#eecc5a","#82aef0","#de8ad0","#6cccd0","#b0b4c0"]},{"name":"heritage-ainu-attus-light","label":"Ainu Attus (Light)","kind":"light","surface":"#eee6d4","panel":"#f6f1e6","text":"#34384a","muted":"#57575d","accent":"#b0281c","ansi":["#e9e1ce","#a3201e","#2b6925","#795700","#1f55a8","#8e2a90","#006674","#55576a","#57575d","#a3201e","#2b6925","#795700","#1f55a8","#8e2a90","#006674","#34384a"]},{"name":"heritage-aizome-kachi-dark","label":"Aizome Kachi (Dark)","kind":"dark","surface":"#0b1421","panel":"#121c2b","text":"#a3bed6","muted":"#7d8fa2","accent":"#e9f2f7","ansi":["#09121e","#ef766f","#73bb83","#dcba5c","#73a9e1","#cc8bc5","#60bfc4","#788fa7","#7d8fa2","#ef766f","#73bb83","#dcba5c","#73a9e1","#cc8bc5","#60bfc4","#a3bed6"]}]
+const list=$('.theme-list')
+let selection
+function preview(theme){
+  selection=theme
+  const panes=$('.panes')
+  for(const [property,value] of [['bg',theme.surface],['fg',theme.text]])panes.style.setProperty(`--preview-${property}`,value)
+  $('.theme-name').textContent=theme.label
+  for(const [i,item] of Array.from(list.children).entries())item.setAttribute('aria-pressed',String(samples[i]===theme))
+}
+for(const theme of samples){
+  const button=document.createElement('button')
+  button.className='theme-item'
+  button.type='button'
+  button.style.setProperty('--swatch-bg',theme.surface)
+  button.style.setProperty('--swatch-fg',theme.text)
+  button.style.setProperty('--bars',`linear-gradient(90deg,${theme.ansi.slice(1,7).map((color,i)=>`${color} ${i*100/6}% ${(i+1)*100/6}%`).join(',')})`)
+  button.innerHTML='<span class="swatch mono" aria-hidden="true">$ cargo test<i></i></span><span><strong></strong><small></small></span>'
+  button.querySelector('strong').textContent=theme.label
+  button.querySelector('small').textContent=theme.kind==='dark'?'Oscuro':'Claro'
+  button.addEventListener('click',()=>preview(theme))
+  list.append(button)
+}
+$('.settings input').addEventListener('input',event=>{for(const button of list.children)button.hidden=!button.textContent.toLowerCase().includes(event.target.value.toLowerCase())})
+const params=new URLSearchParams(location.search)
+function refresh(layout,tone,settings){
+  const changedTone=root.dataset.tone!==tone
+  root.dataset.layout=layout; root.dataset.tone=tone
+  $('.review select').value=tone
+  for(const key of ['combined','a','b'])$(`.review [data-action="${key}"]`).setAttribute('aria-pressed',String(key===layout))
+  $('.review [data-action="settings"]').setAttribute('aria-pressed',String(settings))
+  $('.settings').hidden=!settings;$('.context').hidden=$('.body').hidden=settings
+  if (!selection || changedTone) {
+    preview(samples.find(theme=>theme.name===(tone==='light'?'weft-light':'weft-dark')))
+    $('.panes').removeAttribute('style')
+  }
+}
+const layouts=['combined','a','b']
+const layout=params.get('layout')
+refresh(layouts.includes(layout)?layout:'combined',params.get('tone')==='light'?'light':'dark',params.has('settings'))
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-action]')
+  if(!button)return
+  const action=button.dataset.action
+  if(layouts.includes(action))refresh(action,root.dataset.tone,false)
+  else if(action==='settings')refresh(root.dataset.layout,root.dataset.tone,$('.settings').hidden)
+  else if(action==='sidebar'){const nav=$(root.dataset.layout==='a'?'.rail':'.sessions');nav.hidden=!nav.hidden}
+  else if(action==='close-tools')showTool(null,true)
+  else if(action==='files'||action==='blocks'){
+    const isOpen=!$('.tools').hidden && !$(`[data-tool="${action}"]`).hidden
+    showTool(isOpen && !button.closest('.tools')?null:action)
+  }
+})
+function showTool(tool,restoreFocus=false){
+  const panel=$('.tools')
+  const previous=panel.querySelector('[data-tool]:not([hidden])')?.dataset.tool ?? 'files'
+  panel.hidden=!tool
+  if(tool){
+    panel.querySelector('h2').textContent=tool==='files'?'Explorador':'Bloques'
+    panel.setAttribute('aria-label',panel.querySelector('h2').textContent)
+    for(const view of panel.querySelectorAll('[data-tool]'))view.hidden=view.dataset.tool!==tool
+  }
+  for(const key of ['files','blocks'])for(const button of document.querySelectorAll(`[data-action="${key}"]`)){
+    button.setAttribute('aria-pressed',String(key===tool))
+  }
+  if(restoreFocus)$(`.context [data-action="${previous}"]`).focus()
+}
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape' && !$('.body').hidden && !$('.tools').hidden)showTool(null,true)
+})
+$('.review select').addEventListener('change',event=>refresh(root.dataset.layout,event.target.value,!$('.settings').hidden))
+</script>
