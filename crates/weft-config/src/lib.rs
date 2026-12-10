@@ -220,6 +220,8 @@ pub struct Desktop {
     pub follow_system_theme: bool,
     /// Window surfaces when system appearance is disabled.
     pub window_palette: WindowPalette,
+    /// Surfaces affected by the selected terminal theme.
+    pub theme_scope: ThemeScope,
     /// Use the selected terminal palette accent on window controls.
     pub use_terminal_accent: bool,
     /// Show the project explorer when the desktop starts.
@@ -243,6 +245,17 @@ pub enum WindowPalette {
     Dark,
     /// Light window surfaces.
     Light,
+}
+
+/// Where the desktop applies the selected theme.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeScope {
+    /// Apply the theme to terminal panels.
+    #[default]
+    Terminal,
+    /// Apply the theme to terminal panels and the surrounding interface.
+    Application,
 }
 
 /// Available terminal cursor shapes.
