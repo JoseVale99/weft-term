@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './i18n.svelte'
   import { themes, ansiNames, createCustomTheme, customPreset, type CustomTheme, type ThemePreset } from './themes'
 
   let { initial, base, reserved, onApply, onCancel }: {
@@ -30,15 +31,15 @@
 
 <dialog use:open oncancel={onCancel} class="m-auto max-h-[90dvh] w-[min(36rem,95vw)] rounded-xl border border-content/20 bg-panel text-content backdrop:bg-black/50">
   <form class="grid gap-4 p-5" onsubmit={apply}>
-    <h2 class="text-lg font-semibold">{initial ? 'Editar tema' : 'Crear tema'}</h2>
-    <label class="grid gap-1">Nombre
+    <h2 class="text-lg font-semibold">{initial ? t("Editar tema") : t("Crear tema")}</h2>
+    <label class="grid gap-1">{t("Nombre")}
       <input class="settings-input" bind:value={draft.name} maxlength="64" required />
     </label>
-    {#if duplicate}<p role="alert" class="text-red-400">Ya existe un tema con ese nombre.</p>{/if}
+    {#if duplicate}<p role="alert" class="text-red-400">{t("Ya existe un tema con ese nombre.")}</p>{/if}
     <div class="grid grid-cols-3 gap-3">
-      <label class="grid gap-1">Fondo <input type="color" bind:value={draft.terminal.background} /></label>
-      <label class="grid gap-1">Texto <input type="color" bind:value={draft.terminal.foreground} /></label>
-      <label class="grid gap-1">Acento <input type="color" bind:value={draft.terminal.cursor} /></label>
+      <label class="grid gap-1">{t("Fondo")} <input type="color" bind:value={draft.terminal.background} /></label>
+      <label class="grid gap-1">{t("Texto")} <input type="color" bind:value={draft.terminal.foreground} /></label>
+      <label class="grid gap-1">{t("Acento")} <input type="color" bind:value={draft.terminal.cursor} /></label>
     </div>
     {#each [{ label: 'ANSI normal', group: draft.normal }, { label: 'ANSI brillante', group: draft.bright }] as row}
       <fieldset>
@@ -50,7 +51,7 @@
         </div>
       </fieldset>
     {/each}
-    <div aria-label="Vista previa del tema" class="rounded-md p-3 font-mono text-xs" style:background={preview.surface} style:color={preview.text}>
+    <div aria-label={t("Vista previa del tema")} class="rounded-md p-3 font-mono text-xs" style:background={preview.surface} style:color={preview.text}>
       <span style:color={preview.accent}>~/weft</span> $ cargo test<br />
       <span style:color={preview.ansi[2]}>test result: ok</span>
       <div class="mt-3 grid grid-cols-8 gap-1" aria-hidden="true">
@@ -58,9 +59,9 @@
       </div>
     </div>
     <footer class="flex flex-wrap justify-end gap-2">
-      <button type="button" class="weft-button" onclick={() => draft = { ...createCustomTheme(draft.name, base), special: { ...draft.special } }}>Restablecer colores</button>
-      <button type="button" class="weft-button" onclick={onCancel}>Cancelar</button>
-      <button class="weft-button weft-button--primary" disabled={!name || duplicate}>Aplicar tema</button>
+      <button type="button" class="weft-button" onclick={() => draft = { ...createCustomTheme(draft.name, base), special: { ...draft.special } }}>{t("Restablecer colores")}</button>
+      <button type="button" class="weft-button" onclick={onCancel}>{t("Cancelar")}</button>
+      <button class="weft-button weft-button--primary" disabled={!name || duplicate}>{t("Aplicar tema")}</button>
     </footer>
   </form>
 </dialog>

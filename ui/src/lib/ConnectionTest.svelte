@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './i18n.svelte'
   import { invoke } from '@tauri-apps/api/core'
 
   let { disabled = false }: { disabled?: boolean } = $props()
@@ -24,7 +25,7 @@
 
 <div class="flex flex-wrap items-center gap-3">
   <button type="button" class="weft-button" disabled={disabled || checking} onclick={check}>
-    {checking ? 'Comprobando conexión…' : 'Probar conexión'}
+    {checking ? t("Comprobando conexión…") : t("Probar conexión")}
   </button>
-  {#if status}<p class={failed ? 'text-red-400' : 'text-accent'} role={failed ? 'alert' : 'status'}>{status}</p>{/if}
+  {#if status}<p class={failed ? 'text-red-400' : 'text-accent'} role={failed ? 'alert' : 'status'}>{t(status)}</p>{/if}
 </div>

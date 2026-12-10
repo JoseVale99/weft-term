@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './i18n.svelte'
   import { shortcutAction, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './appearance'
   import { untrack } from 'svelte'
   import { invoke } from '@tauri-apps/api/core'
@@ -554,21 +555,21 @@
 <svelte:window onpointerdown={event => { if (!clipboardMenu?.contains(event.target as Node)) dismissClipboardMenu() }}
   onkeydown={closeClipboardMenuOnEscape} />
 
-<div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label="Sesión de terminal" onpointerdown={event => { if (!clipboardMenu.contains(event.target as Node)) input?.focus({ preventScroll: true }) }}
+<div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label={t("Sesión de terminal")} onpointerdown={event => { if (!clipboardMenu.contains(event.target as Node)) input?.focus({ preventScroll: true }) }}
   oncontextmenu={openClipboardMenu}>
   <canvas bind:this={canvas} class="block h-full w-full cursor-text touch-none select-none" aria-hidden="true"></canvas>
-  <div bind:this={clipboardMenu} popover="manual" data-terminal-clipboard aria-label="Portapapeles de la terminal"
+  <div bind:this={clipboardMenu} popover="manual" data-terminal-clipboard aria-label={t("Portapapeles de la terminal")}
     class="fixed inset-auto m-0 w-36 rounded-lg border border-content/20 bg-panel p-1 text-content shadow-lg"
     style="left: clamp(0.5rem, var(--clipboard-x, 0px), calc(100vw - 9.5rem)); top: clamp(0.5rem, var(--clipboard-y, 0px), calc(100dvh - 5.5rem))">
     <button bind:this={copyButton} type="button" class="weft-button weft-button--quiet w-full justify-start"
-      disabled={!hasSelection} onclick={() => clipboardAction('copy')}><Copy size={15} aria-hidden="true" /> Copiar</button>
+      disabled={!hasSelection} onclick={() => clipboardAction('copy')}><Copy size={15} aria-hidden="true" /> {t("Copiar")}</button>
     <button bind:this={pasteButton} type="button" class="weft-button weft-button--quiet w-full justify-start"
-      onclick={() => clipboardAction('paste')}><ClipboardPaste size={15} aria-hidden="true" /> Pegar</button>
+      onclick={() => clipboardAction('paste')}><ClipboardPaste size={15} aria-hidden="true" /> {t("Pegar")}</button>
   </div>
   <textarea data-terminal-input
     bind:this={input}
     class="absolute h-[22px] w-[2px] resize-none overflow-hidden border-0 bg-transparent p-0 text-transparent caret-transparent opacity-[0.01] outline-none"
-    aria-label="Entrada del terminal"
+    aria-label={t("Entrada del terminal")}
     aria-describedby={`terminal-help-${id}`}
     autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck={false}
     onfocus={onFocus}
@@ -578,16 +579,16 @@
     oncompositionend={() => { composing = false; queueMicrotask(commitInput) }}
     onpaste={paste}
   ></textarea>
-  <p id={`terminal-help-${id}`} class="sr-only">Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar. Usa clic derecho y Copiar, o pulsa Ctrl / Cmd + Shift + {shortcutKeyLabel(shortcuts.copy)}. Usa clic derecho y Pegar para insertar texto del portapapeles. Ctrl o Cmd más clic abre una dirección web.</p>
-  <pre class="sr-only" aria-label="Contenido del terminal">{screenText}</pre>
+  <p id={`terminal-help-${id}`} class="sr-only">{t("Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar. Usa clic derecho y Copiar, o pulsa Ctrl / Cmd + Shift +")} {t(shortcutKeyLabel(shortcuts.copy))}{t(". Usa clic derecho y Pegar para insertar texto del portapapeles. Ctrl o Cmd más clic abre una dirección web.")}</p>
+  <pre class="sr-only" aria-label={t("Contenido del terminal")}>{screenText}</pre>
   {#if !ready}
-    <p class="absolute bottom-3 left-3 rounded-md bg-black/50 px-2.5 py-1 text-xs text-muted" role="status">Iniciando el shell…</p>
+    <p class="absolute bottom-3 left-3 rounded-md bg-black/50 px-2.5 py-1 text-xs text-muted" role="status">{t("Iniciando el shell…")}</p>
   {/if}
   {#if scrollLabel > 0 || hasSelection}
     <div class="absolute right-3 bottom-3 flex gap-3 rounded-md bg-black/70 px-3 py-1.5 text-xs text-white">
-      {#if hasSelection}<span>Selección · Clic derecho o Ctrl/Cmd + Shift + {shortcutKeyLabel(shortcuts.copy)} para copiar</span>{/if}
-      {#if scrollLabel > 0}<button class="cursor-pointer underline underline-offset-2" onclick={() => returnLive()}>Historial · {scrollLabel} líneas · {shortcutKeyLabel(shortcuts.return_live)} volver</button>{/if}
+      {#if hasSelection}<span>{t("Selección · Clic derecho o Ctrl/Cmd + Shift +")} {t(shortcutKeyLabel(shortcuts.copy))} {t("para copiar")}</span>{/if}
+      {#if scrollLabel > 0}<button class="cursor-pointer underline underline-offset-2" onclick={() => returnLive()}>{t("Historial ·")} {scrollLabel} {t("líneas ·")} {t(shortcutKeyLabel(shortcuts.return_live))} {t("volver")}</button>{/if}
     </div>
   {/if}
-  {#if error}<p class="absolute right-3 bottom-3 left-3 rounded-lg border border-red-400/40 bg-red-950 px-3.5 py-2.5 text-[13px] leading-relaxed break-words text-red-200" role="alert">{error}</p>{/if}
+  {#if error}<p class="absolute right-3 bottom-3 left-3 rounded-lg border border-red-400/40 bg-red-950 px-3.5 py-2.5 text-[13px] leading-relaxed break-words text-red-200" role="alert">{t(error)}</p>{/if}
 </div>
