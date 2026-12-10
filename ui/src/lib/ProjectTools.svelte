@@ -3,7 +3,8 @@
 </script>
 
 <script lang="ts">
-  import { shortcutAction, type Appearance } from './appearance'
+  import { t } from './i18n.svelte'
+  import { shortcutAction, shortcutKeyLabel, type Appearance } from './appearance'
   import { tick } from 'svelte'
   import { projectPanelWidth } from './layout'
   import { invoke } from '@tauri-apps/api/core'
@@ -106,7 +107,7 @@
       directories = []
       directory = ''
       scrollPositions.files = 0
-      clearPreview()
+      if (!drafts[fileKey]) clearPreview()
     }
     const ids = [pane, ...scope.split(',').filter(Boolean).map(Number).filter(id => id !== pane)]
     let live = true
@@ -116,7 +117,7 @@
       if (!result.some(item => item.id === selectedRoot)) {
         selectedRoot = result[0]?.id ?? null
         directory = ''
-        clearPreview()
+        if (!drafts[fileKey]) clearPreview()
       }
     }).catch(reason => { if (live) error = String(reason) })
     return () => { live = false }
@@ -180,6 +181,34 @@
     })
   })
 
+  let afterConfirm = $state<(() => void) | null>(null)
+
+  export function requestClose() {
+    confirmFileChange(() => {
+      clearPreview()
+      onClose()
+    })
+  }
+
+  function confirmFileChange(next: () => void) {
+    if (savingFile || afterConfirm) return
+    if (dirty) afterConfirm = next
+    else next()
+  }
+
+  async function finishFileChange(save: boolean) {
+    if (savingFile || !afterConfirm) return
+    const next = afterConfirm
+    if (save && !await saveFile()) return
+    if (!save) delete drafts[fileKey]
+    afterConfirm = null
+    next()
+  }
+
+  function showConfirmation(dialog: HTMLDialogElement) {
+    dialog.showModal()
+  }
+
   function clearPreview() {
     previewRequest += 1
     file = null
@@ -189,7 +218,11 @@
   }
 
   function openEntry(listing: Listing, entry: Entry) {
-    if (savingFile) return
+    if (file?.directory === listing.root && file.path === entry.path) return
+    confirmFileChange(() => selectEntry(listing, entry))
+  }
+
+  function selectEntry(listing: Listing, entry: Entry) {
     const id = listing.id
     if (entry.directory) {
       selectedRoot = id
@@ -217,7 +250,7 @@
   }
 
   async function saveFile() {
-    if (!file || !dirty || savingFile) return
+    if (!file || !dirty || savingFile) return false
     const opened = file
     const key = fileKey
     const draft = drafts[key]
@@ -231,8 +264,10 @@
       })
       delete drafts[key]
       if (file === opened) file = { ...opened, contents }
+      return true
     } catch (reason) {
       if (file === opened) saveError = String(reason)
+      return false
     } finally {
       savingFile = false
     }
@@ -247,13 +282,13 @@
     if (block.running) return 'En ejecución'
     if (block.interrupted) return 'Interrumpido'
     if (block.exit_code === null) return 'Sin código de salida'
-    return block.exit_code === 0 ? 'Correcto' : `Salida ${block.exit_code}`
+    return block.exit_code === 0 ? 'Correcto' : `${t('Salida')} ${block.exit_code}`
   }
 </script>
 
 {#if open}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The ARIA window splitter is keyboard-operable.) -->
-  <div role="separator" tabindex="0" aria-label="Ancho del panel derecho" aria-controls="project-tools"
+  <div role="separator" tabindex="0" aria-label={t("Ancho del panel derecho")} aria-controls="project-tools"
     aria-orientation="vertical" aria-valuemin={Math.min(panelPercent, showEditor ? 33 : 15)} aria-valuemax={80} aria-valuenow={panelPercent}
     class={['w-1.5 shrink-0 cursor-col-resize touch-none bg-content/10 hover:bg-accent/50 focus-visible:bg-accent', resizing && 'bg-accent/50']}
     onpointerdown={startResize} onpointermove={resize} onlostpointercapture={() => resizing = null} onkeydown={resizeWithKey}>
@@ -261,24 +296,24 @@
 {/if}
 <aside id="project-tools" bind:this={panel} bind:clientWidth={panelWidth} hidden={!open}
   style:width={preferredWidth === null ? undefined : `calc((100% - 6px) * ${projectPanelWidth(preferredWidth, showEditor) / 100})`} data-wide={mode !== 'files'} data-editor={showEditor}
-  aria-label={titles[mode]} class="project-tools min-h-0 shrink-0 border-l border-content/10 bg-panel">
+  aria-label={t(titles[mode])} class="project-tools min-h-0 shrink-0 border-l border-content/10 bg-panel">
   <div class="project-browser flex min-h-0 min-w-0 flex-1 flex-col">
     <header class="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-content/10 px-3">
-      <h2 class="font-medium">{titles[mode]}</h2>
+      <h2 class="font-medium">{t(titles[mode])}</h2>
       <div class="flex gap-1">
-        <button class="weft-button weft-button--icon weft-button--compact" aria-label="Actualizar" title="Actualizar" onclick={() => refresh += 1}><RefreshCw size={15} aria-hidden="true" /></button>
-        {#if !showEditor}<button class="weft-button weft-button--icon weft-button--compact" aria-label="Cerrar herramientas" title="Cerrar herramientas" onclick={onClose}><X size={16} aria-hidden="true" /></button>{/if}
+        <button class="weft-button weft-button--icon weft-button--compact" aria-label={t("Actualizar")} title={t("Actualizar")} onclick={() => refresh += 1}><RefreshCw size={15} aria-hidden="true" /></button>
+        {#if !showEditor}<button class="weft-button weft-button--icon weft-button--compact" aria-label={t("Cerrar herramientas")} title={t("Cerrar herramientas")} onclick={requestClose}><X size={16} aria-hidden="true" /></button>{/if}
       </div>
     </header>
-    <div class="mx-3 mt-3 flex gap-0.5 rounded-md bg-surface p-1" role="group" aria-label="Herramientas del panel derecho">
-      {#each [{ key: 'files', label: 'Archivos' }, { key: 'blocks', label: 'Bloques' }, { key: 'search', label: 'Buscar' }] as const as tool}
+    <div class="mx-3 mt-3 flex gap-0.5 rounded-md bg-surface p-1" role="group" aria-label={t("Herramientas del panel derecho")}>
+      {#each [{ key: 'files', label: t("Archivos") }, { key: 'blocks', label: t("Bloques") }, { key: 'search', label: t("Buscar") }] as const as tool}
         <button class="weft-button weft-button--quiet weft-button--compact min-w-0 flex-1 !px-0.5 !text-[11px]" aria-pressed={mode === tool.key} onclick={() => onMode(tool.key)}><span class="truncate">{tool.label}</span></button>
       {/each}
     </div>
     {#if mode === 'files'}
       <div class="grid gap-2 border-b border-content/10 p-3">
         {#if directories.length > 1}
-          <label class="grid gap-1 text-xs">Carpeta de proyecto
+          <label class="grid gap-1 text-xs">{t("Carpeta de proyecto")}
             <select class="min-w-0 rounded border border-content/15 bg-surface p-1.5" bind:value={selectedRoot}
               onchange={() => { directory = ''; scrollPositions.files = 0; clearPreview() }}>
               {#each directories as item}<option value={item.id}>{item.root}</option>{/each}
@@ -286,8 +321,8 @@
           </label>
         {/if}
         <div class="flex min-w-0 items-center gap-2">
-          <button class="weft-button weft-button--icon weft-button--compact" aria-label="Subir a la carpeta superior" title="Subir a la carpeta superior"
-            disabled={!directory} onclick={() => { directory = directory.replace(/(^|[\\/])[^\\/]+$/, ''); scrollPositions.files = 0; clearPreview() }}><ArrowUp size={15} aria-hidden="true" /></button>
+          <button class="weft-button weft-button--icon weft-button--compact" aria-label={t("Subir a la carpeta superior")} title={t("Subir a la carpeta superior")}
+            disabled={!directory} onclick={() => confirmFileChange(() => { directory = directory.replace(/(^|[\\/])[^\\/]+$/, ''); scrollPositions.files = 0; clearPreview() })}><ArrowUp size={15} aria-hidden="true" /></button>
           <FolderOpen size={16} class="shrink-0 text-accent" aria-hidden="true" />
           <span class="min-w-0 truncate text-xs font-medium" title={directory ? `${available?.root}/${directory}` : available?.root}>{basename(directory || available?.root || '') || available?.root}</span>
         </div>
@@ -297,16 +332,16 @@
         <input type="search" class="w-full rounded-lg border border-content/15 bg-surface px-3 py-2" maxlength="240"
           aria-label={mode === 'search' ? 'Buscar archivos y bloques' : 'Buscar bloques'}
           placeholder={mode === 'search' ? 'Nombres de archivos y bloques…' : 'Comando o salida…'} bind:this={searchField} value={query} oninput={event => queries[mode] = event.currentTarget.value}
-          onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) onClose() }} />
+          onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) requestClose() }} />
       </div>
     {/if}
     <div bind:this={results} onscroll={event => { if (!pending && open) scrollPositions[mode] = event.currentTarget.scrollTop }} class="min-h-0 flex-1 overflow-auto px-3 py-2">
-      {#if error}<p role="alert" class="text-sm break-words text-red-400">{error}</p>{/if}
-      {#if pending}<p role="status" class="text-sm text-muted">Cargando…</p>{/if}
+      {#if error}<p role="alert" class="text-sm break-words text-red-400">{t(error)}</p>{/if}
+      {#if pending}<p role="status" class="text-sm text-muted">{t("Cargando…")}</p>{/if}
       {#if mode !== 'blocks'}
         {#each listings as listing (listing.id)}
           {#if mode === 'search' && listing.entries.length}
-            <h3 class="truncate font-medium" title={listing.root}>Archivos · {listing.root}</h3>
+            <h3 class="truncate font-medium" title={listing.root}>{t("Archivos ·")} {listing.root}</h3>
           {/if}
           {#each listing.entries as entry (entry.path)}
             <button aria-current={file?.root === listing.id && file?.path === entry.path ? 'true' : undefined}
@@ -318,84 +353,103 @@
               {#if entry.directory}<ChevronRight size={13} class="shrink-0 text-muted" aria-hidden="true" />{/if}
             </button>
           {/each}
-          {#if listing.limited}<p class="text-xs text-muted">Se alcanzó el límite de resultados de esta carpeta.</p>{/if}
+          {#if listing.limited}<p class="text-xs text-muted">{t("Se alcanzó el límite de resultados de esta carpeta.")}</p>{/if}
         {/each}
       {/if}
-      {#if mode === 'search' && blocks.length}<h3 class="font-medium">Bloques</h3>{/if}
+      {#if mode === 'search' && blocks.length}<h3 class="font-medium">{t("Bloques")}</h3>{/if}
       {#each blocks as block (`${block.pane}:${block.id}`)}
         <details class="rounded-md border border-content/10 bg-surface">
           <summary class="cursor-pointer px-3 py-2 break-words">
-            <span class="font-mono text-xs">{block.command || 'Comando sin nombre'}</span>
-            <span class={['block text-xs', block.interrupted || block.exit_code ? 'text-red-400' : block.exit_code === 0 ? 'text-accent' : 'text-muted']}>{status(block)}</span>
+            <span class="font-mono text-xs">{block.command || t("Comando sin nombre")}</span>
+            <span class={['block text-xs', block.interrupted || block.exit_code ? 'text-red-400' : block.exit_code === 0 ? 'text-accent' : 'text-muted']}>{t(status(block))}</span>
           </summary>
           <div class="grid gap-2 border-t border-content/10 p-2">
             {#if block.cwd}<p class="font-mono text-xs break-words text-muted">{block.cwd}</p>{/if}
             {#if block.output}<pre class="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap break-words">{block.output}</pre>{/if}
             <div class="flex flex-wrap gap-2 text-xs">
-              {#if block.command}<button class="weft-button weft-button--compact" onclick={() => copy(block.command)}>Copiar comando</button>{/if}
-              {#if block.output}<button class="weft-button weft-button--compact" onclick={() => copy(block.output)}>Copiar salida</button>{/if}
-              <button class="weft-button weft-button--compact" onclick={() => onPane(block.pane)}>Ir al panel</button>
+              {#if block.command}<button class="weft-button weft-button--compact" onclick={() => copy(block.command)}>{t("Copiar comando")}</button>{/if}
+              {#if block.output}<button class="weft-button weft-button--compact" onclick={() => copy(block.output)}>{t("Copiar salida")}</button>{/if}
+              <button class="weft-button weft-button--compact" onclick={() => onPane(block.pane)}>{t("Ir al panel")}</button>
             </div>
           </div>
         </details>
       {/each}
       {#if !pending && !error && !blocks.length && !listings.some(listing => listing.entries.length)}
-        {#if mode === 'files'}<p class="text-sm text-muted">Carpeta vacía.</p>
-        {:else if query.trim()}<p class="text-sm text-muted">Sin coincidencias.</p>
-        {:else if mode === 'blocks'}<p class="text-sm text-muted">Los comandos aparecen aquí cuando el shell emite marcadores de integración.</p>{/if}
+        {#if mode === 'files'}<p class="text-sm text-muted">{t("Carpeta vacía.")}</p>
+        {:else if query.trim()}<p class="text-sm text-muted">{t("Sin coincidencias.")}</p>
+        {:else if mode === 'blocks'}<p class="text-sm text-muted">{t("Los comandos aparecen aquí cuando el shell emite marcadores de integración.")}</p>{/if}
       {/if}
     </div>
   </div>
   {#if showEditor && file}
-    <section aria-label="Visor de archivos" class="flex min-h-0 min-w-0 flex-col border-l border-content/10 bg-surface">
+    <section aria-label={t("Visor de archivos")} class="flex min-h-0 min-w-0 flex-col border-l border-content/10 bg-surface">
       <header class="flex min-h-11 shrink-0 items-stretch justify-between gap-1 border-b border-content/10 bg-panel pr-2">
         <div class="flex min-w-0 items-center gap-2 border-t-2 border-t-accent bg-surface px-3">
           <FileCode size={16} class="shrink-0 text-accent" aria-hidden="true" />
           <h3 class="min-w-0 truncate text-xs font-semibold" title={file.path}>{basename(file.path)}</h3>
-          {#if dirty}<span class="shrink-0 text-accent" aria-label="Cambios sin guardar">●</span>{/if}
-          <button class="weft-button weft-button--icon weft-button--compact" disabled={savingFile} aria-label="Cerrar archivo" title="Cerrar archivo"
-            onclick={clearPreview}><X size={14} aria-hidden="true" /></button>
+          {#if dirty}<span class="shrink-0 text-accent" aria-label={t("Cambios sin guardar")}>●</span>{/if}
+          <button class="weft-button weft-button--icon weft-button--compact" disabled={savingFile} aria-label={t("Cerrar archivo")} title={`${t("Cerrar archivo")} (Ctrl/Cmd + ${t(shortcutKeyLabel(shortcuts.close_file))})`}
+            onclick={() => confirmFileChange(clearPreview)}><X size={14} aria-hidden="true" /></button>
         </div>
         <div class="flex shrink-0 items-center gap-1">
-          <button class="weft-button weft-button--primary weft-button--compact" disabled={!dirty || savingFile} onclick={saveFile}>
-            Guardar
+          <button class="weft-button weft-button--primary weft-button--compact" title={`${t("Guardar")} (Ctrl/Cmd + ${t(shortcutKeyLabel(shortcuts.save_file))})`} disabled={!dirty || savingFile} onclick={saveFile}>
+            {t("Guardar")}
           </button>
-          <button class="weft-button weft-button--icon weft-button--compact" aria-label="Copiar archivo" title="Copiar archivo"
+          <button class="weft-button weft-button--icon weft-button--compact" aria-label={t("Copiar archivo")} title={t("Copiar archivo")}
             disabled={file.contents === null} onclick={() => { if (file?.contents != null) void copy(editorText) }}><Copy size={15} aria-hidden="true" /></button>
-          <button class="weft-button weft-button--icon weft-button--compact" aria-label="Cerrar herramientas" title="Cerrar herramientas"
-            onclick={onClose}><X size={16} aria-hidden="true" /></button>
+          <button class="weft-button weft-button--icon weft-button--compact" aria-label={t("Cerrar herramientas")} title={t("Cerrar herramientas")}
+            onclick={requestClose}><X size={16} aria-hidden="true" /></button>
         </div>
       </header>
       {#if file.path !== basename(file.path)}
         <div class="truncate border-b border-content/10 px-4 py-2 text-xs text-muted" title={file.path}>{file.path.split(/[\\/]/).join(' / ')}</div>
       {/if}
-      {#if fileError}<p role="alert" class="p-4 text-sm break-words text-red-400">{fileError}</p>
+      {#if fileError}<p role="alert" class="p-4 text-sm break-words text-red-400">{t(fileError)}</p>
       {:else if file.contents !== null}
-        {#if saveError}<p role="alert" class="px-4 py-2 text-sm text-red-400">{saveError}</p>{/if}
+        {#if saveError}<p role="alert" class="px-4 py-2 text-sm text-red-400">{t(saveError)}</p>{/if}
         {#key fileKey}
           <div class="flex min-h-0 flex-1 overflow-hidden font-mono text-[13px] leading-6">
             <div class="shrink-0 overflow-hidden border-r border-content/10 bg-panel" aria-hidden="true">
               <pre class="px-3 py-3 text-right text-muted select-none" style:transform={`translateY(-${editorScroll}px)`}>{fileLines.map((_, i) => i + 1).join('\n')}</pre>
             </div>
-            <textarea aria-label="Contenido del archivo" class="min-w-0 flex-1 resize-none overflow-auto bg-surface px-4 py-3 font-mono text-[13px] leading-6 outline-accent"
+            <textarea aria-label={t("Contenido del archivo")} class="min-w-0 flex-1 resize-none overflow-auto bg-surface px-4 py-3 font-mono text-[13px] leading-6 outline-accent"
               wrap="off" spellcheck={false} autocapitalize="off" autocomplete="off" style:tab-size={4}
               value={editorText} readonly={savingFile}
               oninput={event => editFile(event.currentTarget.value)}
               onscroll={event => editorScroll = event.currentTarget.scrollTop}
               onkeydown={event => {
-                if (shortcutAction(event, shortcuts) === 'save_file') {
+                const action = shortcutAction(event, shortcuts)
+                if (action === 'save_file') {
                   event.preventDefault()
                   void saveFile()
+                } else if (action === 'close_file') {
+                  event.preventDefault()
+                  confirmFileChange(clearPreview)
                 }
               }}></textarea>
           </div>
         {/key}
         <footer class="flex shrink-0 items-center justify-between gap-2 border-t border-content/10 bg-panel px-3 py-1.5 text-xs text-muted">
-          <span aria-live="polite">{savingFile ? 'Guardando…' : dirty ? 'Cambios sin guardar' : 'Guardado'}</span>
-          {#if dirty}<button class="weft-button weft-button--quiet weft-button--compact ml-auto" disabled={savingFile} onclick={() => { delete drafts[fileKey]; saveError = '' }}>Descartar cambios</button>{/if}
-          <span class="tabular-nums">{fileLines.length} {fileLines.length === 1 ? 'línea' : 'líneas'}</span>
+          <span aria-live="polite">{savingFile ? t("Guardando…") : dirty ? t("Cambios sin guardar") : t("Guardado")}</span>
+          {#if dirty}<button class="weft-button weft-button--quiet weft-button--compact ml-auto" disabled={savingFile} onclick={() => { delete drafts[fileKey]; saveError = '' }}>{t("Descartar cambios")}</button>{/if}
+          <span class="tabular-nums">{fileLines.length} {fileLines.length === 1 ? t("línea") : t("líneas")}</span>
         </footer>
-      {:else}<p role="status" class="p-4 text-sm text-muted">Cargando archivo…</p>{/if}
+      {:else}<p role="status" class="p-4 text-sm text-muted">{t("Cargando archivo…")}</p>{/if}
     </section>
   {/if}
 </aside>
+
+
+{#if afterConfirm && file}
+  <dialog use:showConfirmation oncancel={event => { event.preventDefault(); if (!savingFile) afterConfirm = null }}
+    class="m-auto w-[min(28rem,92vw)] rounded-xl border border-content/15 bg-panel p-5 text-content backdrop:bg-black/50" aria-labelledby="file-confirm-title">
+    <h2 id="file-confirm-title" class="text-lg font-semibold">{t("¿Guardar cambios?")}</h2>
+    <p class="mt-2 break-all text-muted">{basename(file.path)}</p>
+    {#if saveError}<p role="alert" class="mt-2 text-red-400">{t(saveError)}</p>{/if}
+    <div class="mt-5 flex flex-wrap justify-end gap-2">
+      <button class="weft-button" disabled={savingFile} onclick={() => afterConfirm = null}>{t("Cancelar")}</button>
+      <button class="weft-button weft-button--quiet" disabled={savingFile} onclick={() => void finishFileChange(false)}>{t("No guardar")}</button>
+      <button class="weft-button weft-button--primary" disabled={savingFile} onclick={() => void finishFileChange(true)}>{t("Guardar")}</button>
+    </div>
+  </dialog>
+{/if}

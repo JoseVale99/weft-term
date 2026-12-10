@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './i18n.svelte'
   import type { Snippet } from 'svelte'
   import { splitRatio, type Layout } from './layout'
   import PaneTree from './PaneTree.svelte'
@@ -51,7 +52,7 @@
     style:grid-template-columns={stacked ? 'minmax(0, 1fr)' : tracks}>
     <PaneTree layout={split.first} {pane} update={first => update({ Split: { ...split, first } })} />
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The ARIA window splitter is keyboard-operable.) -->
-    <div role="separator" tabindex="0" aria-label="Tamaño de los paneles"
+    <div role="separator" tabindex="0" aria-label={t("Tamaño de los paneles")}
       aria-orientation={stacked ? 'horizontal' : 'vertical'}
       aria-valuemin={10} aria-valuemax={90} aria-valuenow={split.ratio}
       class={['touch-none bg-content/10 hover:bg-accent/50 focus-visible:bg-accent', stacked ? 'cursor-row-resize' : 'cursor-col-resize']}

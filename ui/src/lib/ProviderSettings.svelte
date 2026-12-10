@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './i18n.svelte'
   import { onMount } from 'svelte'
   import { invoke } from '@tauri-apps/api/core'
   import { KeyRound } from '@lucide/svelte'
@@ -58,36 +59,36 @@
 </script>
 
 <section class="mx-auto w-full max-w-4xl overflow-auto px-6 py-8 lg:px-12">
-  <h1 class="text-3xl font-semibold tracking-tight">Proveedor de IA</h1>
-  <p class="mt-2 text-muted">Elige el servicio y el modelo que usa el asistente.</p>
+  <h1 class="text-3xl font-semibold tracking-tight">{t("Proveedor de IA")}</h1>
+  <p class="mt-2 text-muted">{t("Elige el servicio y el modelo que usa el asistente.")}</p>
   <form class="settings-card mt-7" onsubmit={event => { event.preventDefault(); void save() }}>
     <fieldset disabled={!ready || busy} class="grid gap-5 disabled:opacity-60">
-      <legend class="mb-4 flex items-center gap-2 font-semibold"><KeyRound size={17} aria-hidden="true" /> Conexión</legend>
+      <legend class="mb-4 flex items-center gap-2 font-semibold"><KeyRound size={17} aria-hidden="true" /> {t("Conexión")}</legend>
       <div class="grid gap-5 sm:grid-cols-2">
-        <label class="grid gap-2">Proveedor
+        <label class="grid gap-2">{t("Proveedor")}
           <select class="settings-input" bind:value={provider} onchange={() => { baseUrl = ''; model = ''; key = ''; keyPresent = false }}>
             {#if !selected}<option value={provider}>{provider}</option>{/if}
             {#each providers as option}<option value={option.id}>{option.name}</option>{/each}
           </select>
         </label>
-        <label class="grid gap-2">Identificador de modelo
+        <label class="grid gap-2">{t("Identificador de modelo")}
           <input class="settings-input" bind:value={model} required spellcheck="false" />
         </label>
       </div>
-      <label class="grid gap-2">URL base de Chat Completions
+      <label class="grid gap-2">{t("URL base de Chat Completions")}
         <input class="settings-input font-mono" type="url" bind:value={baseUrl} oninput={() => keyPresent = false} required={provider === 'custom'} placeholder={selected?.endpoint ?? ''} spellcheck="false" />
       </label>
-      <label class="grid gap-2">Clave API
+      <label class="grid gap-2">{t("Clave API")}
         <input class="settings-input" type="password" bind:value={key} autocomplete="off" placeholder={keyPresent ? 'Clave disponible' : 'Introduce tu clave'} />
       </label>
-      <p class="text-xs leading-relaxed text-muted">La clave introducida aquí dura hasta cerrar Weft. Para conservarla entre sesiones, usa una variable de entorno del proveedor o WEFT_API_KEY.</p>
+      <p class="text-xs leading-relaxed text-muted">{t("La clave introducida aquí dura hasta cerrar Weft. Para conservarla entre sesiones, usa una variable de entorno del proveedor o WEFT_API_KEY.")}</p>
       <div class="flex flex-wrap items-center gap-3">
-        <button class="weft-button weft-button--primary">Guardar conexión</button>
-        {#if keyPresent}<button type="button" class="weft-button weft-button--quiet" onclick={() => void save(true)}>Quitar clave de sesión</button>{/if}
+        <button class="weft-button weft-button--primary">{t("Guardar conexión")}</button>
+        {#if keyPresent}<button type="button" class="weft-button weft-button--quiet" onclick={() => void save(true)}>{t("Quitar clave de sesión")}</button>{/if}
       </div>
     </fieldset>
-    {#if !desktop}<p class="mt-4 text-muted">Abre Weft en Tauri para guardar la conexión.</p>{/if}
-    {#if error}<p class="mt-4 text-red-400" role="alert">{error}</p>{/if}
-    {#if status}<p class="mt-4 text-accent" role="status">{status}</p>{/if}
+    {#if !desktop}<p class="mt-4 text-muted">{t("Abre Weft en Tauri para guardar la conexión.")}</p>{/if}
+    {#if error}<p class="mt-4 text-red-400" role="alert">{t(error)}</p>{/if}
+    {#if status}<p class="mt-4 text-accent" role="status">{t(status)}</p>{/if}
   </form>
 </section>

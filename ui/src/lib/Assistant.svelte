@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './i18n.svelte'
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import { listen, type UnlistenFn } from '@tauri-apps/api/event'
   import { untrack } from 'svelte'
@@ -141,17 +142,17 @@
   const roleLabel = (role: string) => (role === 'user' ? 'Tú' : role === 'tool' ? 'Herramienta' : 'Weft')
 </script>
 
-<section class="mx-auto flex h-full w-full max-w-3xl flex-col px-8 py-6" aria-label="Asistente">
+<section class="mx-auto flex h-full w-full max-w-3xl flex-col px-8 py-6" aria-label={t("Asistente")}>
   <header class="grid gap-3 border-b border-content/10 pb-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="flex items-center gap-2 text-lg font-semibold"><Bot size={18} aria-hidden="true" />Asistente</h1>
+        <h1 class="flex items-center gap-2 text-lg font-semibold"><Bot size={18} aria-hidden="true" />{t("Asistente")}</h1>
         <p class="text-xs text-muted">
           {#if connection?.model}{connection.provider ?? 'openai'} · <code>{connection.model}</code>
-          {:else}Modelo sin configurar{/if}
+          {:else}{t("Modelo sin configurar")}{/if}
         </p>
       </div>
-      <button class="weft-button" onclick={onSettings}>Configurar proveedor</button>
+      <button class="weft-button" onclick={onSettings}>{t("Configurar proveedor")}</button>
     </div>
     {#if visible}<ConnectionTest disabled={!ready || !connection?.model || conversation.busy} />{/if}
   </header>
@@ -167,7 +168,7 @@
           </span>
           <div class="min-w-0 max-w-[80%]">
             <header class="mb-1 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-muted">
-              {roleLabel(message.role)}
+              {t(roleLabel(message.role))}
             </header>
             <p class={['whitespace-pre-wrap rounded-xl px-3 py-2 leading-relaxed', message.role === 'user' ? 'bg-accent/10' : 'bg-content/5']}>{message.text}</p>
           </div>
@@ -180,38 +181,38 @@
         </article>
       {/if}
       {#if conversation.busy}
-        <p class="ml-10 w-fit rounded-md bg-accent/10 px-3 py-1 text-xs text-accent" role="status">{conversation.streaming ? 'Escribiendo…' : 'Esperando al proveedor…'}</p>
+        <p class="ml-10 w-fit rounded-md bg-accent/10 px-3 py-1 text-xs text-accent" role="status">{conversation.streaming ? 'Escribiendo…' : t("Esperando al proveedor…")}</p>
       {/if}
       {#if conversation.proposal}
         <div class="ml-10 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
-          <p class="text-xs font-medium uppercase tracking-wider text-amber-500">Orden pendiente de aprobación</p>
+          <p class="text-xs font-medium uppercase tracking-wider text-amber-500">{t("Orden pendiente de aprobación")}</p>
           {#if conversation.proposal.reason}
             <p class="mt-1 text-xs text-muted">{conversation.proposal.reason}</p>
           {/if}
           <code class="mt-2 block rounded-lg bg-surface px-3 py-2 font-mono text-sm">{conversation.proposal.command}</code>
           <p class="mt-2 text-xs text-muted">
-            {terminal === null ? 'No hay terminal activa: aprueba y ejecútala tú.' : 'Se ejecutará en la terminal activa.'}
+            {terminal === null ? t("No hay terminal activa: aprueba y ejecútala tú.") : t("Se ejecutará en la terminal activa.")}
           </p>
           <div class="mt-3 flex gap-2">
-            <button class="weft-button weft-button--primary" onclick={() => decide(true)}>Aprobar</button>
-            <button class="weft-button weft-button--quiet" onclick={() => decide(false)}>Rechazar</button>
+            <button class="weft-button weft-button--primary" onclick={() => decide(true)}>{t("Aprobar")}</button>
+            <button class="weft-button weft-button--quiet" onclick={() => decide(false)}>{t("Rechazar")}</button>
           </div>
         </div>
       {/if}
       {#if conversation.error}
-        <p class="flex items-center gap-2 rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2 text-red-400" role="alert"><CircleAlert size={15} aria-hidden="true" />{conversation.error}</p>
+        <p class="flex items-center gap-2 rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2 text-red-400" role="alert"><CircleAlert size={15} aria-hidden="true" />{t(conversation.error)}</p>
       {/if}
       {#if conversation.requests.length > 0}
         <details class="ml-10 text-xs text-muted">
-          <summary class="cursor-pointer select-none">Solicitudes de esta conversación</summary>
+          <summary class="cursor-pointer select-none">{t("Solicitudes de esta conversación")}</summary>
           <ul class="mt-2 space-y-1">
             {#each conversation.requests as request}
               <li class="flex flex-wrap gap-x-3 rounded-lg bg-content/5 px-2 py-1">
                 <span>{request.model}</span>
-                <span>entrada {formatTokens(request.input_tokens)}</span>
-                <span>salida {formatTokens(request.output_tokens)}</span>
+                <span>{t("entrada")} {formatTokens(request.input_tokens)}</span>
+                <span>{t("salida")} {formatTokens(request.output_tokens)}</span>
                 <span>{request.latency_ms} ms</span>
-                <span>coste {formatMicroUsd(request.cost_micro_usd)}</span>
+                <span>{t("coste")} {formatMicroUsd(request.cost_micro_usd)}</span>
               </li>
             {/each}
           </ul>
@@ -219,14 +220,14 @@
       {/if}
     </div>
   </div>
-  {#if error}<p class="pb-2 text-xs text-red-400" role="alert">{error}</p>{/if}
+  {#if error}<p class="pb-2 text-xs text-red-400" role="alert">{t(error)}</p>{/if}
   <form class="flex items-end gap-2 border-t border-content/10 pt-4" onsubmit={send}>
     <textarea
       class="max-h-40 min-h-11 flex-1 resize-y rounded-xl border border-content/15 bg-panel px-3 py-2 text-sm outline-accent placeholder:text-muted"
       placeholder={conversation.busy ? 'Espera la respuesta…' : 'Pregunta sobre el proyecto…'}
       bind:value={prompt}
       rows="1"
-      aria-label="Mensaje para el asistente"
+      aria-label={t("Mensaje para el asistente")}
       onkeydown={event => {
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault()
@@ -235,12 +236,12 @@
       }}
     ></textarea>
     {#if conversation.busy}
-      <button type="button" class="weft-button" onclick={cancel}>Detener</button>
+      <button type="button" class="weft-button" onclick={cancel}>{t("Detener")}</button>
     {:else}
-      <button class="weft-button weft-button--primary" disabled={!ready || !prompt.trim() || !!conversation.proposal}>Enviar</button>
+      <button class="weft-button weft-button--primary" disabled={!ready || !prompt.trim() || !!conversation.proposal}>{t("Enviar")}</button>
     {/if}
     {#if !conversation.busy && !conversation.proposal && !!(conversation.error || error) && turnId !== null}
-      <button type="button" class="weft-button" onclick={retry}>Reintentar</button>
+      <button type="button" class="weft-button" onclick={retry}>{t("Reintentar")}</button>
     {/if}
   </form>
 </section>
