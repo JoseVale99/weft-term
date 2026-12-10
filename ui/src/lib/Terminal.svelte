@@ -210,6 +210,7 @@
     let desiredSize: { cols: number; rows: number } | null = null
     let appliedSize = ''
     let resizing = false
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined
     let width = 0
     let height = 0
     if (snapshot?.id !== target) {
@@ -346,7 +347,7 @@
       if (resizing) return
       resizing = true
       try {
-        while (active && desiredSize) {
+        while (active && desiredSize && resizeTimer === undefined) {
           const next = desiredSize
           desiredSize = null
           const key = `${next.cols}:${next.rows}`
@@ -375,7 +376,17 @@
         cols: Math.max(2, Math.min(300, Math.floor((width - padding * 2) / cellWidth))),
         rows: Math.max(1, Math.min(160, Math.floor((height - padding * 2) / lineHeight))),
       }
-      void applyResize()
+      clearTimeout(resizeTimer)
+      if (!appliedSize && !resizing) {
+        resizeTimer = undefined
+        void applyResize()
+      } else {
+        // Repaint immediately, but send only the settled size to the PTY.
+        resizeTimer = setTimeout(() => {
+          resizeTimer = undefined
+          void applyResize()
+        }, 80)
+      }
       draw()
     }
 
@@ -513,6 +524,7 @@
       canvas.removeEventListener('pointercancel', pointerup)
       canvas.removeEventListener('wheel', wheel)
       if (timer) clearTimeout(timer)
+      clearTimeout(resizeTimer)
       observer.disconnect()
       window.removeEventListener('resize', measure)
       field?.removeEventListener('focus', draw)

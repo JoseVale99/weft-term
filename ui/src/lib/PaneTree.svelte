@@ -57,6 +57,8 @@
       class={['touch-none bg-content/10 hover:bg-accent/50 focus-visible:bg-accent', stacked ? 'cursor-row-resize' : 'cursor-col-resize']}
       onpointerdown={event => {
         if (event.button !== 0) return
+        event.preventDefault()
+        event.currentTarget.focus({ preventScroll: true })
         dragging = event.pointerId
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
