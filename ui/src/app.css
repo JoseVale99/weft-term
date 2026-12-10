@@ -108,3 +108,32 @@
 .workbench-tool:disabled {
   opacity: .4;
 }
+
+.workbench .weft-mark { width: 1.65rem; height: 1.65rem; border-radius: .35rem; }
+.workbench-context { background: var(--weft-surface); }
+.session-tab { min-height: 2rem; color: var(--weft-muted); }
+.session-tab:hover, .sidebar-action:hover { background: color-mix(in srgb, var(--weft-text) 7%, transparent); }
+.session-tab-active, .tool-switch[aria-pressed="true"], .sidebar-action[aria-current="page"] {
+  background: color-mix(in srgb, var(--weft-accent) 15%, var(--weft-panel));
+  color: var(--weft-accent);
+}
+.sidebar-expanded { width: min(13rem, 33vw); }
+.sidebar-action {
+  display: flex; align-items: center; gap: .55rem; min-height: 2.25rem;
+  padding: .4rem .65rem; border-radius: .35rem; text-align: left;
+}
+.sidebar-action svg { flex: none; }
+.workbench-menu { position: relative; flex: none; }
+.workbench-menu summary { cursor: pointer; list-style: none; }
+.workbench-menu summary::-webkit-details-marker { display: none; }
+.workbench-menu-items {
+  position: absolute; inset-inline-end: 0; top: calc(100% + .25rem); z-index: 30;
+  min-width: 12rem; border: 1px solid color-mix(in srgb, var(--weft-text) 24%, transparent);
+  border-radius: .5rem; background: var(--weft-panel); padding: .3rem; box-shadow: 0 8px 24px #0004;
+}
+.workbench-menu-items button { display: block; width: 100%; text-align: left; border-radius: .25rem; padding: .45rem .6rem; }
+.workbench-menu-items button:hover { background: color-mix(in srgb, var(--weft-text) 8%, transparent); }
+.workbench-menu-items button:disabled { opacity: .5; }
+.terminal-frame { border-radius: 0; background: var(--weft-terminal); }
+.terminal-frame-focused > div:first-child { box-shadow: inset 0 2px var(--weft-accent); }
+.project-tools:not([hidden]) { display: flex; }

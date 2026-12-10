@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { invoke } from '@tauri-apps/api/core'
   import { ArrowUp, FileText, Folder, RefreshCw, X } from '@lucide/svelte'
 
@@ -11,8 +12,8 @@
     exit_code: number | null; running: boolean; interrupted: boolean
   }
 
-  let { mode, focused, roots, focusRequest, onClose, onPane, onMode }: {
-    mode: Mode; focused: number; roots: number[]; focusRequest: number
+  let { mode, open, focused, roots, focusRequest, onClose, onPane, onMode }: {
+    mode: Mode; open: boolean; focused: number; roots: number[]; focusRequest: number
     onClose: () => void; onPane: (id: number) => void; onMode: (mode: Mode) => void
   } = $props()
 
@@ -20,7 +21,11 @@
   let directories = $state<Root[]>([])
   let selectedRoot = $state<number | null>(null)
   let directory = $state('')
-  let query = $state('')
+  let queries = $state({ blocks: '', search: '' })
+  const query = $derived(mode === 'files' ? '' : queries[mode])
+  let results = $state<HTMLDivElement>()
+  const scrollPositions = { files: 0, blocks: 0, search: 0 }
+  let lastFocusRequest = -1
   let searchField = $state<HTMLInputElement>()
   let blocks = $state<Block[]>([])
   let listings = $state<Listing[]>([])
@@ -36,10 +41,13 @@
   const basename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
 
   $effect(() => {
-    if (mode !== 'files' && focusRequest >= 0) searchField?.focus()
+    if (!open || focusRequest === lastFocusRequest) return
+    lastFocusRequest = focusRequest
+    if (mode !== 'files') void tick().then(() => { if (open) searchField?.focus() })
   })
 
   $effect(() => {
+    if (!open) return
     const ids = scope.split(',').filter(Boolean).map(Number)
     let live = true
     invoke<Root[]>('project_roots', { ids }).then(result => {
@@ -55,6 +63,7 @@
   })
 
   $effect(() => {
+    if (!open) return
     const currentMode = mode
     const search = query.trim()
     const pane = focused
@@ -102,6 +111,15 @@
     }
   })
 
+  $effect(() => {
+    const target = results
+    const shownMode = mode
+    if (!open || pending || !target) return
+    void tick().then(() => {
+      if (open && mode === shownMode) target.scrollTop = scrollPositions[shownMode]
+    })
+  })
+
   function openEntry(id: number, entry: Entry) {
     if (entry.directory) {
       selectedRoot = id
@@ -131,7 +149,7 @@
   }
 </script>
 
-<aside data-wide={mode !== 'files' || file !== null} aria-label={titles[mode]} class="flex w-64 shrink-0 data-[wide=true]:w-80 flex-col border-l border-content/10 bg-panel max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:max-w-full">
+<aside id="project-tools" hidden={!open} data-wide={mode !== 'files' || file !== null} aria-label={titles[mode]} class="project-tools w-60 shrink-0 data-[wide=true]:w-72 flex-col border-l border-content/10 bg-panel max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-10 max-lg:max-w-full">
   <header class="flex items-center justify-between gap-2 border-b border-content/10 p-3">
     <h2 class="font-medium">{titles[mode]}</h2>
     <div class="flex gap-1">
@@ -139,6 +157,11 @@
       <button class="rounded p-1.5 hover:bg-content/10" aria-label="Cerrar herramientas" onclick={onClose}><X size={16} aria-hidden="true" /></button>
     </div>
   </header>
+  <div class="mx-3 mt-3 flex gap-1 rounded-lg border border-content/15 bg-surface p-1" role="group" aria-label="Herramientas del panel derecho">
+    {#each [{ key: 'files', label: 'Archivos' }, { key: 'blocks', label: 'Bloques' }, { key: 'search', label: 'Buscar' }] as const as tool}
+      <button class="tool-switch flex-1 rounded px-2 py-1.5 text-xs" aria-pressed={mode === tool.key} onclick={() => onMode(tool.key)}>{tool.label}</button>
+    {/each}
+  </div>
   {#if mode === 'files'}
     <div class="grid gap-2 border-b border-content/10 p-3">
       {#if directories.length > 1}
@@ -159,11 +182,11 @@
     <div class="p-3">
       <input type="search" class="w-full rounded-lg border border-content/15 bg-surface px-3 py-2" maxlength="240"
         aria-label={mode === 'search' ? 'Buscar archivos y bloques' : 'Buscar bloques'}
-        placeholder={mode === 'search' ? 'Nombres de archivos y bloques…' : 'Comando o salida…'} bind:this={searchField} bind:value={query}
+        placeholder={mode === 'search' ? 'Nombres de archivos y bloques…' : 'Comando o salida…'} bind:this={searchField} value={query} oninput={event => queries[mode] = event.currentTarget.value}
         onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) onClose() }} />
     </div>
   {/if}
-  <div class="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+  <div bind:this={results} onscroll={event => { if (!pending && open) scrollPositions[mode] = event.currentTarget.scrollTop }} class="min-h-0 flex-1 space-y-3 overflow-auto p-3">
     {#if error}<p role="alert" class="text-sm break-words text-red-400">{error}</p>{/if}
     {#if pending}<p role="status" class="text-sm text-muted">Cargando…</p>{/if}
     {#if file}

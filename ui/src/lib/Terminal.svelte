@@ -13,6 +13,7 @@
     themeName = 'weft-dark',
     customTheme,
     background = '#12151a',
+    cursorColor,
     foreground = '#d6d9e0',
     focused = true,
     focusRequest = 0,
@@ -29,6 +30,7 @@
     themeName?: string
     customTheme?: ThemePreset
     background?: string
+    cursorColor?: string
     foreground?: string
     focused?: boolean
     focusRequest?: number
@@ -153,6 +155,7 @@
     const { padding, height: heightRatio } = spacing[density]
     const defaultBackground = background
     const defaultForeground = foreground
+    const caretColor = cursorColor ?? foreground
     if (!container || !canvas) return
     const context = canvas.getContext('2d')
     if (!context) { error = 'No se pudo iniciar el render del terminal.'; return }
@@ -259,7 +262,7 @@
       if (selection && selectionStart !== selectionEnd) {
         const firstRow = Math.min(selection.anchor.row, selection.focus.row)
         const lastRow = Math.min(view.lines.length - 1, Math.max(selection.anchor.row, selection.focus.row))
-        context.fillStyle = defaultForeground
+        context.fillStyle = caretColor
         context.globalAlpha = 0.25
         for (let row = firstRow; row <= lastRow; row++) {
           const cells = view.lines[row]
@@ -278,7 +281,7 @@
       if (snapshot && snapshot.cursor.visible && !snapshot.exited && scrollOffset === 0 && selectionStart === selectionEnd) {
         const x = padding + snapshot.cursor.x * cellWidth
         const y = padding + snapshot.cursor.y * lineHeight
-        context.fillStyle = defaultForeground
+        context.fillStyle = caretColor
         context.globalAlpha = document.activeElement === input ? 0.8 : 0.35
         if (cursorShape === 'bar') context.fillRect(x, y, 2, lineHeight)
         else if (cursorShape === 'block') {
@@ -474,7 +477,7 @@
 
 <div bind:this={container} class="relative h-full w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label="Sesión de terminal" onpointerdown={() => input?.focus({ preventScroll: true })}>
   <canvas bind:this={canvas} class="block h-full w-full cursor-text touch-none select-none" aria-hidden="true"></canvas>
-  <textarea
+  <textarea data-terminal-input
     bind:this={input}
     class="absolute h-[22px] w-[2px] resize-none overflow-hidden border-0 bg-transparent p-0 text-transparent caret-transparent opacity-[0.01] outline-none"
     aria-label="Entrada del terminal"
