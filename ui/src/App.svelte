@@ -185,6 +185,7 @@
     const reopen = command && event.shiftKey && event.altKey && event.code === 'KeyT'
     const settings = command && !event.shiftKey && !event.altKey && event.code === 'Comma'
     if (event.key === 'Escape' && event.target instanceof HTMLElement) {
+      if (event.target.closest('[data-terminal-copy]')) return
       const menu = event.target.closest<HTMLDetailsElement>('.workbench-menu[open]')
       if (menu) {
         event.preventDefault()
