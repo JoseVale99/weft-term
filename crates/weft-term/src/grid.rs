@@ -103,6 +103,7 @@ impl Pen {
 #[derive(Clone, Debug)]
 struct Screen {
     cells: Vec<Cell>,
+    wraps: Vec<usize>,
     cursor: Cursor,
 }
 
@@ -110,9 +111,16 @@ impl Screen {
     fn new(cols: usize, rows: usize) -> Self {
         Self {
             cells: vec![Cell::default(); cols.max(1) * rows.max(1)],
+            wraps: vec![0; rows],
             cursor: Cursor::default(),
         }
     }
+}
+
+#[derive(Debug)]
+struct HistoryRow {
+    cells: Vec<Cell>,
+    wrap: usize,
 }
 
 /// Mutable terminal screen plus scrollback.
@@ -123,7 +131,7 @@ pub struct Grid {
     main: Screen,
     alt: Screen,
     alt_active: bool,
-    scrollback: VecDeque<Vec<Cell>>,
+    scrollback: VecDeque<HistoryRow>,
     scroll_top: usize,
     scroll_bottom: usize,
     pub pen: Pen,
@@ -179,7 +187,7 @@ impl Grid {
     }
 
     pub fn scrollback(&self) -> impl DoubleEndedIterator<Item = &[Cell]> {
-        self.scrollback.iter().map(Vec::as_slice)
+        self.scrollback.iter().map(|row| row.cells.as_slice())
     }
 
     fn screen(&self) -> &Screen {
@@ -233,7 +241,7 @@ impl Grid {
         let first = history - offset;
         let line = first + y;
         if line < history {
-            return &self.scrollback[line];
+            return &self.scrollback[line].cells;
         }
         self.row(line - history)
     }
@@ -266,10 +274,9 @@ impl Grid {
         if cols == self.cols && rows == self.rows {
             return;
         }
-        let old = std::mem::replace(self, Grid::new(cols, rows));
-        // Keep the scrollback and both screens, cropping or padding them.
-        self.scrollback = old.scrollback;
-        self.main = Self::resized(&old.main, old.cols, old.rows, cols, rows);
+        let mut old = std::mem::replace(self, Grid::new(cols, rows));
+        (self.main, self.scrollback) = old.reflow_main(cols, rows);
+        // Full-screen applications own the alternate screen and repaint on resize.
         self.alt = Self::resized(&old.alt, old.cols, old.rows, cols, rows);
         self.alt_active = old.alt_active;
         self.pen = old.pen;
@@ -278,9 +285,148 @@ impl Grid {
         self.insert_mode = old.insert_mode;
         self.title = old.title;
         self.saved = old.saved;
-        self.saved_cursor = old.saved_cursor;
+        self.saved_cursor = if old.alt_active {
+            self.main.cursor
+        } else {
+            old.saved_cursor
+        };
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
+    }
+
+    fn reflow_main(&mut self, cols: usize, rows: usize) -> (Screen, VecDeque<HistoryRow>) {
+        let cursor = self.main.cursor;
+        let last = self
+            .main
+            .cells
+            .chunks_exact(self.cols)
+            .rposition(|row| row.iter().any(|cell| *cell != Cell::default()))
+            .unwrap_or(0)
+            .max(cursor.y);
+
+        // Reflow the visible screen, its continuation in history and enough
+        // recent history to fill any newly available rows.
+        let mut hard_lines = rows.saturating_sub(self.rows);
+        let prepend = self
+            .scrollback
+            .iter()
+            .rev()
+            .take_while(|row| {
+                if row.wrap != 0 {
+                    return true;
+                }
+                let include = hard_lines > 0;
+                hard_lines = hard_lines.saturating_sub(1);
+                include
+            })
+            .count();
+        let prefix = self.scrollback.split_off(self.scrollback.len() - prepend);
+        let visible = self
+            .main
+            .cells
+            .chunks_exact(self.cols)
+            .take(last + 1)
+            .zip(self.main.wraps.iter().copied());
+        let preceding = prefix.iter().map(|row| (row.cells.as_slice(), row.wrap));
+        let mut reflowed = Vec::new();
+        let mut logical = Vec::new();
+        let mut cursor_offset = None;
+        let mut next_cursor = Cursor::default();
+        for (index, (cells, wrap)) in preceding.chain(visible).enumerate() {
+            let at_cursor = index == cursor.y + prefix.len();
+            let cursor_end = cursor.x + usize::from(cursor.pending_wrap);
+            let used = if wrap != 0 {
+                wrap
+            } else {
+                cells
+                    .iter()
+                    .rposition(|cell| *cell != Cell::default())
+                    .map_or(0, |x| x + 1)
+            };
+            if at_cursor {
+                cursor_offset = Some(logical.len() + cursor_end);
+            }
+            logical.extend_from_slice(
+                &cells[..used
+                    .max(if at_cursor { cursor_end } else { 0 })
+                    .min(cells.len())],
+            );
+            if wrap == 0 {
+                Self::pack_line(
+                    &logical,
+                    cols,
+                    cursor_offset.take(),
+                    &mut reflowed,
+                    &mut next_cursor,
+                );
+                logical.clear();
+            }
+        }
+        if !logical.is_empty() {
+            Self::pack_line(
+                &logical,
+                cols,
+                cursor_offset,
+                &mut reflowed,
+                &mut next_cursor,
+            );
+        }
+        let start = reflowed.len().saturating_sub(rows).min(next_cursor.y);
+        self.scrollback.extend(reflowed.drain(..start));
+        while self.scrollback.len() > SCROLLBACK_LIMIT {
+            self.scrollback.pop_front();
+        }
+        let mut screen = Screen::new(cols, rows);
+        for (y, row) in reflowed.into_iter().take(rows).enumerate() {
+            screen.cells[y * cols..y * cols + row.cells.len()].copy_from_slice(&row.cells);
+            screen.wraps[y] = row.wrap;
+        }
+        screen.cursor = Cursor {
+            y: next_cursor.y - start,
+            ..next_cursor
+        };
+        (screen, std::mem::take(&mut self.scrollback))
+    }
+
+    fn pack_line(
+        line: &[Cell],
+        cols: usize,
+        cursor: Option<usize>,
+        output: &mut Vec<HistoryRow>,
+        position: &mut Cursor,
+    ) {
+        let mut start = 0;
+        loop {
+            let mut end = (start + cols).min(line.len());
+            if cols > 1 && end < line.len() && line[end].wide == Wide::Trailing {
+                end -= 1;
+            }
+            let mut cells = line[start..end].to_vec();
+            if cols == 1 {
+                for cell in &mut cells {
+                    cell.wide = Wide::No;
+                }
+            }
+            let last = end == line.len();
+            if let Some(cursor) =
+                cursor.filter(|cursor| *cursor >= start && (*cursor < end || last))
+            {
+                let x = cursor - start;
+                *position = Cursor {
+                    x: x.min(cols - 1),
+                    y: output.len(),
+                    pending_wrap: x == cols,
+                };
+            }
+            output.push(HistoryRow {
+                wrap: if last { 0 } else { cells.len() },
+                cells,
+            });
+            if last {
+                break;
+            }
+            start = end;
+        }
     }
 
     fn resized(
@@ -323,13 +469,14 @@ impl Grid {
         }
         if self.screen().cursor.pending_wrap && self.auto_wrap {
             self.screen_mut().cursor.pending_wrap = false;
-            self.linefeed();
-            self.carriage_return();
+            self.soft_wrap(self.cols);
         }
         if width == 2 && self.screen().cursor.x + 2 > self.cols {
             if self.auto_wrap {
-                self.linefeed();
-                self.carriage_return();
+                if self.cols < 2 {
+                    return;
+                }
+                self.soft_wrap(self.screen().cursor.x.max(1));
             } else {
                 return;
             }
@@ -408,7 +555,20 @@ impl Grid {
         self.carriage_return();
     }
 
+    fn soft_wrap(&mut self, used: usize) {
+        let y = self.screen().cursor.y;
+        self.screen_mut().wraps[y] = used;
+        self.advance_line();
+        self.carriage_return();
+    }
+
     pub fn linefeed(&mut self) {
+        let y = self.screen().cursor.y;
+        self.screen_mut().wraps[y] = 0;
+        self.advance_line();
+    }
+
+    fn advance_line(&mut self) {
         let mut cursor = self.screen().cursor;
         cursor.pending_wrap = false;
         if cursor.y == self.scroll_bottom {
@@ -554,7 +714,10 @@ impl Grid {
         let full = top == 0 && bottom + 1 == self.rows && !self.alt_active;
         if full {
             let line = self.screen().cells[0..cols].to_vec();
-            self.scrollback.push_back(line);
+            self.scrollback.push_back(HistoryRow {
+                cells: line,
+                wrap: self.screen().wraps[0],
+            });
             while self.scrollback.len() > SCROLLBACK_LIMIT {
                 self.scrollback.pop_front();
             }
@@ -563,6 +726,8 @@ impl Grid {
         let end = (bottom + 1) * cols;
         let screen = self.screen_mut();
         screen.cells.copy_within(start..end, top * cols);
+        screen.wraps.copy_within(top + 1..bottom + 1, top);
+        screen.wraps[bottom] = 0;
         for cell in &mut screen.cells[bottom * cols..(bottom + 1) * cols] {
             *cell = Cell::default();
         }
@@ -578,6 +743,8 @@ impl Grid {
             let start = top * cols;
             let end = bottom * cols;
             screen.cells.copy_within(start..end, (top + 1) * cols);
+            screen.wraps.copy_within(top..bottom, top + 1);
+            screen.wraps[top] = 0;
             for cell in &mut screen.cells[top * cols..(top + 1) * cols] {
                 *cell = Cell::default();
             }
@@ -687,12 +854,17 @@ impl Grid {
             0 => {
                 let start = y * cols + x;
                 screen.cells[start..].fill(blank);
+                screen.wraps[y..].fill(0);
             }
             1 => {
                 let end = (y * cols + x + 1).min(rows * cols);
                 screen.cells[..end].fill(blank);
+                screen.wraps[..y].fill(0);
             }
-            _ => screen.cells.fill(blank),
+            _ => {
+                screen.cells.fill(blank);
+                screen.wraps.fill(0);
+            }
         }
     }
 
@@ -712,6 +884,7 @@ impl Grid {
         let end = start + cols;
         match mode {
             0 => {
+                screen.wraps[y] = 0;
                 for cell in &mut screen.cells[start + x..end] {
                     *cell = blank;
                 }
@@ -722,6 +895,7 @@ impl Grid {
                 }
             }
             _ => {
+                screen.wraps[y] = 0;
                 for cell in &mut screen.cells[start..end] {
                     *cell = blank;
                 }

@@ -439,15 +439,14 @@ impl DesktopSessions {
     pub fn resize(&self, id: u64, cols: usize, rows: usize) -> Result<(), String> {
         dimensions(cols, rows)?;
         let session = self.session(id)?;
-        {
-            let process = lock(&session.process)?;
-            process
-                .as_ref()
-                .ok_or("session is closed")?
-                .resize(cols, rows)
-                .map_err(|error| error.to_string())?;
-        }
+        let process = lock(&session.process)?;
         let mut screen = lock(&session.screen)?;
+        // Keep output prompted by SIGWINCH out of the grid until its dimensions match.
+        process
+            .as_ref()
+            .ok_or("session is closed")?
+            .resize(cols, rows)
+            .map_err(|error| error.to_string())?;
         if screen.terminal.grid.cols() != cols || screen.terminal.grid.rows() != rows {
             screen.terminal.resize(cols, rows);
             screen.revision = screen.revision.saturating_add(1);
