@@ -76,12 +76,15 @@ mod tests {
     #[test]
     fn catalog_has_unique_names_and_valid_complete_palettes() {
         let themes = catalog();
-        assert!(themes.len() >= 12);
+        assert!(themes.len() >= 40);
         let names: std::collections::BTreeSet<_> = themes.iter().map(|theme| &theme.name).collect();
         assert_eq!(themes.len(), names.len());
         assert!(names.iter().any(|name| name.as_str() == "weft-dark"));
         assert_eq!(resolve("unknown").name, "weft-dark");
         assert_eq!(resolve("weft-light").background, [245, 246, 248]);
+        let imported = resolve("heritage-mudhif-qir-dark");
+        assert_eq!(imported.background, [23, 20, 14]);
+        assert_eq!(imported.ansi[1], [240, 126, 110]);
     }
 
     #[test]
