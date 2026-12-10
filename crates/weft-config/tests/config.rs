@@ -153,6 +153,8 @@ fn saving_and_loading_round_trips_every_field() {
         },
         desktop: weft_config::Desktop {
             follow_system_theme: true,
+            window_palette: weft_config::WindowPalette::Light,
+            use_terminal_accent: true,
             show_explorer: true,
             font_family: "DejaVu Sans Mono".into(),
             cursor: weft_config::Cursor::Bar,
