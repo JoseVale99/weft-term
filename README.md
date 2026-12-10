@@ -24,27 +24,33 @@ and agent tools.
 
 ## Features
 
-- **Terminal workspace** — Open, rename, pin, and reorder tabs. Resize splits,
-  save a workspace, or restore a recently closed tab. Copy and paste with the
-  mouse or open a printed web address with Ctrl/Cmd-click.
-- **Files and editor** — Follow the active terminal’s working directory, browse
-  and search project files, and edit text in a resizable panel next to the shell.
-- **Command blocks** — Search commands and output, inspect exit status, and
-  copy either the command or its output. Blocks use semantic markers from the
-  shell integration for bash, zsh, and fish.
-- **Appearance and shortcuts** — Apply light, dark, and custom themes across
-  the app. Adjust fonts, cursor style, and keyboard shortcuts. The integrated
-  title bar respects supported desktop button layouts.
-- **Assistant and usage** — Connect an OpenAI-compatible provider for streamed
-  responses and workspace-aware tools. Proposed commands require approval.
-  Review token usage and estimated costs from the app.
+### Terminal and files
+
+- Arrange terminals in tabs and resizable splits. Save a workspace to come back
+  to it later.
+- Copy and paste with the mouse. Ctrl/Cmd-click a printed URL to open it in
+  your browser.
+- Browse the active terminal’s working directory and edit text files beside
+  the shell.
+
+### Command blocks and assistant
+
+- Find past commands, check how they exited, and copy their output. Command
+  blocks use shell integration for bash, zsh, and fish.
+- Connect an OpenAI-compatible provider if you want an assistant in the
+  workspace. You approve proposed commands before they run. Weft also shows
+  token usage and estimated costs.
+
+### Appearance
+
+- Choose a light or dark theme, or make your own. Change the font, cursor, and
+  keyboard shortcuts in Settings.
+- The title bar follows the button layout of supported desktops.
 
 ## Screenshots
 
-The desktop above shows a Git workspace with stacked terminals and the file
-editor. The capture below shows the Appearance page with the Paper theme
-applied to the entire window. Both are from the current Linux desktop build
-using a sample project.
+Both screenshots were taken on Linux using a sample project. The first shows
+the terminal and editor in Carbon. Below is the theme gallery in Paper.
 
 ![Weft Appearance settings in the Paper theme with the theme gallery and right-hand settings navigation](docs/screenshots/weft-appearance.png)
 
