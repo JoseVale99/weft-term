@@ -47,6 +47,15 @@ and agent tools.
   keyboard shortcuts in Settings.
 - The title bar follows the button layout of supported desktops.
 
+In **Settings → Appearance → Terminal customization**, choose your system
+shell prompt or the Weft prompt. Choose which details Weft displays and set
+its input symbol. You can also turn on file and folder icons for interactive
+`ls`, `ls -la`, and `ll`. Save your changes and open a new terminal. Bash,
+Zsh, Fish, and PowerShell are supported. On Windows, Weft uses PowerShell
+for these features when no specific shell is configured.
+
+Under **Settings → Appearance → Tabs**, use the sidebar for vertical tabs or move the close button to the left of each tab.
+
 ## Screenshots
 
 Both screenshots were taken on Linux using a sample project. The first shows
