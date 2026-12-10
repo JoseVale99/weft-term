@@ -530,9 +530,9 @@
   <div bind:this={clipboardMenu} popover="manual" data-terminal-clipboard aria-label="Portapapeles de la terminal"
     class="fixed inset-auto m-0 w-36 rounded-lg border border-content/20 bg-panel p-1 text-content shadow-lg"
     style="left: clamp(0.5rem, var(--clipboard-x, 0px), calc(100vw - 9.5rem)); top: clamp(0.5rem, var(--clipboard-y, 0px), calc(100dvh - 5.5rem))">
-    <button bind:this={copyButton} type="button" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm enabled:hover:bg-content/10 focus-visible:outline-accent disabled:opacity-40"
+    <button bind:this={copyButton} type="button" class="weft-button weft-button--quiet w-full justify-start"
       disabled={!hasSelection} onclick={() => clipboardAction('copy')}><Copy size={15} aria-hidden="true" /> Copiar</button>
-    <button bind:this={pasteButton} type="button" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-content/10 focus-visible:outline-accent"
+    <button bind:this={pasteButton} type="button" class="weft-button weft-button--quiet w-full justify-start"
       onclick={() => clipboardAction('paste')}><ClipboardPaste size={15} aria-hidden="true" /> Pegar</button>
   </div>
   <textarea data-terminal-input
