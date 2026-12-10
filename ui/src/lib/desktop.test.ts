@@ -1,3 +1,4 @@
+import { translate } from './messages.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { encodeTerminalKey, encodeTerminalPaste, terminalLinkAt, type TerminalKey } from './desktop.ts'
@@ -158,4 +159,11 @@ test('local server addresses open from their cells including wrapped and bracket
   assert.equal(terminalLinkAt([line('http://localhost:99999')], [0], { row: 0, column: 8 }), undefined)
   assert.equal(terminalLinkAt([line('file:///etc/hosts')], [0], { row: 0, column: 8 }), undefined)
   assert.equal(terminalLinkAt([line('http://localhost:5173  ')], [0], { row: 0, column: 21 }), undefined)
+})
+
+test('editor alerts follow the app language and retain native error details', () => {
+  assert.equal(translate('es', '¿Guardar cambios?'), '¿Guardar cambios?')
+  assert.equal(translate('en', '¿Guardar cambios?'), 'Save changes?')
+  assert.equal(translate('en', 'No se pudo pegar: clipboard unavailable'), 'Could not paste: clipboard unavailable')
+  assert.equal(translate('en', 'permission denied'), 'permission denied')
 })
