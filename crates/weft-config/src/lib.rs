@@ -300,6 +300,36 @@ pub struct Shortcuts {
     pub next_pane: String,
     /// Find files and command blocks in the workspace.
     pub search: String,
+    /// Reopen the last closed tab.
+    pub reopen_tab: String,
+    /// Close the focused split pane.
+    pub close_pane: String,
+    /// Rename the active tab.
+    pub rename_tab: String,
+    /// Toggle the file explorer.
+    pub toggle_explorer: String,
+    /// Toggle the command blocks panel.
+    pub toggle_blocks: String,
+    /// Toggle the session sidebar.
+    pub toggle_sessions: String,
+    /// Save a workspace.
+    pub save_workspace: String,
+    /// Open settings.
+    pub settings: String,
+    /// Save an edited file.
+    pub save_file: String,
+    /// Copy the terminal selection.
+    pub copy: String,
+    /// Paste into the terminal.
+    pub paste: String,
+    /// Scroll back one terminal page.
+    pub scroll_up: String,
+    /// Scroll forward one terminal page.
+    pub scroll_down: String,
+    /// Return to live terminal output.
+    pub return_live: String,
+    /// Clear terminal selection.
+    pub clear_selection: String,
 }
 
 impl Default for Shortcuts {
@@ -311,6 +341,21 @@ impl Default for Shortcuts {
             split_down: "ArrowDown".into(),
             next_pane: "ArrowLeft".into(),
             search: "KeyF".into(),
+            reopen_tab: "KeyT".into(),
+            close_pane: "KeyW".into(),
+            rename_tab: "KeyR".into(),
+            toggle_explorer: "KeyE".into(),
+            toggle_blocks: "KeyB".into(),
+            toggle_sessions: "KeyL".into(),
+            save_workspace: "KeyS".into(),
+            settings: "Comma".into(),
+            save_file: "KeyS".into(),
+            copy: "KeyC".into(),
+            paste: "KeyV".into(),
+            scroll_up: "PageUp".into(),
+            scroll_down: "PageDown".into(),
+            return_live: "End".into(),
+            clear_selection: "Escape".into(),
         }
     }
 }
@@ -323,25 +368,69 @@ impl Desktop {
                 reason: "must have at most 80 printable characters".into(),
             });
         }
-        let mut used = std::collections::BTreeSet::new();
-        for code in [
-            &self.shortcuts.new_tab,
-            &self.shortcuts.close_tab,
-            &self.shortcuts.split_right,
-            &self.shortcuts.split_down,
-            &self.shortcuts.next_pane,
-            &self.shortcuts.search,
-        ] {
-            let valid = matches!(code.as_bytes(), [b'K', b'e', b'y', b'A'..=b'Z'])
-                || matches!(
-                    code.as_str(),
-                    "ArrowLeft" | "ArrowRight" | "ArrowDown" | "ArrowUp"
-                );
-            if !valid || matches!(code.as_str(), "KeyC" | "KeyV") || !used.insert(code) {
-                return Err(Error::Invalid {
-                    field: "desktop.shortcuts",
-                    reason: format!("invalid, reserved or duplicate key {code}"),
-                });
+        let s = &self.shortcuts;
+        let groups: &[(&[&String], &[&str], bool)] = &[
+            (
+                &[
+                    &s.new_tab,
+                    &s.close_tab,
+                    &s.split_right,
+                    &s.split_down,
+                    &s.next_pane,
+                    &s.search,
+                    &s.copy,
+                    &s.paste,
+                ],
+                &["ArrowLeft", "ArrowDown", "ArrowUp", "ArrowRight"],
+                true,
+            ),
+            (
+                &[
+                    &s.reopen_tab,
+                    &s.close_pane,
+                    &s.rename_tab,
+                    &s.toggle_explorer,
+                    &s.toggle_blocks,
+                    &s.toggle_sessions,
+                    &s.save_workspace,
+                ],
+                &["ArrowLeft", "ArrowDown", "ArrowUp", "ArrowRight"],
+                true,
+            ),
+            (
+                &[&s.settings, &s.save_file],
+                &["Comma", "Period", "Semicolon", "KeyS", "F2", "F4"],
+                false,
+            ),
+            (
+                &[&s.scroll_up, &s.scroll_down],
+                &[
+                    "PageUp",
+                    "PageDown",
+                    "ArrowLeft",
+                    "ArrowDown",
+                    "ArrowUp",
+                    "ArrowRight",
+                ],
+                false,
+            ),
+            (
+                &[&s.return_live, &s.clear_selection],
+                &["End", "Home", "Escape", "Insert"],
+                false,
+            ),
+        ];
+        for &(bindings, keys, letters) in groups {
+            let mut used = std::collections::BTreeSet::new();
+            for code in bindings {
+                let valid = keys.contains(&code.as_str())
+                    || (letters && matches!(code.as_bytes(), [b'K', b'e', b'y', b'A'..=b'Z']));
+                if !valid || !used.insert(code) {
+                    return Err(Error::Invalid {
+                        field: "desktop.shortcuts",
+                        reason: format!("invalid or duplicate key {code}"),
+                    });
+                }
             }
         }
         Ok(())
