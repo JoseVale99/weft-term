@@ -193,6 +193,7 @@ impl Screen {
 }
 
 struct RunningSession {
+    shell: String,
     process: Mutex<Option<Session>>,
     project_root: PathBuf,
     screen: Mutex<Screen>,
@@ -246,9 +247,17 @@ struct Registry {
 #[derive(Default)]
 pub struct DesktopSessions {
     registry: Mutex<Registry>,
+    integration: Option<crate::shell::ShellIntegration>,
 }
 
 impl DesktopSessions {
+    pub fn new(config: PathBuf) -> Self {
+        Self {
+            registry: Mutex::default(),
+            integration: Some(crate::shell::ShellIntegration::new(config)),
+        }
+    }
+
     pub fn create(&self, cols: usize, rows: usize) -> Result<u64, String> {
         self.create_in(cols, rows, None, None)
     }
@@ -283,14 +292,27 @@ impl DesktopSessions {
         shell: Option<&str>,
         root: Option<PathBuf>,
     ) -> Result<u64, String> {
-        let configured = platform::shell();
+        let preferences = self
+            .integration
+            .as_ref()
+            .map(crate::shell::ShellIntegration::preferences)
+            .transpose()?
+            .unwrap_or_default();
+        let icons = preferences.listing_icons;
+        let configured = platform::shell(icons || preferences.terminal_context);
         let shell = shell.unwrap_or(&configured);
         if shell.trim().is_empty() || shell.chars().any(char::is_control) {
             return Err(
                 "shell executable must be non-empty and contain no control characters".to_owned(),
             );
         }
-        self.start_program(shell, &[], cols, rows, directory, root)
+        let startup = match &self.integration {
+            Some(integration) if icons || preferences.terminal_context => {
+                integration.startup(shell, &preferences)?
+            }
+            _ => crate::shell::Startup::default(),
+        };
+        self.start_program(shell, startup, cols, rows, directory, root)
     }
 
     #[cfg(all(test, unix))]
@@ -301,13 +323,23 @@ impl DesktopSessions {
         cols: usize,
         rows: usize,
     ) -> Result<u64, String> {
-        self.start_program(program, args, cols, rows, None, None)
+        self.start_program(
+            program,
+            crate::shell::Startup {
+                args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                ..Default::default()
+            },
+            cols,
+            rows,
+            None,
+            None,
+        )
     }
 
     fn start_program(
         &self,
         program: &str,
-        args: &[&str],
+        startup: crate::shell::Startup,
         cols: usize,
         rows: usize,
         directory: Option<&Path>,
@@ -336,9 +368,16 @@ impl DesktopSessions {
                 .to_string_lossy()
                 .into_owned(),
         );
-        let process =
-            Session::spawn_stamped_in(program, args, cols, rows, &[], directory.as_deref())
-                .map_err(|error| format!("could not start shell: {error}"))?;
+        let args: Vec<_> = startup.args.iter().map(String::as_str).collect();
+        let process = Session::spawn_stamped_in(
+            program,
+            &args,
+            cols,
+            rows,
+            &startup.env,
+            directory.as_deref(),
+        )
+        .map_err(|error| format!("could not start shell: {error}"))?;
         let mut reader = process
             .try_clone_master()
             .map_err(|error| error.to_string())?;
@@ -349,6 +388,11 @@ impl DesktopSessions {
         let mut terminal = Terminal::new(cols, rows);
         terminal.enable_block_output();
         let session = Arc::new(RunningSession {
+            shell: Path::new(program)
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
             process: Mutex::new(Some(process)),
             project_root,
             screen: Mutex::new(Screen {
@@ -513,6 +557,10 @@ impl DesktopSessions {
             })
             .take(if query.is_empty() { 100 } else { 20 })
             .collect())
+    }
+
+    pub fn shell(&self, id: u64) -> Result<String, String> {
+        Ok(self.session(id)?.shell.clone())
     }
 
     pub fn cwd(&self, id: u64) -> Result<Option<String>, String> {
@@ -727,7 +775,7 @@ mod platform {
     }
 
     #[cfg(unix)]
-    pub fn shell() -> String {
+    pub fn shell(_customized: bool) -> String {
         std::env::var("SHELL")
             .ok()
             .filter(|shell| !shell.is_empty())
@@ -735,7 +783,10 @@ mod platform {
     }
 
     #[cfg(windows)]
-    pub fn shell() -> String {
+    pub fn shell(customized: bool) -> String {
+        if customized {
+            return "powershell.exe".to_owned();
+        }
         std::env::var("COMSPEC")
             .ok()
             .filter(|shell| !shell.is_empty())
@@ -1020,6 +1071,72 @@ mod tests {
             "device status response missing: {text}"
         );
         sessions.close(reply).expect("close reply session");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_customization_renders_in_the_pty_and_preserves_piped_ls() {
+        let home = std::env::temp_dir().join(format!("weft listing {}", std::process::id()));
+        let directory = home.join("prompt-directory");
+        std::fs::create_dir_all(&directory).expect("directory");
+        std::fs::write(
+            home.join(".bashrc"),
+            "custom_prompt() { PS1='custom-prompt> '; }\nPROMPT_COMMAND=custom_prompt\n",
+        )
+        .expect("profile");
+        std::fs::write(home.join("listing-file"), "").expect("file");
+
+        let sessions = DesktopSessions::default();
+        let integration = crate::shell::ShellIntegration::new(home.join("config.toml"));
+        let preferences = weft_config::Desktop {
+            terminal_context: true,
+            prompt_hide_git: true,
+            listing_icons: true,
+            ..Default::default()
+        };
+        let mut startup = integration
+            .startup("bash", &preferences)
+            .expect("bash startup");
+        startup
+            .env
+            .push(("HOME", home.to_string_lossy().into_owned()));
+        let id = sessions
+            .start_program("bash", startup, 100, 40, Some(&home), None)
+            .expect("shell");
+        let initial = text(&wait_for(&sessions, id, "> "));
+        assert!(!initial.contains("custom-prompt>"));
+        sessions
+            .input(
+                id,
+                "ll\rls -la\rls | grep -x listing-file && printf '%s-%s\\n' native listing\r",
+            )
+            .expect("listings");
+        wait_for(&sessions, id, "native-listing");
+        sessions.input(id, "cd prompt-directory\r").expect("cd");
+        let snapshot = wait_for(&sessions, id, "▸ ~/prompt-directory");
+        let output = text(&snapshot);
+        assert!(output.contains("> "));
+        assert!(!output.contains("custom-prompt>"));
+        assert_eq!(output.matches("▪ -").count(), 4);
+        assert!(output.contains("native-listing"));
+        sessions.close(id).expect("close");
+        let native = weft_config::Desktop {
+            terminal_context: false,
+            ..preferences
+        };
+        let mut startup = integration
+            .startup("bash", &native)
+            .expect("native prompt startup");
+        startup
+            .env
+            .push(("HOME", home.to_string_lossy().into_owned()));
+        let id = sessions
+            .start_program("bash", startup, 100, 40, Some(&home), None)
+            .expect("shell");
+        let output = text(&wait_for(&sessions, id, "custom-prompt>"));
+        assert!(!output.contains("▸ ~"));
+        sessions.close(id).expect("close");
+        std::fs::remove_dir_all(home).expect("cleanup");
     }
 
     #[cfg(unix)]

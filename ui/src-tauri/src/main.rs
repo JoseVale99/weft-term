@@ -4,8 +4,10 @@
 mod agent;
 mod browser;
 mod project;
+mod prompt_actions;
 mod session;
 mod settings;
+mod shell;
 mod themes;
 mod window;
 mod workspaces;
@@ -126,7 +128,7 @@ fn main() {
                 .unwrap_or_default()
                 .join("config.toml")
         });
-    let sessions = Arc::new(DesktopSessions::default());
+    let sessions = Arc::new(DesktopSessions::new(config_path.clone()));
     let assistant = agent::DesktopAgent::new(
         Arc::clone(&store),
         Arc::new(SettingsPath(config_path.clone())),
@@ -170,6 +172,7 @@ fn main() {
             browser::open_terminal_url,
             project::project_roots,
             project::project_git_context,
+            prompt_actions::prompt_choices,
             project::project_list,
             project::project_preview,
             project::project_save,
