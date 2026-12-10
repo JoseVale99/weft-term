@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import { getCurrentWindow } from '@tauri-apps/api/window'
+  import WindowControls from './lib/WindowControls.svelte'
   import Terminal from './lib/Terminal.svelte'
   import ProjectTools, { type FileDrafts } from './lib/ProjectTools.svelte'
   import Assistant from './lib/Assistant.svelte'
@@ -12,7 +13,7 @@
   import PaneTree from './lib/PaneTree.svelte'
   import { moveWithinGroup, panes, sessionNumber, type Layout, type Orientation } from './lib/layout'
   import { customPreset, filterThemes, resolveTheme, themes, type CustomTheme } from './lib/themes'
-  import { SquareTerminal, Plus, Minus, X, Pin, FolderOpen, Palette, RotateCcw, Save, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Bot, ChartPie, SlidersHorizontal, KeyRound, Keyboard, PanelLeft, PanelLeftClose, Ellipsis } from '@lucide/svelte'
+  import { SquareTerminal, Plus, X, Pin, FolderOpen, Palette, RotateCcw, Save, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Bot, ChartPie, SlidersHorizontal, KeyRound, Keyboard, PanelLeft, PanelLeftClose, Ellipsis } from '@lucide/svelte'
   import { createTerminal } from './lib/desktop'
 
   type PaneInfo = { title: string; exited: boolean; cwd: string | null }
@@ -106,6 +107,7 @@
   let renaming = $state<number | null>(null)
   let newName = $state('')
   let desktop = $state(false)
+  let nativeWindowControls = $state<boolean | null>(null)
   let workspaceNames = $state<string[]>([])
   let savingWorkspace = $state(false)
   let workspaceName = $state('')
@@ -158,6 +160,9 @@
     desktop = isTauri()
     if (!desktop) return
     let mounted = true
+    void getCurrentWindow().isDecorated().then(decorated => {
+      if (mounted) nativeWindowControls = decorated
+    }).catch(reason => { if (mounted) error = String(reason) })
     void invoke<Appearance>('settings_load').then(config => {
       if (!mounted) return
       savedAppearance = structuredClone(config)
@@ -316,11 +321,6 @@
   function collapseSidebar() {
     sidebarExpanded = false
     sidebarToggle?.focus()
-  }
-
-  async function minimizeWindow() {
-    try { await getCurrentWindow().minimize() }
-    catch (reason) { error = String(reason) }
   }
 
   function startTabDrag(event: PointerEvent & { currentTarget: HTMLButtonElement }, id: number) {
@@ -566,8 +566,9 @@
   class="workbench flex h-dvh min-h-80 flex-col overflow-hidden bg-surface font-sans text-sm text-content"
   style={`--weft-surface:${theme.surface};--weft-panel:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent};--weft-terminal:${theme.surface};color-scheme:${theme.kind}`}
 >
-  <header class="workbench-header flex min-h-12 shrink-0 items-center gap-2 border-b border-content/10 px-3 py-1.5">
-    <span class="flex shrink-0 items-center gap-2 font-semibold tracking-tight"><span class="weft-mark"><SquareTerminal size={17} aria-hidden="true" /></span>Weft</span>
+  <header class="workbench-header flex min-h-12 shrink-0 items-center gap-2 border-b border-content/10 px-3 py-1.5"
+    class:mac-titlebar={nativeWindowControls === true}>
+    <span class="flex shrink-0 items-center gap-2 font-semibold tracking-tight select-none" data-tauri-drag-region={desktop || undefined}><span class="weft-mark pointer-events-none"><SquareTerminal size={17} aria-hidden="true" /></span>Weft</span>
     <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1" aria-label="Pestañas abiertas">
       {#each ordered as tab (tab.id)}
         <div class={['session-tab flex shrink-0 items-center gap-1 rounded-md px-2', dropTab === tab.id && 'outline-1 outline-accent', active === tab.id && view === 'terminal' && 'session-tab-active']} data-tab-id={tab.id}>
@@ -582,6 +583,7 @@
           {@render closeSession(tab)}
         </div>
       {/each}
+      {#if desktop}<div class="min-w-6 flex-1 self-stretch" data-tauri-drag-region></div>{/if}
     </nav>
     <button class="weft-button weft-button--icon" aria-label="Nueva pestaña" title="Nueva pestaña" disabled={!desktop || creating} onclick={addTab}><Plus size={17} aria-hidden="true" /></button>
     <button class="weft-button weft-button--icon" bind:this={sidebarToggle} aria-label="Sesiones y espacios guardados" title="Sesiones y espacios guardados" aria-expanded={sidebarExpanded} onclick={() => sidebarExpanded = !sidebarExpanded}><PanelLeft size={16} aria-hidden="true" /></button>
@@ -608,8 +610,8 @@
         </div>
       </details>
     {/if}
-    {#if desktop}
-      <button class="weft-button weft-button--icon" aria-label="Minimizar ventana" title="Minimizar ventana" onclick={minimizeWindow}><Minus size={16} aria-hidden="true" /></button>
+    {#if desktop && nativeWindowControls === false}
+      <WindowControls onError={reason => error = reason} />
     {/if}
   </header>
   <div class="flex min-h-0 flex-1">

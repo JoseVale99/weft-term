@@ -36,6 +36,8 @@
   background: color-mix(in srgb, var(--weft-panel) 65%, var(--weft-surface));
 }
 
+.workbench-header.mac-titlebar { padding-inline-start: 6.25rem; }
+
 .workbench-header button[aria-pressed="true"],
 .workbench-sidebar > div:last-child button[aria-current="page"],
 .settings-nav button[aria-current="page"] {
