@@ -50,6 +50,8 @@ export function shortcutConflict(bindings: ShortcutBindings): boolean {
   return new Set(shortcutEntries.map(([action, item]) => `${item.group}:${bindings[action]}`)).size !== shortcutEntries.length
 }
 
+export const promptSymbols = { chevron: '>', dollar: '$', colon: ':' } as const
+
 export const defaultAppearance = {
   terminal: { theme: 'weft-dark', font_size: 15 },
   themes: [] as CustomTheme[],
@@ -60,6 +62,17 @@ export const defaultAppearance = {
     theme_scope: 'terminal' as 'terminal' | 'application',
     use_terminal_accent: false,
     show_explorer: false,
+    terminal_context: false,
+    prompt_host: false,
+    prompt_user: false,
+    prompt_time: false,
+    prompt_node: false,
+    prompt_hide_directory: false,
+    prompt_symbol: 'chevron' as keyof typeof promptSymbols,
+    prompt_hide_git: false,
+    vertical_tabs: false,
+    tab_close_left: false,
+    listing_icons: false,
     font_family: '',
     cursor: 'underline' as 'underline' | 'bar' | 'block',
     density: 'normal' as 'compact' | 'normal' | 'comfortable',
