@@ -14,6 +14,16 @@ use weft_term::{Cell, Color, Session, Terminal, Wide};
 
 const INPUT_LIMIT: usize = 64 * 1024;
 const INPUT_QUEUE_CAPACITY: usize = 16;
+
+/// xterm mouse tracking state, mirroring `weft_term::MouseMode`.
+#[derive(Debug, Serialize)]
+pub struct MouseDto {
+    pub click: bool,
+    pub drag: bool,
+    pub any: bool,
+    pub sgr: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct CursorDto {
     pub x: usize,
@@ -48,6 +58,8 @@ pub struct Snapshot {
     pub history_len: usize,
     pub scroll: usize,
     pub bracketed_paste: bool,
+    /// xterm mouse tracking the program asked for; the UI forwards the mouse when active.
+    pub mouse: MouseDto,
     pub cwd: Option<String>,
     pub error: Option<String>,
 }
@@ -107,6 +119,7 @@ impl Screen {
         palette: &Palette,
     ) -> Snapshot {
         let bracketed_paste = self.terminal.bracketed_paste();
+        let mouse = self.terminal.mouse();
         let (
             cols,
             rows,
@@ -186,6 +199,12 @@ impl Screen {
             history_len,
             scroll,
             bracketed_paste,
+            mouse: MouseDto {
+                click: mouse.click,
+                drag: mouse.drag,
+                any: mouse.any,
+                sgr: mouse.sgr,
+            },
             cwd: self.cwd.clone(),
             error: self.error.clone(),
         }
