@@ -36,6 +36,19 @@
   const appearanceDirty = $derived(stableJson($state.snapshot(appearance)) !== stableJson($state.snapshot(savedAppearance)))
   // Draft-driven so the opacity slider previews live across the whole app.
   const terminalOpacity = $derived(Math.min(100, Math.max(10, appearance.terminal.opacity)) / 100)
+  // Live-preview controls (opacity, language) apply and persist on their own,
+  // debounced, instead of waiting for Guardar cambios.
+  let instantTimer: ReturnType<typeof setTimeout> | undefined
+  function instantApply(patch: (next: Appearance) => void) {
+    const next = structuredClone($state.snapshot(savedAppearance))
+    patch(next)
+    savedAppearance = next
+    clearTimeout(instantTimer)
+    instantTimer = setTimeout(() => {
+      void invoke('settings_save', { appearance: $state.snapshot(savedAppearance) })
+        .catch(reason => error = String(reason))
+    }, 400)
+  }
   const savedThemeLabel = $derived(savedAppearance.themes.find(item => item.name === savedAppearance.terminal.theme)?.name ?? themes.find(item => item.name === savedAppearance.terminal.theme)?.label ?? savedAppearance.terminal.theme)
   let transfer = $state<'import' | 'export' | null>(null)
   let transferText = $state('')
@@ -775,7 +788,7 @@
         </div>
         <label class="my-4 flex items-center justify-between gap-4 rounded-xl border border-content/10 bg-panel px-4 py-3">
           {t("Idioma")}
-          <div class="w-40"><Choice label={t("Idioma")} value={appearance.desktop.language} options={[{ value: 'es', label: 'Español' }, { value: 'en', label: 'English' }]} onchange={value => appearance.desktop.language = value as 'es' | 'en'} /></div>
+          <div class="w-40"><Choice label={t("Idioma")} value={appearance.desktop.language} options={[{ value: 'es', label: 'Español' }, { value: 'en', label: 'English' }]} onchange={value => { appearance.desktop.language = value as 'es' | 'en'; instantApply(next => next.desktop.language = value as 'es' | 'en') }} /></div>
         </label>
         {#if settingsSection === 'themes'}
         <fieldset id="appearance-themes" class="settings-card">
@@ -822,7 +835,7 @@
           </div>
           <div class="mt-4 flex items-center justify-between gap-6">
             <label for="opacity" class="flex items-center gap-2 font-medium"><Droplet size={17} aria-hidden="true" />{t("Opacidad")}</label>
-            <div class="flex items-center gap-4"><input id="opacity" type="range" min="10" max="100" step="5" bind:value={appearance.terminal.opacity} class="w-32 accent-accent" /><output for="opacity" class="w-12 text-right text-muted tabular-nums">{appearance.terminal.opacity} %</output></div>
+            <div class="flex items-center gap-4"><input id="opacity" type="range" min="10" max="100" step="5" bind:value={appearance.terminal.opacity} oninput={event => { const value = Number((event.currentTarget as HTMLInputElement).value); appearance.terminal.opacity = value; instantApply(next => next.terminal.opacity = value) }} class="w-32 accent-accent" /><output for="opacity" class="w-12 text-right text-muted tabular-nums">{appearance.terminal.opacity} %</output></div>
           </div>
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
             <label class="grid gap-2">{t("Familia monoespaciada")}
