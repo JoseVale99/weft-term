@@ -24,6 +24,11 @@
   let error = $state('')
   let status = $state('')
   let selected = $derived(providers.find(option => option.id === provider))
+  // The save button enables only with edits against the last loaded/saved
+  // connection, matching the settings-page button discipline.
+  let baseline = $state('')
+  const connectionJson = () => JSON.stringify({ provider, model, baseUrl, key })
+  const connectionDirty = $derived(baseline !== '' && connectionJson() !== baseline)
 
   const providerOptions = $derived([
     ...(!selected ? [{ value: provider, label: provider }] : []),
@@ -36,6 +41,7 @@
     model = info.model ?? ''
     baseUrl = info.base_url ?? ''
     keyPresent = info.key_present
+    baseline = JSON.stringify({ provider, model, baseUrl, key: '' })
     ready = true
   }
 
@@ -87,7 +93,7 @@
       </label>
       <p class="text-xs leading-relaxed text-muted">{t("La clave introducida aquí dura hasta cerrar Weft. Para conservarla entre sesiones, usa una variable de entorno del proveedor o WEFT_API_KEY.")}</p>
       <div class="flex flex-wrap items-center gap-3">
-        <button class="weft-button weft-button--primary">{t("Guardar conexión")}</button>
+        <button class="weft-button weft-button--primary" disabled={!connectionDirty || busy}>{t("Guardar conexión")}</button>
         {#if keyPresent}<button type="button" class="weft-button weft-button--quiet" onclick={() => void save(true)}>{t("Quitar clave de sesión")}</button>{/if}
       </div>
     </fieldset>

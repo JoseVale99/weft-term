@@ -30,6 +30,10 @@
   let settingsSection = $state<'themes' | 'text' | 'terminal' | 'tabs' | 'window' | 'panels'>('themes')
   let appearance = $state<Appearance>(structuredClone(defaultAppearance))
   let savedAppearance = $state.raw(structuredClone(defaultAppearance))
+  // Deep, key-order-insensitive comparison for the dirty flag that drives the
+  // settings buttons: Cancel shows up and Save enables only with real edits.
+  const stableJson = (value: unknown) => JSON.stringify(value, (_, item) => item instanceof Object && !Array.isArray(item) ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort()) : item)
+  const appearanceDirty = $derived(stableJson($state.snapshot(appearance)) !== stableJson($state.snapshot(savedAppearance)))
   const savedThemeLabel = $derived(savedAppearance.themes.find(item => item.name === savedAppearance.terminal.theme)?.name ?? themes.find(item => item.name === savedAppearance.terminal.theme)?.label ?? savedAppearance.terminal.theme)
   let transfer = $state<'import' | 'export' | null>(null)
   let transferText = $state('')
@@ -620,9 +624,9 @@
 
 {#snippet settingsActions()}
   <div class="flex gap-2">
-    <button class="weft-button" disabled={savingAppearance || savingTheme} onclick={cancelAppearance}>{t("Cancelar")}</button>
+    {#if appearanceDirty}<button class="weft-button" disabled={savingAppearance || savingTheme} onclick={cancelAppearance}>{t("Cancelar")}</button>{/if}
     <button class="weft-button weft-button--primary"
-      disabled={!settingsReady || conflictingKeys || savingAppearance || savingTheme} onclick={saveAppearance}>{t("Guardar cambios")}</button>
+      disabled={!settingsReady || conflictingKeys || !appearanceDirty || savingAppearance || savingTheme} onclick={saveAppearance}>{t("Guardar cambios")}</button>
   </div>
 {/snippet}
 
