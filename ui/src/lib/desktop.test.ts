@@ -4,7 +4,7 @@ import test from 'node:test'
 import { encodeTerminalKey, encodeTerminalPaste, terminalLinkAt, type TerminalKey } from './desktop.ts'
 
 import { moveWithinGroup, panes, projectPanelWidth, remapPane, sessionNumber, splitRatio } from './layout.ts'
-import { defaultAppearance, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups } from './appearance.ts'
+import { defaultAppearance, promptElementEnabled, promptElements, setPromptElement, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups } from './appearance.ts'
 
 const key = (value: string, overrides: Partial<TerminalKey> = {}) => encodeTerminalKey({
   key: value, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...overrides,
@@ -180,6 +180,27 @@ test('only settings baked into the shell startup trigger a restart on save', () 
   assert.equal(shellIntegrationChanged(base, { ...base, listing_icons: true }), true)
   assert.equal(shellIntegrationChanged(base, { ...base, prompt_user: true, prompt_time: true }), true)
   assert.equal(shellIntegrationChanged(base, { ...base, prompt_symbol: 'dollar' }), true)
+})
+
+test('prompt chips toggle their segments and read hidden settings inverted', () => {
+  const desktop = structuredClone(defaultAppearance.desktop)
+  assert.deepEqual(promptElements, ['user', 'host', 'directory', 'git', 'time', 'node'])
+  for (const element of promptElements) {
+    // Directory and Git are shown by default; the optional segments start off.
+    assert.equal(promptElementEnabled(desktop, element), ['directory', 'git'].includes(element))
+  }
+  // Directory and Git chips map to the hide flags, so enabling writes false.
+  setPromptElement(desktop, 'directory', true)
+  assert.equal(desktop.prompt_hide_directory, false)
+  setPromptElement(desktop, 'directory', false)
+  assert.equal(desktop.prompt_hide_directory, true)
+  setPromptElement(desktop, 'git', true)
+  assert.equal(desktop.prompt_hide_git, false)
+  // Plain elements write their own flag.
+  setPromptElement(desktop, 'time', true)
+  assert.equal(desktop.prompt_time, true)
+  setPromptElement(desktop, 'time', false)
+  assert.equal(desktop.prompt_time, false)
 })
 
 test('editor alerts follow the app language and retain native error details', () => {

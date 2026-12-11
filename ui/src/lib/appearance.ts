@@ -65,6 +65,30 @@ export function shellIntegrationChanged(
   return shellIntegrationKeys.some(key => before[key] !== after[key])
 }
 
+export type PromptElement = 'user' | 'host' | 'directory' | 'git' | 'time' | 'node'
+
+const promptElementKeys: Record<PromptElement, keyof Appearance['desktop']> = {
+  user: 'prompt_user',
+  host: 'prompt_host',
+  directory: 'prompt_hide_directory',
+  git: 'prompt_hide_git',
+  time: 'prompt_time',
+  node: 'prompt_node',
+}
+
+/** Prompt segments the user can toggle; hidden settings read inverted. */
+export function promptElementEnabled(desktop: Appearance['desktop'], element: PromptElement): boolean {
+  const key = promptElementKeys[element]
+  return element === 'directory' || element === 'git' ? !desktop[key] : desktop[key] === true
+}
+
+export function setPromptElement(desktop: Appearance['desktop'], element: PromptElement, enabled: boolean): void {
+  const key = promptElementKeys[element]
+  desktop[key] = (element === 'directory' || element === 'git' ? !enabled : enabled) as never
+}
+
+export const promptElements: PromptElement[] = ['user', 'host', 'directory', 'git', 'time', 'node']
+
 export const defaultAppearance = {
   terminal: { theme: 'weft-dark', font_size: 15 },
   themes: [] as CustomTheme[],
