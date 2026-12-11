@@ -284,6 +284,23 @@ fn bracketed_paste_mode_is_tracked() {
     assert!(!terminal.bracketed_paste());
 }
 
+#[test]
+fn mouse_tracking_modes_are_reported_to_the_front_end() {
+    let mut terminal = term(10, 2);
+    assert!(!terminal.mouse().active());
+    terminal.feed(b"\x1b[?1000;1006h");
+    let mouse = terminal.mouse();
+    assert!(mouse.active());
+    assert!(mouse.click && mouse.sgr);
+    assert!(!mouse.drag && !mouse.any);
+    terminal.feed(b"\x1b[?1003h");
+    assert!(terminal.mouse().any);
+    // Leaving the modes hands the mouse back to the front-end.
+    terminal.feed(b"\x1b[?1000;1003;1006l");
+    assert!(!terminal.mouse().active());
+    assert!(!terminal.mouse().sgr);
+}
+
 use serde as _;
 use serde_json as _;
 
