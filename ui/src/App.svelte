@@ -34,6 +34,8 @@
   // settings buttons: Cancel shows up and Save enables only with real edits.
   const stableJson = (value: unknown) => JSON.stringify(value, (_, item) => item instanceof Object && !Array.isArray(item) ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort()) : item)
   const appearanceDirty = $derived(stableJson($state.snapshot(appearance)) !== stableJson($state.snapshot(savedAppearance)))
+  // Draft-driven so the opacity slider previews live across the whole app.
+  const terminalOpacity = $derived(Math.min(100, Math.max(10, appearance.terminal.opacity)) / 100)
   const savedThemeLabel = $derived(savedAppearance.themes.find(item => item.name === savedAppearance.terminal.theme)?.name ?? themes.find(item => item.name === savedAppearance.terminal.theme)?.label ?? savedAppearance.terminal.theme)
   let transfer = $state<'import' | 'export' | null>(null)
   let transferText = $state('')
@@ -638,7 +640,7 @@
 
 <div
   class="workbench flex h-dvh min-h-80 flex-col overflow-hidden bg-surface font-sans text-sm text-content"
-  style={`--weft-opacity:${Math.min(100, Math.max(10, savedAppearance.terminal.opacity)) / 100};--weft-surface-solid:${theme.surface};--weft-panel-solid:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent};--weft-surface:color-mix(in srgb,var(--weft-surface-solid) calc(var(--weft-opacity)*100%),transparent);--weft-panel:color-mix(in srgb,var(--weft-panel-solid) calc(var(--weft-opacity)*100%),transparent);--weft-terminal:${theme.surface};color-scheme:${theme.kind}`}
+  style={`--weft-opacity:${terminalOpacity};--weft-surface-solid:${theme.surface};--weft-panel-solid:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent};--weft-surface:color-mix(in srgb,var(--weft-surface-solid) calc(var(--weft-opacity)*100%),transparent);--weft-panel:color-mix(in srgb,var(--weft-panel-solid) calc(var(--weft-opacity)*100%),transparent);--weft-terminal:${theme.surface};color-scheme:${theme.kind}`}
 >
   <header class="workbench-header flex min-h-12 shrink-0 items-center gap-2 border-b border-content/10 px-3 py-1.5"
     class:mac-titlebar={nativeWindowControls === true}>
@@ -999,7 +1001,7 @@
                     {/if}
                   </div>
                   <div class="min-h-0 flex-1">
-                    <Terminal {id} prompt={savedAppearance.desktop} branch={tab.focused === id ? gitContext?.branch : undefined} shortcuts={savedAppearance.desktop.shortcuts} fontSize={savedAppearance.terminal.font_size} opacity={savedAppearance.terminal.opacity / 100} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
+                    <Terminal {id} prompt={savedAppearance.desktop} branch={tab.focused === id ? gitContext?.branch : undefined} shortcuts={savedAppearance.desktop.shortcuts} fontSize={savedAppearance.terminal.font_size} opacity={terminalOpacity} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
                       fontFamily={savedAppearance.desktop.font_family} cursor={savedAppearance.desktop.cursor} density={savedAppearance.desktop.density}
                       focused={view === 'terminal' && tab.focused === id} focusRequest={terminalFocus} onFocus={() => focusPane(tab.id, id)}
                       onTitle={title => updatePane(id, { title: title || 'Terminal' })}
