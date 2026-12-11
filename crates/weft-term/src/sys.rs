@@ -360,7 +360,7 @@ fn spawn_macos_child(
     argv: &[*mut libc::c_char],
     envp: &[*mut libc::c_char],
     slave_path: &std::ffi::CString,
-    directory: Option<&std::ffi::CString>,
+    directory: Option<&std::ffi::CStr>,
 ) -> io::Result<PtyChild> {
     if let Some(directory) = directory {
         // SAFETY: the path outlives the call; the actions own their copy.
@@ -399,6 +399,41 @@ fn spawn_macos_child(
         return Err(io::Error::last_os_error());
     }
     Ok(PtyChild { pid: pid as u32 })
+}
+
+/// Opens a pseudo-terminal pair. Returns `(master, slave, slave_path)`.
+///
+/// The master descriptor is close-on-exec: on macOS the child is spawned with
+/// `posix_spawn`, which inherits descriptors that lack the flag.
+#[cfg(target_os = "macos")]
+pub fn open_pty() -> io::Result<(File, File, String)> {
+    // SAFETY: `posix_openpt` returns a new file descriptor or -1.
+    let fd = unsafe { posix_openpt(O_RDWR) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    set_cloexec(fd);
+    // SAFETY: the descriptor is valid and owned by us from here on.
+    let master = unsafe { File::from_raw_fd(fd) };
+
+    // SAFETY: plain ioctl-style calls on a descriptor we own.
+    if unsafe { grantpt(fd) } != 0 || unsafe { unlockpt(fd) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `ptsname` returns a pointer to a static string for this fd.
+    let name = unsafe { ptsname(fd) };
+    if name.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the pointer is NUL-terminated and valid for the call.
+    let path = unsafe { std::ffi::CStr::from_ptr(name) }
+        .to_string_lossy()
+        .into_owned();
+    let slave = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)?;
+    Ok((master, slave, path))
 }
 
 /// Size of the terminal behind `fd`, in `(columns, rows)`.
