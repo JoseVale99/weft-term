@@ -40,7 +40,7 @@
       {#if maximized}<Copy size={13} aria-hidden="true" />{:else}<Square size={13} aria-hidden="true" />{/if}
     </button>
     {:else}
-    <button type="button" class="weft-button weft-button--icon enabled:hover:bg-red-700 enabled:hover:text-white"
+    <button type="button" class="weft-button weft-button--icon"
       aria-label={t("Cerrar ventana")} title={t("Cerrar ventana")} onclick={() => run(window.close())}><X size={15} aria-hidden="true" /></button>
     {/if}
   {/each}
