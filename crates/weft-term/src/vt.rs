@@ -55,6 +55,26 @@ enum State {
     SkipEscape,
 }
 
+/// Which mouse events the program asked for (xterm mouse tracking).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MouseMode {
+    /// Mode 1000: report clicks and releases.
+    pub click: bool,
+    /// Mode 1002: report motion while a button is held.
+    pub drag: bool,
+    /// Mode 1003: report every motion.
+    pub any: bool,
+    /// Mode 1006: encode reports as SGR `CSI < button ; x ; y M/m`.
+    pub sgr: bool,
+}
+
+impl MouseMode {
+    /// Whether any tracking is on and the front-end must forward the mouse.
+    pub fn active(&self) -> bool {
+        self.click || self.drag || self.any
+    }
+}
+
 /// A terminal: the grid plus the block model extracted from shell markers.
 #[derive(Debug)]
 pub struct Terminal {
@@ -62,6 +82,8 @@ pub struct Terminal {
     pub blocks: Blocks,
     /// Mode 2004: the program wants pastes wrapped in `CSI 200~ ... 201~`.
     bracketed_paste: bool,
+    /// xterm mouse tracking the program asked for; reports are sent by the front-end.
+    mouse: MouseMode,
     /// Semantic events produced since the last call to [`Terminal::take_events`].
     events: Vec<Event>,
     responses: Vec<u8>,
@@ -79,6 +101,7 @@ impl Terminal {
             grid: Grid::new(cols, rows),
             blocks: Blocks::new(),
             bracketed_paste: false,
+            mouse: MouseMode::default(),
             events: Vec::new(),
             responses: Vec::new(),
             state: State::Ground,
@@ -145,6 +168,11 @@ impl Terminal {
     /// Whether the program enabled bracketed paste (mode 2004).
     pub fn bracketed_paste(&self) -> bool {
         self.bracketed_paste
+    }
+
+    /// Which mouse events the program asked to receive.
+    pub fn mouse(&self) -> MouseMode {
+        self.mouse
     }
 
     /// Writes text as if the program had printed it (used by tests and by the
@@ -413,7 +441,12 @@ impl Terminal {
                         self.grid.exit_alt_screen();
                     }
                 }
-                1000..=1006 | 1015 | 2026 => {}
+                1000 => self.mouse.click = enable,
+                1002 => self.mouse.drag = enable,
+                1003 => self.mouse.any = enable,
+                1006 => self.mouse.sgr = enable,
+                // 1015: urxvt extended coordinates; reports fall back to X10.
+                1015 | 2026 => {}
                 2004 => self.bracketed_paste = enable,
                 _ => {}
             }

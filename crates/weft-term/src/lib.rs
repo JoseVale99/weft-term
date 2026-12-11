@@ -58,4 +58,4 @@ pub use input::{Completion, Editor};
 pub use layout::{Layout, Orientation, Rect, Segment, Span, SplitTree, heights, spans};
 pub use osc::{Event, Parser};
 pub use search::{Doc, Hit, Index};
-pub use vt::Terminal;
+pub use vt::{MouseMode, Terminal};
