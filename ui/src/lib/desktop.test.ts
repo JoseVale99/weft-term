@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { encodeTerminalKey, encodeTerminalPaste, terminalLinkAt, type TerminalKey } from './desktop.ts'
 
-import { moveWithinGroup, panes, projectPanelWidth, sessionNumber, splitRatio } from './layout.ts'
-import { defaultAppearance, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups } from './appearance.ts'
+import { moveWithinGroup, panes, projectPanelWidth, remapPane, sessionNumber, splitRatio } from './layout.ts'
+import { defaultAppearance, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups } from './appearance.ts'
 
 const key = (value: string, overrides: Partial<TerminalKey> = {}) => encodeTerminalKey({
   key: value, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...overrides,
@@ -159,6 +159,27 @@ test('local server addresses open from their cells including wrapped and bracket
   assert.equal(terminalLinkAt([line('http://localhost:99999')], [0], { row: 0, column: 8 }), undefined)
   assert.equal(terminalLinkAt([line('file:///etc/hosts')], [0], { row: 0, column: 8 }), undefined)
   assert.equal(terminalLinkAt([line('http://localhost:5173  ')], [0], { row: 0, column: 21 }), undefined)
+})
+
+test('saving a shell setting replaces every running pane id in the split layouts', () => {
+  const layout: import('./layout.ts').Layout = { Split: {
+    orientation: 'SideBySide', ratio: 50,
+    first: { Leaf: 3 },
+    second: { Split: { orientation: 'Stacked', ratio: 40, first: { Leaf: 7 }, second: { Leaf: 3 } } },
+  } }
+  assert.deepEqual(panes(remapPane(layout, 3, 12)), [12, 7, 12])
+  assert.deepEqual(panes(remapPane({ Leaf: 5 }, 5, 9)), [9])
+  assert.deepEqual(panes(remapPane(layout, 4, 12)), [3, 7, 3])
+})
+
+test('only settings baked into the shell startup trigger a restart on save', () => {
+  const base = defaultAppearance.desktop
+  assert.equal(shellIntegrationChanged(base, { ...base, font_size: 20 } as never), false)
+  assert.equal(shellIntegrationChanged(base, { ...base, vertical_tabs: true }), false)
+  assert.equal(shellIntegrationChanged(base, { ...base, terminal_context: true }), true)
+  assert.equal(shellIntegrationChanged(base, { ...base, listing_icons: true }), true)
+  assert.equal(shellIntegrationChanged(base, { ...base, prompt_user: true, prompt_time: true }), true)
+  assert.equal(shellIntegrationChanged(base, { ...base, prompt_symbol: 'dollar' }), true)
 })
 
 test('editor alerts follow the app language and retain native error details', () => {
