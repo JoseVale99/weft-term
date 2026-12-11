@@ -263,7 +263,11 @@ mod tests {
         let exported = settings_export(appearance).expect("export");
         let appearance = settings_import(exported).expect("reimport");
         assert_eq!(appearance.terminal.opacity, 100);
-        let portable = settings_export(settings_import("[terminal]\ntheme = 'weft-dark'\nopacity = 55".into()).expect("custom opacity")).expect("export");
+        let portable = settings_export(
+            settings_import("[terminal]\ntheme = 'weft-dark'\nopacity = 55".into())
+                .expect("custom opacity"),
+        )
+        .expect("export");
         let appearance = settings_import(portable).expect("reimport");
         assert_eq!(appearance.terminal.opacity, 55);
     }
