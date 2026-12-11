@@ -52,6 +52,19 @@ export function shortcutConflict(bindings: ShortcutBindings): boolean {
 
 export const promptSymbols = { chevron: '>', dollar: '$', colon: ':' } as const
 
+/** Desktop settings baked into the shell startup environment of each PTY. */
+const shellIntegrationKeys = [
+  'terminal_context', 'listing_icons', 'prompt_host', 'prompt_user', 'prompt_time',
+  'prompt_node', 'prompt_hide_directory', 'prompt_hide_git', 'prompt_symbol',
+] as const
+
+/** Whether saving would require restarting the shells to apply the new values. */
+export function shellIntegrationChanged(
+  before: Appearance['desktop'], after: Appearance['desktop'],
+): boolean {
+  return shellIntegrationKeys.some(key => before[key] !== after[key])
+}
+
 export const defaultAppearance = {
   terminal: { theme: 'weft-dark', font_size: 15 },
   themes: [] as CustomTheme[],
