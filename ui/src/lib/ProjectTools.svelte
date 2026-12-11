@@ -7,6 +7,7 @@
   import { shortcutAction, shortcutKeyLabel, type Appearance } from './appearance'
   import { tick } from 'svelte'
   import { projectPanelWidth } from './layout'
+import Choice from './Choice.svelte'
   import { invoke } from '@tauri-apps/api/core'
   import { ArrowUp, ChevronRight, Copy, FileCode, FileText, Folder, FolderOpen, RefreshCw, X } from '@lucide/svelte'
 
@@ -313,12 +314,13 @@
     {#if mode === 'files'}
       <div class="grid gap-2 border-b border-content/10 p-3">
         {#if directories.length > 1}
-          <label class="grid gap-1 text-xs">{t("Carpeta de proyecto")}
-            <select class="min-w-0 rounded border border-content/15 bg-surface p-1.5" bind:value={selectedRoot}
-              onchange={() => { directory = ''; scrollPositions.files = 0; clearPreview() }}>
-              {#each directories as item}<option value={item.id}>{item.root}</option>{/each}
-            </select>
-          </label>
+          <div class="grid gap-1 text-xs">{t("Carpeta de proyecto")}
+            <span class="min-w-0">
+              <Choice label={t("Carpeta de proyecto")} value={String(selectedRoot ?? '')}
+                options={directories.map(item => ({ value: String(item.id), label: item.root }))}
+                onchange={next => { selectedRoot = Number(next); directory = ''; scrollPositions.files = 0; clearPreview() }} />
+            </span>
+          </div>
         {/if}
         <div class="flex min-w-0 items-center gap-2">
           <button class="weft-button weft-button--icon weft-button--compact" aria-label={t("Subir a la carpeta superior")} title={t("Subir a la carpeta superior")}

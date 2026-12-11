@@ -3,6 +3,7 @@
   import { onMount } from 'svelte'
   import { invoke } from '@tauri-apps/api/core'
   import { KeyRound } from '@lucide/svelte'
+  import Choice from './Choice.svelte'
 
   let { desktop }: { desktop: boolean } = $props()
   const providers = [
@@ -23,6 +24,11 @@
   let error = $state('')
   let status = $state('')
   let selected = $derived(providers.find(option => option.id === provider))
+
+  const providerOptions = $derived([
+    ...(!selected ? [{ value: provider, label: provider }] : []),
+    ...providers.map(option => ({ value: option.id, label: option.name })),
+  ])
 
   async function load() {
     const info = await invoke<{ provider: string | null; model: string | null; base_url: string | null; key_present: boolean }>('agent_info')
@@ -65,12 +71,10 @@
     <fieldset disabled={!ready || busy} class="grid gap-5 disabled:opacity-60">
       <legend class="mb-4 flex items-center gap-2 font-semibold"><KeyRound size={17} aria-hidden="true" /> {t("Conexión")}</legend>
       <div class="grid gap-5 sm:grid-cols-2">
-        <label class="grid gap-2">{t("Proveedor")}
-          <select class="settings-input" bind:value={provider} onchange={() => { baseUrl = ''; model = ''; key = ''; keyPresent = false }}>
-            {#if !selected}<option value={provider}>{provider}</option>{/if}
-            {#each providers as option}<option value={option.id}>{option.name}</option>{/each}
-          </select>
-        </label>
+        <div class="grid gap-2">{t("Proveedor")}
+          <Choice label={t("Proveedor")} value={provider} options={providerOptions}
+            onchange={next => { provider = next; baseUrl = ''; model = ''; key = ''; keyPresent = false }} />
+        </div>
         <label class="grid gap-2">{t("Identificador de modelo")}
           <input class="settings-input" bind:value={model} required spellcheck="false" />
         </label>

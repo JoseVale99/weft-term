@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from './i18n.svelte'
+  import Choice from './Choice.svelte'
   import { invoke, isTauri } from '@tauri-apps/api/core'
   import { Bot, CircleAlert, CircleCheck } from '@lucide/svelte'
   import {
@@ -94,18 +95,18 @@
         <button aria-pressed={period === option.value} class="weft-button weft-button--quiet weft-button--compact" onclick={() => (period = option.value)}>{t(option.label)}</button>
       {/each}
     </div>
-    <label class="text-xs text-muted">{t("Proyecto")}
-      <select class="ml-2 rounded-md border border-content/15 bg-panel p-1.5 text-content" bind:value={project}>
-        <option value={null}>{t("Todos")}</option>
-        {#each projects as name}<option value={name}>{name}</option>{/each}
-      </select>
-    </label>
-    <label class="text-xs text-muted">{t("Modelo")}
-      <select class="ml-2 rounded-md border border-content/15 bg-panel p-1.5 text-content" bind:value={model}>
-        <option value={null}>{t("Todos")}</option>
-        {#each models as name}<option value={name}>{name}</option>{/each}
-      </select>
-    </label>
+    <div class="flex items-center gap-2 text-xs text-muted">{t("Proyecto")}
+      <span class="w-32">
+        <Choice label={t("Proyecto")} value={project ?? ''} options={[{ value: '', label: t("Todos") }, ...projects.map(name => ({ value: name, label: name }))]}
+          onchange={next => project = next || null} />
+      </span>
+    </div>
+    <div class="flex items-center gap-2 text-xs text-muted">{t("Modelo")}
+      <span class="w-32">
+        <Choice label={t("Modelo")} value={model ?? ''} options={[{ value: '', label: t("Todos") }, ...models.map(name => ({ value: name, label: name }))]}
+          onchange={next => model = next || null} />
+      </span>
+    </div>
   </div>
 
   <table class="mt-6 w-full text-sm">
