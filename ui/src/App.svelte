@@ -10,12 +10,12 @@
   import Usage from './lib/Usage.svelte'
   import ThemeEditor from './lib/ThemeEditor.svelte'
   import ProviderSettings from './lib/ProviderSettings.svelte'
-  import { defaultAppearance, promptSymbols, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './lib/appearance'
+  import { defaultAppearance, promptSymbols, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './lib/appearance'
   import PaneTree from './lib/PaneTree.svelte'
-  import { moveWithinGroup, panes, sessionNumber, type Layout, type Orientation } from './lib/layout'
+  import { moveWithinGroup, panes, remapPane, sessionNumber, type Layout, type Orientation } from './lib/layout'
   import { customPreset, filterThemes, resolveTheme, themes, type CustomTheme } from './lib/themes'
   import { SquareTerminal, Plus, X, Pin, FolderOpen, Palette, RotateCcw, Save, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Bot, ChartPie, SlidersHorizontal, KeyRound, Keyboard, PanelLeft, PanelLeftClose, Ellipsis } from '@lucide/svelte'
-  import { createTerminal } from './lib/desktop'
+  import { closeTerminal, createTerminal, createTerminalIn } from './lib/desktop'
 
   type PaneInfo = { title: string; exited: boolean; cwd: string | null }
   type Tool = 'files' | 'blocks' | 'search'
@@ -510,11 +510,46 @@
     const draft = $state.snapshot(appearance)
     try {
       await invoke('settings_save', { appearance: draft })
+      // Prompt and listing settings only reach a shell through its startup
+      // environment, so open panes restart themselves with the saved values.
+      const restart = shellIntegrationChanged(savedAppearance.desktop, draft.desktop)
       if (draft.desktop.vertical_tabs && !savedAppearance.desktop.vertical_tabs) sidebarExpanded = true
       savedAppearance = draft
+      if (restart) {
+        await respawnPanes()
+        notice = t("Terminales reiniciadas con la nueva configuración.")
+      }
       if (inSettings) await returnToWorkspace()
     } catch (reason) { error = String(reason) }
     finally { savingAppearance = false }
+  }
+
+  /** Recreate every running pane in place: same directory, new shell startup. */
+  async function respawnPanes() {
+    const retired: number[] = []
+    for (const tab of tabs) {
+      let layout = tab.layout
+      for (const pane of panes(tab.layout)) {
+        if (paneInfo[pane]?.exited) continue
+        const directory = paneInfo[pane]?.cwd ?? null
+        let id: number
+        try {
+          id = await createTerminalIn(100, 30, directory)
+        } catch {
+          try { id = await createTerminalIn(100, 30, null) }
+          catch { continue } // keep the old session rather than lose the pane
+        }
+        layout = remapPane(layout, pane, id)
+        if (tab.focused === pane) tab.focused = id
+        if (active === pane) active = id
+        const info = paneInfo[pane]
+        delete paneInfo[pane]
+        if (info) paneInfo[id] = { ...info, exited: false }
+        retired.push(pane)
+      }
+      tab.layout = layout
+    }
+    for (const id of retired) await closeTerminal(id).catch(() => {})
   }
 
   function cancelAppearance() {
@@ -855,7 +890,7 @@
             {t("Iconos en ls y ll")}
             <input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.listing_icons} />
           </label>
-          <p class="mt-2 text-sm text-muted">{t("Abre una terminal nueva después de guardar los cambios del prompt o de los listados.")}</p>
+          <p class="mt-2 text-sm text-muted">{t("Al guardar, las terminales abiertas se reinician y aplican la nueva configuración del prompt o de los listados.")}</p>
         </fieldset>
         <fieldset id="appearance-tabs" class="settings-card mt-5">
           <legend>{t("Pestañas")}</legend>
