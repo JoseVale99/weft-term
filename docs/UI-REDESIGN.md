@@ -63,6 +63,7 @@ Las referencias de Termius aportadas por el usuario orientan la variedad de pale
 
 Regla vigente para toda la interfaz (Apariencia, Atajos de teclado, Proveedor de IA, panel de herramientas y cualquier par Guardar/Cancelar futuro):
 
+- **Dos clases de control.** Los ajustes que se previsualizan en vivo (opacidad, idioma, selección de tema) se aplican **al instante y se persisten solos** (auto-guardado con debounce de 400 ms vía `instantApply`); no participan en Guardar/Cancelar y no marcan la página como "con cambios". Los ajustes de comportamiento o de texto (tamaño de letra, fuente, cursor, símbolos del prompt, atajos) mantienen el flujo de borrador con Guardar/Cancelar.
 - **Cancelar solo existe cuando hay algo que cancelar.** El botón se oculta mientras el borrador coincida con lo guardado; no es un botón de salida.
 - **Guardar solo se habilita con cambios reales.** El botón primario queda deshabilitado cuando no hay nada que guardar (además de las condiciones propias de cada formulario). Nada de habilitarlo siempre "por si acaso".
 - **Ninguno de los dos navega.** Guardar aplica y permanece en la página (los cambios llegan al espacio en segundo plano; las terminales se reinician en su sitio sin cerrar pestañas). Cancelar descarta el borrador y permanece. Para salir de Ajustes se hace clic en una pestaña de sesión.
@@ -70,4 +71,4 @@ Regla vigente para toda la interfaz (Apariencia, Atajos de teclado, Proveedor de
 - **Los desplegables usan `Choice`.** No queda ningún `<select>` nativo: el componente `lib/Choice.svelte` (botón con chevron, listbox con marca en la opción activa, teclado completo) es el único desplegable de la app.
 - **Los controles de ventana comparten el hover neutro** de `weft-button--icon`; el botón de cerrar no lleva hover rojo especial.
 
-**Criterio de cierre.** En una página limpia solo se ve "Guardar cambios" deshabilitado; con un cambio real aparecen "Cancelar" y "Guardar cambios" habilitado; tras guardar o cancelar, la página vuelve al estado limpio y los botones se calman, sin navegar.
+**Criterio de cierre.** En una página limpia solo se ve "Guardar cambios" deshabilitado; con un cambio real aparecen "Cancelar" y "Guardar cambios" habilitado; tras guardar o cancelar, la página vuelve al estado limpio y los botones se calman, sin navegar. Los controles de vista previa en vivo (opacidad, idioma) ni siquiera llegan a ese estado: se aplican y persisten al instante.
