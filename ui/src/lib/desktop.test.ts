@@ -1,7 +1,7 @@
 import { translate } from './messages.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { encodeTerminalKey, encodeTerminalPaste, terminalLinkAt, type TerminalKey } from './desktop.ts'
+import { currentNodeVersion, encodeTerminalKey, encodeTerminalPaste, executeCommand, terminalLinkAt, type TerminalKey } from './desktop.ts'
 
 import { moveWithinGroup, panes, projectPanelWidth, remapPane, sessionNumber, splitRatio } from './layout.ts'
 import { defaultAppearance, promptElementEnabled, promptElements, setPromptElement, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups } from './appearance.ts'
@@ -38,6 +38,20 @@ test('printable text and composing input use the textarea commit path once', () 
   assert.equal(key('🙂'), null)
   assert.equal(key('a', { isComposing: true }), null)
   assert.equal(key('Enter', { isComposing: true }), null)
+})
+
+test('a picked prompt choice executes at once with a final Enter', () => {
+  assert.deepEqual(executeCommand('nvm use 22.23.0', false), ['nvm use 22.23.0', '\r'])
+  assert.deepEqual(executeCommand('cd -- ..', true), ['\x1b[200~cd -- ..\x1b[201~', '\r'])
+})
+
+test('the prompt reveals the active Node version for the picker', () => {
+  assert.equal(currentNodeVersion('jz host ~/x ⑂ main Node v22.23.0\n>'), 'v22.23.0')
+  // Older prompts remain visible: the last one printed wins.
+  const screen = '> git switch\nNode v14.21.3\n> nvm use 16.20.2\nNode v16.20.2\n>'
+  assert.equal(currentNodeVersion(screen), 'v16.20.2')
+  assert.equal(currentNodeVersion('sin node aqui'), null)
+  assert.equal(currentNodeVersion('Node v22\n>'), null)
 })
 
 test('paste uses the PTY mode and prevents embedded bracket terminators', () => {
