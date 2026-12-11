@@ -22,6 +22,12 @@ function __weft_prompt_context
     if test "$WEFT_PROMPT_TIME" = 1
         set -a segments (date '+%H:%M')
     end
+    if test "$WEFT_PROMPT_NODE" = 1; and command -sq node
+        set -l node_version (command node --version 2>/dev/null | string replace -ra '[[:cntrl:]]' '')
+        if test -n "$node_version"
+            set -a segments "Node $node_version"
+        end
+    end
     if set -q segments[1]
         string join '  ' -- $segments
     end

@@ -20,6 +20,12 @@ __weft_prompt_context() {
     if [ "${WEFT_PROMPT_TIME-}" = 1 ]; then
         segments+=("$(date '+%H:%M')")
     fi
+    if [ "${WEFT_PROMPT_NODE-}" = 1 ] && command -v node >/dev/null 2>&1; then
+        node_version=$(command node --version 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')
+        if [ -n "$node_version" ]; then
+            segments+=("Node $node_version")
+        fi
+    fi
     if [ "${#segments[@]}" -gt 0 ]; then
         printf '%s  ' "${segments[@]}"
         printf '\n'
