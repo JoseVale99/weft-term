@@ -157,9 +157,14 @@ fn main() {
                 .find(|window| window.label == "main")
                 .expect("the configuration has a main window");
             let builder = tauri::WebviewWindowBuilder::from_config(app, window)?;
-            window::decorate(builder)
+            let (builder, saved) = window::restore(app, builder);
+            let window = window::decorate(builder)
                 .enable_clipboard_access()
                 .build()?;
+            window::track(&window, saved);
+            if saved.is_some_and(|geometry| geometry.maximized) {
+                let _ = window.maximize();
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

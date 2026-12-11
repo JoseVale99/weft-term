@@ -1,4 +1,176 @@
-use tauri::{Manager, Runtime, WebviewWindowBuilder};
+use serde::{Deserialize, Serialize};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use tauri::{Manager, Runtime, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+
+/// The window geometry the user last left, restored on the next launch.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Geometry {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) maximized: bool,
+}
+
+/// A saved geometry is only usable when it fits a real window.
+fn usable(geometry: Geometry) -> bool {
+    geometry.width.is_finite()
+        && geometry.height.is_finite()
+        && geometry.width >= 400.0
+        && geometry.height >= 300.0
+        && geometry.x.is_finite()
+        && geometry.y.is_finite()
+        && geometry.x.abs() < 100_000.0
+        && geometry.y.abs() < 100_000.0
+}
+
+fn parse_geometry(text: &str) -> Option<Geometry> {
+    let geometry = serde_json::from_str::<Geometry>(text).ok()?;
+    usable(geometry).then_some(geometry)
+}
+
+fn geometry_path<R: Runtime, M: Manager<R>>(manager: &M) -> Option<std::path::PathBuf> {
+    manager
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("window.json"))
+}
+
+fn write_geometry(path: &std::path::Path, geometry: &Geometry) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let text = match serde_json::to_string(geometry) {
+        Ok(text) => text,
+        Err(_) => return,
+    };
+    let temp = path.with_extension("json.tmp");
+    // Atomic swap: a crash mid-write never corrupts the last good geometry.
+    if std::fs::write(&temp, text).is_ok() {
+        let _ = std::fs::rename(&temp, path);
+    }
+}
+
+/// Builds the window where the user last left it; the config default applies
+/// only to the first launch.
+pub fn restore<'a, R: Runtime, M: Manager<R>>(
+    manager: &M,
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> (WebviewWindowBuilder<'a, R, M>, Option<Geometry>) {
+    let Some(path) = geometry_path(manager) else {
+        return (builder, None);
+    };
+    let saved = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| parse_geometry(&text));
+    let Some(geometry) = saved else {
+        return (builder, None);
+    };
+    let builder = builder
+        .position(geometry.x, geometry.y)
+        .inner_size(geometry.width, geometry.height);
+    (builder, Some(geometry))
+}
+
+/// Saves the geometry while the window moves or resizes, debounced, plus once
+/// more when it closes. `saved` seeds the last known normal state.
+pub fn track(window: &WebviewWindow, saved: Option<Geometry>) {
+    let Some(path) = geometry_path(window) else {
+        return;
+    };
+    // While maximized the size and position describe the monitor, so the last
+    // normal geometry is kept for the next unmaximized launch.
+    let last = Arc::new(Mutex::new(saved));
+    let (send, recv) = mpsc::channel::<Geometry>();
+    let writer_path = path.clone();
+    let writer = std::thread::Builder::new()
+        .name("weft-window-geometry".into())
+        .spawn(move || {
+            let mut pending: Option<Geometry>;
+            loop {
+                pending = match recv.recv() {
+                    Ok(geometry) => Some(geometry),
+                    Err(_) => return,
+                };
+                // Debounce: a resize storm ends as one write of the last value.
+                loop {
+                    match recv.recv_timeout(std::time::Duration::from_millis(300)) {
+                        Ok(latest) => pending = Some(latest),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if let Some(geometry) = pending.take() {
+                                write_geometry(&writer_path, &geometry);
+                            }
+                            break;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            if let Some(geometry) = pending.take() {
+                                write_geometry(&writer_path, &geometry);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+    // The writer lives for the whole process; the handle is not needed again.
+    std::mem::forget(writer);
+    let sender = Arc::new(Mutex::new(send));
+    // The handler must outlive this call, so it holds a window handle clone.
+    let handle = window.clone();
+    let on_event = {
+        let last = Arc::clone(&last);
+        let sender = Arc::clone(&sender);
+        move |event: &WindowEvent| {
+            if !matches!(
+                event,
+                WindowEvent::Resized(_)
+                    | WindowEvent::Moved(_)
+                    | WindowEvent::CloseRequested { .. }
+                    | WindowEvent::Destroyed
+            ) {
+                return;
+            }
+            let geometry = capture(&handle, &last);
+            let Some(geometry) = geometry else { return };
+            if let Ok(sender) = sender.lock() {
+                let _ = sender.send(geometry);
+            }
+        }
+    };
+    window.on_window_event(on_event);
+}
+
+/// Reads the current window state as a geometry, keeping the last normal
+/// geometry while maximized so only the flag changes.
+fn capture(window: &WebviewWindow, last: &Mutex<Option<Geometry>>) -> Option<Geometry> {
+    let scale = window.scale_factor().ok()?;
+    let maximized = window.is_maximized().ok()?;
+    let mut guard = last.lock().ok()?;
+    if maximized {
+        // Keep the previous normal geometry; only the flag changes.
+        let normal = (*guard)?;
+        return Some(Geometry {
+            maximized,
+            ..normal
+        });
+    }
+    let size = window.inner_size().ok()?;
+    let position = window.outer_position().ok()?;
+    let geometry = Geometry {
+        x: position.x as f64 / scale,
+        y: position.y as f64 / scale,
+        width: size.width as f64 / scale,
+        height: size.height as f64 / scale,
+        maximized: false,
+    };
+    if !usable(geometry) {
+        return None;
+    }
+    *guard = Some(geometry);
+    Some(geometry)
+}
 
 #[cfg(target_os = "macos")]
 pub fn decorate<'a, R: Runtime, M: Manager<R>>(
@@ -246,5 +418,69 @@ mod platform {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn geometry_round_trips_through_the_saved_file_format() {
+        let geometry = Geometry {
+            x: -8.0,
+            y: 24.0,
+            width: 1440.0,
+            height: 900.0,
+            maximized: false,
+        };
+        let text = serde_json::to_string(&geometry).expect("serialize");
+        assert_eq!(parse_geometry(&text), Some(geometry));
+    }
+
+    #[test]
+    fn unusable_geometries_are_rejected() {
+        let valid = Geometry {
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 900.0,
+            maximized: false,
+        };
+        let too_small = Geometry {
+            width: 10.0,
+            ..valid
+        };
+        let text = serde_json::to_string(&too_small).expect("serialize");
+        assert_eq!(parse_geometry(&text), None);
+        let nan = Geometry {
+            x: f64::NAN,
+            ..valid
+        };
+        let text = serde_json::to_string(&nan).expect("serialize");
+        assert_eq!(parse_geometry(&text), None);
+        assert_eq!(parse_geometry("no es json"), None);
+    }
+
+    #[test]
+    fn a_maximized_launch_keeps_the_last_normal_geometry() {
+        let normal = Geometry {
+            x: 10.0,
+            y: 20.0,
+            width: 1440.0,
+            height: 900.0,
+            maximized: false,
+        };
+        let maximized = Geometry {
+            maximized: true,
+            ..normal
+        };
+        let text = serde_json::to_string(&maximized).expect("serialize");
+        let parsed = parse_geometry(&text).expect("usable");
+        assert!(parsed.maximized);
+        assert_eq!(
+            (parsed.x, parsed.y, parsed.width, parsed.height),
+            (10.0, 20.0, 1440.0, 900.0)
+        );
     }
 }
