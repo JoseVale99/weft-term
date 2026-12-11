@@ -1147,6 +1147,43 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_prompt_shows_the_active_node_version_when_enabled() {
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let home = base.join(format!("weft node {}", std::process::id()));
+        let fake_bin = home.join("bin");
+        std::fs::create_dir_all(&fake_bin).expect("bin");
+        std::fs::write(fake_bin.join("node"), "#!/bin/sh\necho v22.0.0\n").expect("fake node");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            fake_bin.join("node"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("chmod");
+
+        let sessions = DesktopSessions::default();
+        let integration = crate::shell::ShellIntegration::new(home.join("config.toml"));
+        let preferences = weft_config::Desktop {
+            terminal_context: true,
+            prompt_node: true,
+            ..Default::default()
+        };
+        let mut startup = integration.startup("bash", &preferences).expect("startup");
+        let path = std::env::var("PATH").unwrap_or_default();
+        startup
+            .env
+            .push(("PATH", format!("{}:{path}", fake_bin.to_string_lossy())));
+        let id = sessions
+            .start_program("bash", startup, 100, 40, None, None)
+            .expect("shell");
+        wait_for(&sessions, id, "Node v22.0.0");
+        sessions.close(id).expect("close");
+        std::fs::remove_dir_all(home).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_created_shell_keeps_its_native_starting_directory_in_snapshots() {
         let directory =
             std::env::temp_dir().join(format!("weft desktop cwd 日本語 {}", std::process::id()));
