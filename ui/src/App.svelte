@@ -943,16 +943,16 @@
         {#if conflictingKeys}<p role="alert" class="mb-3 text-sm text-red-400">{t("Hay combinaciones repetidas. Elige una distinta para cada acción.")}</p>{/if}
         <div class="divide-y divide-content/10 overflow-hidden rounded-xl border border-content/10 bg-panel">
           {#each shortcutEntries as [action, item] (action)}
-            <label class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">{t(item.label)}
+            <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">{t(item.label)}
               <span class="flex items-center gap-2 text-xs text-muted">
                 <kbd class="rounded border border-content/15 bg-surface px-2 py-1">{t(shortcutGroups[item.group].label)}</kbd>
-                <select aria-label={t(item.label)} class="min-w-20 rounded-md border border-content/15 bg-surface p-1.5 text-content" bind:value={appearance.desktop.shortcuts[action]}>
-                  {#each shortcutGroups[item.group].keys as code}
-                    <option value={code}>{t(shortcutKeyLabel(code))}</option>
-                  {/each}
-                </select>
+                <span class="w-24">
+                  <Choice label={t(item.label)} mono value={appearance.desktop.shortcuts[action]}
+                    options={shortcutGroups[item.group].keys.map(code => ({ value: code, label: t(shortcutKeyLabel(code)) }))}
+                    onchange={next => appearance.desktop.shortcuts[action] = next} />
+                </span>
               </span>
-            </label>
+            </div>
           {/each}
         </div>
         <button class="weft-button mt-4" onclick={() => appearance.desktop.shortcuts = { ...defaultAppearance.desktop.shortcuts }}>{t("Restablecer atajos")}</button>
