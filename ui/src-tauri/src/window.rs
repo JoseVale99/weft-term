@@ -4,17 +4,20 @@ use tauri::{Manager, Runtime, WebviewWindowBuilder};
 pub fn decorate<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
 ) -> WebviewWindowBuilder<'a, R, M> {
+    // The webview paints its own translucency from the terminal opacity
+    // setting; the window itself just allows it.
     builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(14.0, 15.0))
+        .transparent(true)
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn decorate<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
 ) -> WebviewWindowBuilder<'a, R, M> {
-    builder.decorations(false)
+    builder.decorations(false).transparent(true)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]

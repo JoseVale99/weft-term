@@ -25,7 +25,7 @@
   place-items: center;
   border-radius: .65rem;
   background: var(--weft-accent);
-  color: var(--weft-surface);
+  color: var(--weft-surface-solid, var(--weft-surface));
 }
 
 .active-session {

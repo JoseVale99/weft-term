@@ -90,7 +90,7 @@ export function setPromptElement(desktop: Appearance['desktop'], element: Prompt
 export const promptElements: PromptElement[] = ['user', 'host', 'directory', 'git', 'time', 'node']
 
 export const defaultAppearance = {
-  terminal: { theme: 'weft-dark', font_size: 15 },
+  terminal: { theme: 'weft-dark', font_size: 15, opacity: 100 },
   themes: [] as CustomTheme[],
   desktop: {
     language: 'es' as 'es' | 'en',

@@ -12,6 +12,7 @@
     id,
     shortcuts,
     fontSize = 15,
+    opacity = 1,
     fontFamily = '',
     cursor = 'underline',
     density = 'normal',
@@ -32,6 +33,8 @@
     id: number
     shortcuts: Appearance['desktop']['shortcuts']
     fontSize?: number
+    /** Window background translucency from 0 to 1; text stays opaque. */
+    opacity?: number
     fontFamily?: string
     cursor?: Appearance['desktop']['cursor']
     density?: Appearance['desktop']['density']
@@ -197,6 +200,19 @@
     const { padding, height: heightRatio } = spacing[density]
     const defaultBackground = background
     const defaultForeground = foreground
+    // Terminal translucency: background fills take the alpha, glyphs do not.
+    const paint = (color: string, alpha: number) => {
+      if (alpha >= 1) return color
+      const hex = color.match(/^#([0-9a-f]{6}|[0-9a-f]{3})$/i)
+      if (hex) {
+        const digits = hex[1].length === 3 ? hex[1].split('').map(digit => digit + digit).join('') : hex[1]
+        const value = Number.parseInt(digits, 16)
+        return `rgba(${value >> 16 & 255}, ${value >> 8 & 255}, ${value & 255}, ${alpha})`
+      }
+      const channels = color.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/)
+      if (channels) return `rgba(${channels[1]}, ${channels[2]}, ${channels[3]}, ${alpha})`
+      return color
+    }
     const caretColor = cursorColor ?? foreground
     if (!container || !canvas) return
     const context = canvas.getContext('2d')
@@ -272,7 +288,8 @@
         canvas.height = pixelHeight
       }
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
-      context.fillStyle = defaultBackground
+      const backgroundAlpha = Math.max(0, Math.min(1, opacity))
+      context.fillStyle = paint(defaultBackground, backgroundAlpha)
       context.fillRect(0, 0, width, height)
       context.textBaseline = 'alphabetic'
       appliedFont = ''
@@ -296,7 +313,7 @@
           let end = column + 1
           while (end < cells.length && sameColor(cells[end].bg, background)) end++
           if (background) {
-            context.fillStyle = rgb(background, defaultBackground)
+            context.fillStyle = paint(rgb(background, defaultBackground), backgroundAlpha)
             context.fillRect(padding + column * cellWidth, y, (end - column) * cellWidth, lineHeight)
           }
           column = end
