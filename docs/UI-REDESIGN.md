@@ -58,3 +58,16 @@ Las referencias de Termius aportadas por el usuario orientan la variedad de pale
 **Rendimiento.** Se alternaron la compilación anterior a los cambios de barra (`791079a`) y la compilación nueva, ambas con la interfaz empaquetada. El primer contraste detectó un eco más lento en la nueva ventana. El renderizado ahora reutiliza el texto de las filas intactas y omite las filas sin texto visible ni fondo propio. En la última muestra, con cinco arranques y 25 pulsaciones por versión, la mediana de arranque fue de 902 a 963 ms y la de eco de 32,8 a 33,4 ms. Son cifras orientativas de X11 a 1× con una muestra pequeña. El tiempo de arranque varió entre corridas.
 
 **GitHub.** Tras publicar la implementación de la barra, los paneles y los temas, aprobaron los seis trabajos de la matriz en `b232309`. La optimización posterior del renderizado también pasó el chequeo de Svelte, las pruebas de interfaz, la compilación nativa y una comprobación visual de los espacios con fondo ANSI. [Ejecución de CI](https://github.com/JoseVale99/weft-term/actions/runs/48464362762)
+
+## 5. Disciplina de controles: Guardar, Cancelar y desplegables
+
+Regla vigente para toda la interfaz (Apariencia, Atajos de teclado, Proveedor de IA, panel de herramientas y cualquier par Guardar/Cancelar futuro):
+
+- **Cancelar solo existe cuando hay algo que cancelar.** El botón se oculta mientras el borrador coincida con lo guardado; no es un botón de salida.
+- **Guardar solo se habilita con cambios reales.** El botón primario queda deshabilitado cuando no hay nada que guardar (además de las condiciones propias de cada formulario). Nada de habilitarlo siempre "por si acaso".
+- **Ninguno de los dos navega.** Guardar aplica y permanece en la página (los cambios llegan al espacio en segundo plano; las terminales se reinician en su sitio sin cerrar pestañas). Cancelar descarta el borrador y permanece. Para salir de Ajustes se hace clic en una pestaña de sesión.
+- **El estado "con cambios" se calcula contra una línea base.** En Apariencia se compara el borrador con la configuración guardada (comparación profunda e insensible al orden de claves, `appearanceDirty` en `App.svelte`); en Proveedor de IA, la conexión contra la última cargada o guardada (`connectionDirty`). El editor de archivos del panel derecho ya seguía este patrón con su flag `dirty`.
+- **Los desplegables usan `Choice`.** No queda ningún `<select>` nativo: el componente `lib/Choice.svelte` (botón con chevron, listbox con marca en la opción activa, teclado completo) es el único desplegable de la app.
+- **Los controles de ventana comparten el hover neutro** de `weft-button--icon`; el botón de cerrar no lleva hover rojo especial.
+
+**Criterio de cierre.** En una página limpia solo se ve "Guardar cambios" deshabilitado; con un cambio real aparecen "Cancelar" y "Guardar cambios" habilitado; tras guardar o cancelar, la página vuelve al estado limpio y los botones se calman, sin navegar.
