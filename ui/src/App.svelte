@@ -162,6 +162,7 @@
     ? currentDirectory.replace(/^(.+)[\\/]([^\\/]+[\\/][^\\/]+)$/, '…/$2')
     : currentDirectory)
   let gitContext = $state<GitContext | null>(null)
+  let refreshGitContext = () => {}
 
   $effect(() => {
     const id = current?.focused
@@ -174,10 +175,15 @@
       const result = await invoke<GitContext | null>('project_git_context', { id }).catch(() => null)
       if (!live) return
       gitContext = result
-      refresh = setTimeout(readGitContext, 5000)
+      refresh = setTimeout(readGitContext, 2500)
+    }
+    refreshGitContext = () => {
+      if (!live) return
+      clearTimeout(refresh)
+      void readGitContext()
     }
     void readGitContext()
-    return () => { live = false; clearTimeout(refresh) }
+    return () => { live = false; clearTimeout(refresh); refreshGitContext = () => {} }
   })
 
 
@@ -1039,6 +1045,7 @@
                     <Terminal {id} prompt={savedAppearance.desktop} branch={tab.focused === id ? gitContext?.branch : undefined} shortcuts={savedAppearance.desktop.shortcuts} fontSize={savedAppearance.terminal.font_size} opacity={terminalOpacity} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
                       fontFamily={savedAppearance.desktop.font_family} cursor={savedAppearance.desktop.cursor} density={savedAppearance.desktop.density}
                       focused={view === 'terminal' && tab.focused === id} focusRequest={terminalFocus} onFocus={() => focusPane(tab.id, id)}
+                      onRan={refreshGitContext}
                       onTitle={title => updatePane(id, { title: title || 'Terminal' })}
                       onDirectory={cwd => updatePane(id, { cwd })}
                       onExit={() => updatePane(id, { exited: true })} />
