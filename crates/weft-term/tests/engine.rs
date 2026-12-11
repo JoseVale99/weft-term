@@ -212,6 +212,39 @@ fn reflow_keeps_both_cells_of_a_wide_character_together() {
 }
 
 #[test]
+fn widening_reflows_wrapped_output_deep_in_history() {
+    let mut terminal = term(40, 4);
+    // A 100-column line wraps at 40 and scrolls deep into the scrollback, as
+    // fastfetch run beside open panels does.
+    let long = format!("{}\r\n", "A".repeat(100));
+    terminal.feed(long.as_bytes());
+    for _ in 0..20 {
+        terminal.feed(b"filler\r\n");
+    }
+    terminal.resize(40, 4);
+    let scan = |terminal: &Terminal| {
+        let mut found: Vec<String> = (0..=terminal.grid.history_len())
+            .filter_map(|offset| {
+                (0..4)
+                    .map(|y| terminal.grid.view_line(y, offset))
+                    .find(|line| line.starts_with("AAAA"))
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    // Deep in the scrollback the run is still three narrow fragments.
+    assert_eq!(
+        scan(&terminal),
+        vec!["A".repeat(20), "A".repeat(40), "A".repeat(40)]
+    );
+
+    terminal.resize(80, 4);
+    // The run re-joins and re-wraps at the new width, wherever it sat.
+    assert_eq!(scan(&terminal), vec!["A".repeat(20), "A".repeat(80)]);
+}
+
+#[test]
 fn resizing_an_alternate_screen_preserves_the_reflowed_shell_cursor_on_exit() {
     let mut terminal = term(16, 4);
     terminal.feed(b"abcdefghij\x1b[?1049hAPPLICATION");
