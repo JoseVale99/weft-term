@@ -52,7 +52,6 @@
   $effect(() => { language.current = savedAppearance.desktop.language; document.documentElement.lang = language.current })
   let fileDrafts = $state<FileDrafts>({})
   let projectTools: ProjectTools | undefined = $state()
-  let workspaceFocus: HTMLElement | null = null
 
   let themeQuery = $state('')
   let themeKind = $state<'all' | 'dark' | 'light' | 'custom'>('all')
@@ -503,13 +502,6 @@
     } catch (reason) { error = String(reason) }
   }
 
-  async function returnToWorkspace() {
-    const previousFocus = workspaceFocus
-    view = 'terminal'
-    await tick()
-    if (view === 'terminal' && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
-  }
-
   async function saveAppearance() {
     if (!settingsReady || savingAppearance || savingTheme || conflictingKeys) return
     savingAppearance = true
@@ -563,8 +555,10 @@
 
   function cancelAppearance() {
     if (savingAppearance || savingTheme) return
+    // Discard the draft but stay on the settings page; the Cancel button is
+    // not an exit, clicking a session tab is.
     appearance = structuredClone(savedAppearance)
-    void returnToWorkspace()
+    notice = ''
   }
 
   async function openTransfer(mode: 'import' | 'export') {
@@ -979,9 +973,7 @@
     {/if}
     <!-- Keep the workspace mounted so switching views preserves editor and PTY state. -->
     {#if current}
-      <section aria-label={t("Espacio de terminal")} onfocusin={event => {
-        if (event.target instanceof HTMLElement) workspaceFocus = event.target
-      }} class={['min-h-0 flex-1 flex-col', view === 'terminal' ? 'flex' : 'hidden']}>
+      <section aria-label={t("Espacio de terminal")} class={['min-h-0 flex-1 flex-col', view === 'terminal' ? 'flex' : 'hidden']}>
         <div class="relative flex min-h-0 flex-1 overflow-hidden">
           <div class="min-h-0 min-w-0 flex-1 overflow-hidden">
             {#key current.id}
