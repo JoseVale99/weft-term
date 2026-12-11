@@ -46,6 +46,21 @@ export const shortcutKeyLabel = (code: string) => ({
   End: 'Fin', Home: 'Inicio', Escape: 'Esc', Insert: 'Insert',
 }[code] ?? code.replace(/^Key/, ''))
 
+const shortcutPrefixes = {
+  commandShift: 'Ctrl ⇧',
+  commandAltShift: 'Ctrl ⌥ ⇧',
+  command: 'Ctrl',
+  shift: '⇧',
+  plain: '',
+} as const
+
+/** Human text for one binding, e.g. `Ctrl ⇧ T`, for menus and tooltips. */
+export function shortcutHint(action: Shortcut, bindings: ShortcutBindings): string {
+  const prefix = shortcutPrefixes[shortcuts[action].group]
+  const key = shortcutKeyLabel(bindings[action])
+  return prefix ? `${prefix} ${key}` : key
+}
+
 export function shortcutConflict(bindings: ShortcutBindings): boolean {
   return new Set(shortcutEntries.map(([action, item]) => `${item.group}:${bindings[action]}`)).size !== shortcutEntries.length
 }
