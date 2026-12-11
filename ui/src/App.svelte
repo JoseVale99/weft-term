@@ -254,9 +254,9 @@
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return
-    if (action === 'reopen_tab') void reopenTab()
+    if (action === 'reopen_tab') withLeave(() => void reopenTab())
     else if (action === 'settings') view = 'appearance'
-    else if (action === 'new_tab') void addTab()
+    else if (action === 'new_tab') withLeave(() => void addTab())
     else if (action === 'close_tab' && active !== null) void closeTab(active)
     else if (action === 'toggle_sessions') sidebarExpanded = !sidebarExpanded
     else if (current && view === 'terminal') {
@@ -405,8 +405,10 @@
       suppressTabClick = false
       return
     }
-    active = id
-    view = 'terminal'
+    withLeave(() => {
+      active = id
+      view = 'terminal'
+    })
   }
 
   function rename(tab: Tab) {
@@ -580,6 +582,26 @@
     notice = ''
   }
 
+  // Leaving the settings page with draft edits asks first: save, discard, or
+  // stay. Live-preview controls never trip this because they auto-apply.
+  let pendingLeave: (() => void) | null = $state(null)
+  function withLeave(action: () => void) {
+    if (!inSettings || !appearanceDirty) { action(); return }
+    pendingLeave = action
+  }
+  async function leaveSave() {
+    await saveAppearance()
+    const next = pendingLeave
+    pendingLeave = null
+    if (!appearanceDirty) next?.()
+  }
+  function leaveDiscard() {
+    cancelAppearance()
+    const next = pendingLeave
+    pendingLeave = null
+    next?.()
+  }
+
   async function openTransfer(mode: 'import' | 'export') {
     transferError = ''
     transferText = ''
@@ -682,7 +704,7 @@
       {#if desktop}<div class="min-w-6 flex-1 self-stretch" data-tauri-drag-region></div>{/if}
     </nav>
     {/if}
-    <button class="weft-button weft-button--icon" aria-label={t("Nueva pestaña")} title={t("Nueva pestaña")} disabled={!desktop || creating} onclick={addTab}><Plus size={17} aria-hidden="true" /></button>
+    <button class="weft-button weft-button--icon" aria-label={t("Nueva pestaña")} title={t("Nueva pestaña")} disabled={!desktop || creating} onclick={() => withLeave(() => void addTab())}><Plus size={17} aria-hidden="true" /></button>
     <button class="weft-button weft-button--icon" bind:this={sidebarToggle} aria-label={t("Sesiones y espacios guardados")} title={t("Sesiones y espacios guardados")} aria-expanded={sidebarExpanded} onclick={() => sidebarExpanded = !sidebarExpanded}><PanelLeft size={16} aria-hidden="true" /></button>
     {#if view === 'terminal' && current}
       {@const tab = current}
@@ -718,7 +740,7 @@
       <h2 class="text-xs font-semibold text-muted">{t("Sesiones")}</h2>
       <div class="flex gap-1">
         <button class="weft-button weft-button--icon" aria-label={t("Nueva terminal")} title={t("Nueva terminal")}
-          disabled={!desktop || creating} onclick={addTab}><Plus size={16} aria-hidden="true" /></button>
+          disabled={!desktop || creating} onclick={() => withLeave(() => void addTab())}><Plus size={16} aria-hidden="true" /></button>
         <button class="weft-button weft-button--icon" aria-label={t("Plegar sesiones")} title={t("Plegar sesiones")} onclick={collapseSidebar}>
           <PanelLeftClose size={16} aria-hidden="true" />
         </button>
@@ -754,7 +776,7 @@
       <div class="max-h-48 overflow-auto border-t border-content/10 px-3 py-4">
         <h2 class="mb-2 px-2 text-[11px] font-medium uppercase tracking-widest text-muted">{t("Espacios guardados")}</h2>
         {#each workspaceNames as name}
-          <button class="flex w-full items-center gap-2 truncate rounded-lg px-2 py-2 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => openWorkspace(name)}><FolderOpen size={16} class="shrink-0" aria-hidden="true" /><span class="truncate">{name}</span></button>
+          <button class="flex w-full items-center gap-2 truncate rounded-lg px-2 py-2 text-left text-muted hover:bg-content/5 hover:text-content" onclick={() => withLeave(() => void openWorkspace(name))}><FolderOpen size={16} class="shrink-0" aria-hidden="true" /><span class="truncate">{name}</span></button>
         {/each}
       </div>
     {/if}
@@ -763,8 +785,8 @@
     {/if}
     <div class="mt-auto grid gap-1 border-t border-content/10 p-1">
       {#if closedTabs.length > 0}<button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Reabrir última pestaña")} title={t("Reabrir última pestaña")} onclick={reopenTab}><RotateCcw size={16} aria-hidden="true" />{#if sidebarExpanded}{t("Reabrir pestaña")}{/if}</button>{/if}
-      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Asistente")} title={t("Asistente")} aria-current={view === 'assistant' ? 'page' : undefined} onclick={() => void openAssistant()}><Bot size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Asistente")}{/if}</button>
-      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Consumo de IA")} title={t("Consumo de IA")} onclick={openUsage}><ChartPie size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Consumo de IA")}{/if}</button>
+      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Asistente")} title={t("Asistente")} aria-current={view === 'assistant' ? 'page' : undefined} onclick={() => withLeave(() => void openAssistant())}><Bot size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Asistente")}{/if}</button>
+      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Consumo de IA")} title={t("Consumo de IA")} onclick={() => withLeave(() => void openUsage())}><ChartPie size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Consumo de IA")}{/if}</button>
       <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Ajustes")} title={t("Ajustes")} aria-current={inSettings ? 'page' : undefined} onclick={() => { view = 'appearance'; settingsSection = 'themes'; notice = '' }}><SlidersHorizontal size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Ajustes")}{/if}</button>
     </div>
   </aside>
@@ -1064,6 +1086,19 @@
   {#if editingTheme}
     <ThemeEditor initial={editingTheme.original} base={selectedCustomTheme ? resolveTheme(theme.kind === 'light' ? 'weft-light' : 'weft-dark', false, true) : theme}
       reserved={[...themeCatalog.map(item => item.name), 'dark', 'light']} onApply={applyTheme} onCancel={() => editingTheme = null} />
+  {/if}
+  {#if pendingLeave}
+    <dialog use:openDialog class="m-auto w-full max-w-md rounded-2xl bg-panel p-0 text-content backdrop:bg-black/50" oncancel={() => { pendingLeave = null }}>
+      <form class="w-full max-w-md rounded-2xl border border-content/15 bg-panel p-6" onsubmit={event => { event.preventDefault(); void leaveSave() }}>
+        <h2 class="text-lg font-semibold">{t("¿Desea guardar los cambios?")}</h2>
+        <p class="mt-2 text-sm text-muted">{t("Hay ajustes sin guardar. Guárdalos o descártalos antes de salir.")}</p>
+        <div class="mt-6 flex justify-end gap-3">
+          <button type="button" class="weft-button weft-button--quiet" onclick={() => pendingLeave = null}>{t("Quedarse")}</button>
+          <button type="button" class="weft-button" onclick={leaveDiscard}>{t("Descartar")}</button>
+          <button type="submit" class="weft-button weft-button--primary">{t("Guardar")}</button>
+        </div>
+      </form>
+    </dialog>
   {/if}
   {#if savingWorkspace}
     <dialog use:openDialog class="m-auto w-full max-w-md rounded-2xl bg-panel p-0 text-content backdrop:bg-black/50" oncancel={() => { savingWorkspace = false; renaming = null }}>
