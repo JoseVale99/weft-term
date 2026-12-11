@@ -10,6 +10,8 @@ const english: Record<string, string> = {
   "Buscar versiones instaladas de Node": "Search installed Node versions",
   "Buscar ramas locales": "Search local branches",
   "Buscar carpetas": "Search folders",
+  "Elegir fuente instalada": "Pick an installed font",
+  "No se encontraron fuentes instaladas.": "No installed fonts were found.",
   "Pestañas": "Tabs",
   "Personalizar terminal": "Terminal customization",
   "Usuario": "User",

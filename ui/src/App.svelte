@@ -6,6 +6,7 @@
   import WindowControls, { type WindowControlLayout } from './lib/WindowControls.svelte'
   import Terminal from './lib/Terminal.svelte'
   import ShortcutHint from './lib/ShortcutHint.svelte'
+  import FontPicker from './lib/FontPicker.svelte'
   import ProjectTools, { type FileDrafts } from './lib/ProjectTools.svelte'
   import Assistant from './lib/Assistant.svelte'
   import Usage from './lib/Usage.svelte'
@@ -868,7 +869,7 @@
           </div>
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
             <label class="grid gap-2">{t("Familia monoespaciada")}
-              <input class="rounded-md border border-content/15 bg-panel p-2" placeholder={t("Fuente del sistema")} maxlength="80" bind:value={appearance.desktop.font_family} />
+              <FontPicker value={appearance.desktop.font_family} onchange={family => appearance.desktop.font_family = family} />
             </label>
             <label class="grid gap-2">Cursor
               <div><Choice label={t("Cursor")} value={appearance.desktop.cursor} options={[{ value: 'underline', label: t("Subrayado") }, { value: 'bar', label: t("Barra") }, { value: 'block', label: t("Bloque") }]} onchange={value => appearance.desktop.cursor = value as Appearance['desktop']['cursor']} /></div>
