@@ -319,23 +319,10 @@ impl Grid {
             .unwrap_or(0)
             .max(cursor.y);
 
-        // Reflow the visible screen, its continuation in history and enough
-        // recent history to fill any newly available rows.
-        let mut hard_lines = rows.saturating_sub(self.rows);
-        let prepend = self
-            .scrollback
-            .iter()
-            .rev()
-            .take_while(|row| {
-                if row.wrap != 0 {
-                    return true;
-                }
-                let include = hard_lines > 0;
-                hard_lines = hard_lines.saturating_sub(1);
-                include
-            })
-            .count();
-        let prefix = self.scrollback.split_off(self.scrollback.len() - prepend);
+        // Reflow the whole history: every soft-wrapped run re-joins at the new
+        // width, so output captured narrow (a split, closed panels) reads
+        // correctly once the terminal is wider, however far back it sits.
+        let prefix = self.scrollback.split_off(0);
         let visible = self
             .main
             .cells
