@@ -400,9 +400,10 @@ fn spawn_macos_child(
     }
     let mut pid: libc::pid_t = 0;
     // SAFETY: every string pointer stays alive through the call, and the
-    // spawned child replaces itself with the shell immediately.
-    if unsafe {
-        libc::posix_spawn(
+    // spawned child replaces itself with the shell immediately. `posix_spawnp`
+    // keeps the PATH lookup the standard `Command` would do.
+    let spawned = unsafe {
+        libc::posix_spawnp(
             &mut pid,
             program.as_ptr(),
             actions,
@@ -410,9 +411,11 @@ fn spawn_macos_child(
             argv.as_ptr(),
             envp.as_ptr(),
         )
-    } != 0
-    {
-        return Err(io::Error::last_os_error());
+    };
+    if spawned != 0 {
+        // posix_spawn functions report the error number in the return value
+        // and leave errno untouched.
+        return Err(io::Error::from_raw_os_error(spawned));
     }
     Ok(PtyChild { pid: pid as u32 })
 }
