@@ -15,8 +15,8 @@
         "label": "main",
         "create": false,
         "title": "Weft",
-        "width": 1280,
-        "height": 800,
+        "width": 1440,
+        "height": 900,
         "minWidth": 640,
         "minHeight": 400
       }
