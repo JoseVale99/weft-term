@@ -1077,6 +1077,10 @@ mod tests {
     #[test]
     fn bash_customization_renders_in_the_pty_and_preserves_piped_ls() {
         let home = std::env::temp_dir().join(format!("weft listing {}", std::process::id()));
+        // bash reports the canonical working directory (macOS mounts /var as a
+        // symlink to /private/var), so HOME must be canonical for the prompt's
+        // $HOME prefix to collapse into `~`.
+        let home = home.canonicalize().unwrap_or(home);
         let directory = home.join("prompt-directory");
         std::fs::create_dir_all(&directory).expect("directory");
         std::fs::write(
