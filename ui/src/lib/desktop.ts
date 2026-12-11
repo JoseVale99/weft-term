@@ -26,6 +26,15 @@ export interface Snapshot {
   scroll?: number
   cwd: string | null
   bracketed_paste?: boolean
+  /** xterm mouse tracking the program asked for; the UI forwards the mouse when active. */
+  mouse?: MouseDto
+}
+
+export interface MouseDto {
+  click: boolean
+  drag: boolean
+  any: boolean
+  sgr: boolean
 }
 
 /** Wire form: `null` marks a row that is unchanged since the previous snapshot. */
@@ -99,6 +108,36 @@ export function encodeTerminalPaste(text: string, bracketed: boolean): string {
   // A pasted closing marker must not escape the application's paste transaction.
   const content = text.replaceAll('\x1b', '').replace(/\r\n|\n/g, '\r')
   return bracketed ? `\x1b[200~${content}\x1b[201~` : content
+}
+
+/** The active mouse modes decide whether the UI forwards or selects. */
+export const mouseActive = (mouse: MouseDto | undefined): boolean =>
+  !!mouse && (mouse.click || mouse.drag || mouse.any)
+
+export interface TerminalMouse {
+  /** xterm button code: 0 left, 1 middle, 2 right, 64 wheel up, 65 wheel down. */
+  button: number
+  action: 'press' | 'release' | 'motion'
+  motion?: boolean
+  shift?: boolean
+  alt?: boolean
+  ctrl?: boolean
+}
+
+/** Encodes one mouse event as xterm SGR (`1006`) or X10 fallback. */
+export function encodeTerminalMouse(event: TerminalMouse, column: number, row: number, sgr: boolean): string {
+  let code = event.button
+  if (event.motion && event.button < 64) code += 32
+  if (event.shift) code += 4
+  if (event.alt) code += 8
+  if (event.ctrl) code += 16
+  if (sgr) {
+    const terminator = event.action === 'release' ? 'm' : 'M'
+    return `\x1b[<${code};${column + 1};${row + 1}${terminator}`
+  }
+  // X10: release reports button 3, coordinates arrive one-based behind a +32 bias.
+  const reported = event.action === 'release' ? 3 : code
+  return `\x1b[M${String.fromCharCode(reported + 32, column + 33, row + 33)}`
 }
 
 /** A picked prompt choice runs at once: the command goes in (paste-safe) followed by Enter. */

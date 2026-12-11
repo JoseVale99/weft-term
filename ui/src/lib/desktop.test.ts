@@ -1,7 +1,7 @@
 import { translate } from './messages.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { currentNodeVersion, encodeTerminalKey, encodeTerminalPaste, executeCommand, terminalLinkAt, type TerminalKey } from './desktop.ts'
+import { currentNodeVersion, encodeTerminalKey, encodeTerminalMouse, encodeTerminalPaste, executeCommand, mouseActive, terminalLinkAt, type TerminalKey, type TerminalMouse } from './desktop.ts'
 
 import { moveWithinGroup, panes, projectPanelWidth, remapPane, sessionNumber, splitRatio } from './layout.ts'
 import { defaultAppearance, promptElementEnabled, promptElements, setPromptElement, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups } from './appearance.ts'
@@ -52,6 +52,26 @@ test('the prompt reveals the active Node version for the picker', () => {
   assert.equal(currentNodeVersion(screen), 'v16.20.2')
   assert.equal(currentNodeVersion('sin node aqui'), null)
   assert.equal(currentNodeVersion('Node v22\n>'), null)
+})
+
+const mouse: TerminalMouse = { button: 0, action: 'press' }
+
+test('mouse events encode as xterm SGR or X10 frames', () => {
+  assert.equal(encodeTerminalMouse({ ...mouse }, 3, 4, true), '\x1b[<0;4;5M')
+  assert.equal(encodeTerminalMouse({ ...mouse, action: 'release' }, 3, 4, true), '\x1b[<0;4;5m')
+  assert.equal(encodeTerminalMouse({ ...mouse, motion: true }, 0, 0, true), '\x1b[<32;1;1M')
+  assert.equal(encodeTerminalMouse({ ...mouse, button: 64 }, 9, 2, true), '\x1b[<64;10;3M')
+  assert.equal(encodeTerminalMouse({ ...mouse, ctrl: true, shift: true }, 1, 1, true), '\x1b[<20;2;2M')
+  assert.equal(encodeTerminalMouse({ ...mouse }, 3, 4, false), '\x1b[M $%')
+  // X10 release reports button 3 instead of the real one.
+  assert.equal(encodeTerminalMouse({ ...mouse, action: 'release' }, 3, 4, false), '\x1b[M#$%')
+})
+
+test('mouse tracking decides between forwarding and selecting', () => {
+  assert.equal(mouseActive(undefined), false)
+  assert.equal(mouseActive({ click: false, drag: false, any: false, sgr: true }), false)
+  assert.equal(mouseActive({ click: true, drag: false, any: false, sgr: false }), true)
+  assert.equal(mouseActive({ click: false, drag: true, any: false, sgr: false }), true)
 })
 
 test('paste uses the PTY mode and prevents embedded bracket terminators', () => {
