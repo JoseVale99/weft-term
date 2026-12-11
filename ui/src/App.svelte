@@ -675,7 +675,7 @@
 
 <div
   class="workbench flex h-dvh min-h-80 flex-col overflow-hidden bg-surface font-sans text-sm text-content"
-  style={`--weft-opacity:${terminalOpacity};--weft-surface-solid:${theme.surface};--weft-panel-solid:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent};--weft-surface:color-mix(in srgb,var(--weft-surface-solid) calc(var(--weft-opacity)*100%),transparent);--weft-panel:color-mix(in srgb,var(--weft-panel-solid) calc(var(--weft-opacity)*100%),transparent);--weft-terminal:${theme.surface};color-scheme:${theme.kind}`}
+  style={`--weft-opacity:${terminalOpacity};--weft-surface-solid:${theme.surface};--weft-panel-solid:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent};--weft-surface:color-mix(in srgb,var(--weft-surface-solid) calc(var(--weft-opacity)*100%),transparent);--weft-panel:color-mix(in srgb,var(--weft-panel-solid) calc(var(--weft-opacity)*100%),transparent);color-scheme:${theme.kind}`}
 >
   <header class="workbench-header flex min-h-12 shrink-0 items-center gap-2 border-b border-content/10 px-3 py-1.5"
     class:mac-titlebar={nativeWindowControls === true}>
