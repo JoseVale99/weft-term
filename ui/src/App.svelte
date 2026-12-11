@@ -526,7 +526,8 @@
         await respawnPanes()
         notice = t("Terminales reiniciadas con la nueva configuración.")
       }
-      if (inSettings) await returnToWorkspace()
+      // Stay on the settings page after saving; the changes already applied to
+      // the workspace in the background.
     } catch (reason) { error = String(reason) }
     finally { savingAppearance = false }
   }
