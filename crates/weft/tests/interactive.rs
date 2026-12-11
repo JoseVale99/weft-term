@@ -32,6 +32,23 @@ fn collect(receiver: &mpsc::Receiver<Vec<u8>>, all: &mut String, limit: Duration
     }
 }
 
+/// Drains output until `wanted` holds or `limit` passes.
+fn wait_for(
+    receiver: &mpsc::Receiver<Vec<u8>>,
+    output: &mut String,
+    limit: Duration,
+    mut wanted: impl FnMut(&str) -> bool,
+) -> bool {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        collect(receiver, output, Duration::from_millis(200));
+        if wanted(output) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Closes the focused pane, then any pane left open.
 ///
 /// A shell swallows what arrives before its first prompt (a login profile can
@@ -205,32 +222,50 @@ fn a_pane_splits_to_the_right_and_runs_a_command() {
     let mut output = String::new();
     collect(&receiver, &mut output, Duration::from_secs(2));
 
-    // F1, then move from "New tab" down to "Split right" and choose it.
+    // F1 opens the palette, then move from "New tab" down to "Split right" and
+    // choose it. The frame confirms each step: a slow machine (a macOS runner
+    // starting a login shell) swallows a key sent too early and the split would
+    // silently never happen.
     session.write(b"\x1bOP").expect("open palette");
-    thread::sleep(Duration::from_millis(300));
+    assert!(
+        wait_for(&receiver, &mut output, Duration::from_secs(10), |output| {
+            last_frame(output).contains("Split right")
+        }),
+        "the palette never opened; terminal said:\n{output}"
+    );
     session
         .write(b"\x1b[B\x1b[B\x1b[B\x1b[B\r")
         .expect("choose split right");
-    thread::sleep(Duration::from_millis(600));
+    assert!(
+        wait_for(&receiver, &mut output, Duration::from_secs(10), |output| {
+            let frame = last_frame(output);
+            frame.contains("pane 1/2") || frame.contains("pane 2/2")
+        }),
+        "the split never showed two panes; terminal said:\n{output}"
+    );
 
     session
         .write(b"printf '\\x35\\x35-right\\n'\r")
         .expect("write command");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut seen = false;
-    while Instant::now() < deadline && !seen {
-        collect(&receiver, &mut output, Duration::from_millis(200));
-        seen = output.contains("55-right");
-    }
     assert!(
-        seen,
+        wait_for(&receiver, &mut output, Duration::from_secs(10), |output| {
+            output.contains("55-right")
+        }),
         "command did not run in the right pane; terminal said:\n{output}"
     );
 
-    thread::sleep(Duration::from_millis(500));
-    close_panes(&mut session, 1);
-    thread::sleep(Duration::from_millis(600));
-    session.write(b"exit\r").expect("exit left pane");
+    // One `exit` per pane, each confirmed by the status bar dropping to one
+    // pane before the next `exit` is sent. The final write may hit a master
+    // whose slave is already closed if the session ended first: that is the
+    // success case, so it is not an error.
+    session.write(b"exit\r").expect("exit right pane");
+    assert!(
+        wait_for(&receiver, &mut output, Duration::from_secs(10), |output| {
+            last_frame(output).contains("pane 1/1")
+        }),
+        "the right pane never closed; terminal said:\n{output}"
+    );
+    let _ = session.write(b"exit\r");
 
     let mut exited = false;
     let deadline = Instant::now() + Duration::from_secs(10);
