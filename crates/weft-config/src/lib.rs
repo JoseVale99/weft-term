@@ -28,6 +28,8 @@ pub struct Terminal {
     pub theme: String,
     /// Terminal font size in logical pixels, before display scaling.
     pub font_size: u16,
+    /// Window background opacity as a percentage, from 100 (opaque) down to 10.
+    pub opacity: u8,
 }
 
 impl Default for Terminal {
@@ -37,6 +39,7 @@ impl Default for Terminal {
             scrollback: 10_000,
             theme: "weft-dark".to_owned(),
             font_size: 15,
+            opacity: 100,
         }
     }
 }

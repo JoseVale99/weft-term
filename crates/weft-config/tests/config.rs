@@ -18,6 +18,7 @@ fn a_missing_file_yields_the_defaults() {
     assert_eq!(config, Config::default());
     assert_eq!(config.terminal.scrollback, 10_000);
     assert_eq!(config.terminal.font_size, 15);
+    assert_eq!(config.terminal.opacity, 100);
     assert!(!config.agent.auto_approve);
 }
 
@@ -30,6 +31,7 @@ fn partial_sections_fall_back_to_defaults() {
     let config = Config::load(&path).expect("partial file must load");
     assert_eq!(config.terminal.scrollback, 500);
     assert_eq!(config.terminal.theme, "weft-dark");
+    assert_eq!(config.terminal.opacity, 100);
     assert_eq!(config.terminal.font_size, 15);
     assert_eq!(config.editor.history_limit, 5_000);
 }
@@ -150,6 +152,7 @@ fn saving_and_loading_round_trips_every_field() {
             scrollback: 42_000,
             theme: "weft-light".to_owned(),
             font_size: 18,
+            opacity: 80,
         },
         desktop: weft_config::Desktop {
             follow_system_theme: true,

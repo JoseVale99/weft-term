@@ -26,6 +26,7 @@ pub struct Appearance {
 struct TerminalAppearance {
     theme: String,
     font_size: u16,
+    opacity: u8,
 }
 
 impl Default for TerminalAppearance {
@@ -34,6 +35,7 @@ impl Default for TerminalAppearance {
         Self {
             theme: terminal.theme,
             font_size: terminal.font_size,
+            opacity: terminal.opacity,
         }
     }
 }
@@ -44,6 +46,7 @@ impl Appearance {
             terminal: TerminalAppearance {
                 theme: config.terminal.theme,
                 font_size: config.terminal.font_size,
+                opacity: config.terminal.opacity,
             },
             desktop: config.desktop,
             themes: config.themes,
@@ -54,6 +57,7 @@ impl Appearance {
         validate_theme(&self.terminal.theme, &self.themes)?;
         config.terminal.theme = self.terminal.theme;
         config.terminal.font_size = self.terminal.font_size;
+        config.terminal.opacity = self.terminal.opacity.clamp(10, 100);
         config.desktop = self.desktop;
         config.themes = self.themes;
         config.validate().map_err(|error| error.to_string())
@@ -249,6 +253,19 @@ mod tests {
             weft_config::WindowPalette::Light
         );
         assert!(appearance.desktop.use_terminal_accent);
+    }
+
+    #[test]
+    fn opacity_defaults_to_opaque_and_survives_export_and_import() {
+        // Legacy settings without an opacity entry stay fully opaque.
+        let appearance = settings_import(String::new()).expect("legacy appearance");
+        assert_eq!(appearance.terminal.opacity, 100);
+        let exported = settings_export(appearance).expect("export");
+        let appearance = settings_import(exported).expect("reimport");
+        assert_eq!(appearance.terminal.opacity, 100);
+        let portable = settings_export(settings_import("[terminal]\ntheme = 'weft-dark'\nopacity = 55".into()).expect("custom opacity")).expect("export");
+        let appearance = settings_import(portable).expect("reimport");
+        assert_eq!(appearance.terminal.opacity, 55);
     }
 
     #[test]

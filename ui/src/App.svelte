@@ -16,7 +16,7 @@
   import PaneTree from './lib/PaneTree.svelte'
   import { moveWithinGroup, panes, remapPane, sessionNumber, type Layout, type Orientation } from './lib/layout'
   import { customPreset, filterThemes, resolveTheme, themes, type CustomTheme } from './lib/themes'
-  import { SquareTerminal, Plus, X, Pin, FolderOpen, Palette, RotateCcw, Save, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Bot, ChartPie, SlidersHorizontal, KeyRound, Keyboard, PanelLeft, PanelLeftClose, Ellipsis } from '@lucide/svelte'
+  import { SquareTerminal, Plus, X, Pin, FolderOpen, Palette, RotateCcw, Save, Check, Search, Type, CircleCheck, CircleAlert, Columns2, Bot, ChartPie, SlidersHorizontal, KeyRound, Keyboard, PanelLeft, PanelLeftClose, Ellipsis, Droplet } from '@lucide/svelte'
   import { closeTerminal, createTerminal, createTerminalIn } from './lib/desktop'
 
   type PaneInfo = { title: string; exited: boolean; cwd: string | null }
@@ -638,7 +638,7 @@
 
 <div
   class="workbench flex h-dvh min-h-80 flex-col overflow-hidden bg-surface font-sans text-sm text-content"
-  style={`--weft-surface:${theme.surface};--weft-panel:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent};--weft-terminal:${theme.surface};color-scheme:${theme.kind}`}
+  style={`--weft-opacity:${Math.min(100, Math.max(10, savedAppearance.terminal.opacity)) / 100};--weft-surface-solid:${theme.surface};--weft-panel-solid:${theme.panel};--weft-text:${theme.text};--weft-muted:${theme.muted};--weft-accent:${theme.accent};--weft-surface:color-mix(in srgb,var(--weft-surface-solid) calc(var(--weft-opacity)*100%),transparent);--weft-panel:color-mix(in srgb,var(--weft-panel-solid) calc(var(--weft-opacity)*100%),transparent);--weft-terminal:${theme.surface};color-scheme:${theme.kind}`}
 >
   <header class="workbench-header flex min-h-12 shrink-0 items-center gap-2 border-b border-content/10 px-3 py-1.5"
     class:mac-titlebar={nativeWindowControls === true}>
@@ -818,6 +818,10 @@
             <label for="font" class="flex items-center gap-2 font-medium"><Type size={17} aria-hidden="true" />{t("Tamaño de letra")}</label>
             <div class="flex items-center gap-4"><input id="font" type="range" min="8" max="48" bind:value={appearance.terminal.font_size} class="w-32 accent-accent" /><output for="font" class="w-12 text-right text-muted tabular-nums">{fontSize} px</output></div>
           </div>
+          <div class="mt-4 flex items-center justify-between gap-6">
+            <label for="opacity" class="flex items-center gap-2 font-medium"><Droplet size={17} aria-hidden="true" />{t("Opacidad")}</label>
+            <div class="flex items-center gap-4"><input id="opacity" type="range" min="10" max="100" step="5" bind:value={appearance.terminal.opacity} class="w-32 accent-accent" /><output for="opacity" class="w-12 text-right text-muted tabular-nums">{appearance.terminal.opacity} %</output></div>
+          </div>
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
             <label class="grid gap-2">{t("Familia monoespaciada")}
               <input class="rounded-md border border-content/15 bg-panel p-2" placeholder={t("Fuente del sistema")} maxlength="80" bind:value={appearance.desktop.font_family} />
@@ -995,7 +999,7 @@
                     {/if}
                   </div>
                   <div class="min-h-0 flex-1">
-                    <Terminal {id} prompt={savedAppearance.desktop} branch={tab.focused === id ? gitContext?.branch : undefined} shortcuts={savedAppearance.desktop.shortcuts} fontSize={savedAppearance.terminal.font_size} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
+                    <Terminal {id} prompt={savedAppearance.desktop} branch={tab.focused === id ? gitContext?.branch : undefined} shortcuts={savedAppearance.desktop.shortcuts} fontSize={savedAppearance.terminal.font_size} opacity={savedAppearance.terminal.opacity / 100} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
                       fontFamily={savedAppearance.desktop.font_family} cursor={savedAppearance.desktop.cursor} density={savedAppearance.desktop.density}
                       focused={view === 'terminal' && tab.focused === id} focusRequest={terminalFocus} onFocus={() => focusPane(tab.id, id)}
                       onTitle={title => updatePane(id, { title: title || 'Terminal' })}

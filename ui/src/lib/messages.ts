@@ -213,6 +213,7 @@ const english: Record<string, string> = {
   "Subir a la carpeta superior": "Go to parent folder",
   "Subrayado": "Underline",
   "Tamaño de letra": "Font size",
+  "Opacidad": "Opacity",
   "Tamaño de los paneles": "Pane size",
   "Temas": "Themes",
   "Terminado": "Exited",
