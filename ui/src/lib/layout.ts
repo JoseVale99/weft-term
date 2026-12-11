@@ -10,6 +10,13 @@ export function panes(layout: Layout): number[] {
   return 'Leaf' in layout ? [layout.Leaf] : [...panes(layout.Split.first), ...panes(layout.Split.second)]
 }
 
+/** Replace one pane id everywhere in a layout, keeping the split shape. */
+export function remapPane(layout: Layout, from: number, to: number): Layout {
+  return 'Leaf' in layout
+    ? { Leaf: layout.Leaf === from ? to : layout.Leaf }
+    : { Split: { ...layout.Split, first: remapPane(layout.Split.first, from, to), second: remapPane(layout.Split.second, from, to) } }
+}
+
 export function moveWithinGroup<T extends { id: number; pinned: boolean }>(
   ordered: T[], source: number, target: number,
 ): T[] {

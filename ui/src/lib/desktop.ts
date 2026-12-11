@@ -35,6 +35,9 @@ export interface SnapshotDto extends Omit<Snapshot, 'lines'> {
 
 export const createTerminal = (cols: number, rows: number, parent?: number) =>
   invoke<number>('terminal_create', { cols, rows, parent: parent ?? null })
+/** Spawn a session in a directory, applying the saved shell integration. */
+export const createTerminalIn = (cols: number, rows: number, cwd?: string | null) =>
+  invoke<number>('terminal_create', { cols, rows, cwd: cwd ?? null, parent: null })
 export const inputTerminal = (id: number, text: string) =>
   invoke<void>('terminal_input', { id, text })
 export const resizeTerminal = (id: number, cols: number, rows: number) =>
