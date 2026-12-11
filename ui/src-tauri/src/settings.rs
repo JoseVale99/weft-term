@@ -121,7 +121,7 @@ pub fn monospace_families(database: &fontdb::Database) -> Vec<String> {
         .filter(|face| face.monospaced)
         .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
         .collect();
-    families.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    families.sort_by_key(|a| a.to_lowercase());
     families.dedup();
     families
 }
@@ -203,7 +203,7 @@ mod tests {
         // Every CI runner and desktop ships at least one monospace family.
         assert!(!families.is_empty());
         let mut sorted = families.clone();
-        sorted.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+        sorted.sort_by_key(|a| a.to_lowercase());
         assert_eq!(families, sorted);
         assert_eq!(
             families.len(),
