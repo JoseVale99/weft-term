@@ -11,6 +11,8 @@ use std::fs::File;
 use std::io;
 #[cfg(unix)]
 use std::os::fd::{FromRawFd, RawFd};
+#[cfg(unix)]
+use std::path::Path;
 
 #[cfg(target_os = "linux")]
 mod platform {
@@ -22,7 +24,6 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    pub const TIOCSCTTY: u64 = 0x2000_7461;
     pub const TIOCGWINSZ: u64 = 0x4008_7468;
     pub const TIOCSWINSZ: u64 = 0x8008_7467;
     pub const TCSANOW: i32 = 0;
@@ -79,6 +80,7 @@ unsafe extern "C" {
     fn tcsetattr(fd: i32, action: i32, termios: *const Termios) -> i32;
     fn cfmakeraw(termios: *mut Termios);
     fn ioctl(fd: i32, request: u64, ...) -> i32;
+    #[cfg(not(target_os = "macos"))]
     fn setsid() -> i32;
     fn getsid(pid: i32) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
@@ -88,8 +90,13 @@ unsafe extern "C" {
 #[cfg(unix)]
 const O_RDWR: i32 = 2;
 
+/// Spawn flags for `posix_spawn` on macOS: create a new session. xnu defines
+/// `POSIX_SPAWN_SETSID` as 0x0400; libc 0.2 does not export it for darwin.
+#[cfg(target_os = "macos")]
+const POSIX_SPAWN_SETSID: i16 = 0x0400;
+
 /// Opens a pseudo-terminal pair. Returns `(master, slave, slave_path)`.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn open_pty() -> io::Result<(File, File, String)> {
     // SAFETY: `posix_openpt` returns a new file descriptor or -1.
     let fd = unsafe { posix_openpt(O_RDWR) };
@@ -117,6 +124,277 @@ pub fn open_pty() -> io::Result<(File, File, String)> {
         .write(true)
         .open(&path)?;
     Ok((master, slave, path))
+}
+
+/// The child process of a PTY session.
+///
+/// On other Unix systems the standard `Command` with a `pre_exec` hook is
+/// used: std picks `posix_spawn` there and the hook installs the new session
+/// and controlling terminal. On macOS any `pre_exec` hook forces the slow
+/// `fork`+`exec` path, whose `libSystem_atfork` handlers stall or deadlock
+/// in multithreaded processes (rust-lang/rust#14232); there the child is
+/// spawned with `posix_spawn` and `POSIX_SPAWN_SETSID` instead. As a BSD
+/// session leader that opens the PTY slave first, the slave becomes its
+/// controlling terminal automatically.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct PtyChild {
+    pid: u32,
+    #[cfg(not(target_os = "macos"))]
+    child: std::process::Child,
+}
+
+#[cfg(unix)]
+impl PtyChild {
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        #[cfg(not(target_os = "macos"))]
+        return self.child.try_wait();
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            let mut status: libc::c_int = 0;
+            // SAFETY: waitpid on a process id returned by posix_spawn.
+            let wait =
+                unsafe { libc::waitpid(self.pid as libc::pid_t, &mut status, libc::WNOHANG) };
+            if wait < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if wait == 0 {
+                return Ok(None);
+            }
+            Ok(Some(std::process::ExitStatus::from_raw(status)))
+        }
+    }
+
+    /// Signals the child and reaps it.
+    pub fn kill(&mut self) -> io::Result<()> {
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.child.kill()?;
+            self.child.wait()?;
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            const SIGKILL: i32 = 9;
+            // SAFETY: signal a process id returned by posix_spawn.
+            if unsafe { libc::kill(self.pid as libc::pid_t, SIGKILL) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            loop {
+                let mut status: libc::c_int = 0;
+                // SAFETY: waitpid on a process id returned by posix_spawn.
+                let wait = unsafe { libc::waitpid(self.pid as libc::pid_t, &mut status, 0) };
+                if wait < 0 {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Spawns `program` with `args` as the session leader of the PTY pair whose
+/// slave is open behind `slave` (and reachable at `slave_path`). `stamp` adds
+/// environment variables on top of the inherited environment.
+#[cfg(unix)]
+pub fn spawn_pty_child(
+    program: &str,
+    args: &[&str],
+    slave: &File,
+    slave_path: &str,
+    stamp: &[(&str, String)],
+    directory: Option<&Path>,
+) -> io::Result<PtyChild> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        // The slave path matters only on macOS, where the child opens it to
+        // claim the controlling terminal.
+        let _ = slave_path;
+        let stdin = Stdio::from(slave.try_clone()?);
+        let stdout = Stdio::from(slave.try_clone()?);
+        let stderr = Stdio::from(slave.try_clone()?);
+
+        let mut command = Command::new(program);
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
+        command
+            .args(args)
+            .stdin(stdin)
+            .stdout(stdout)
+            .stderr(stderr)
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor");
+        for (key, value) in stamp {
+            command.env(key, value);
+        }
+
+        // SAFETY: `pre_exec` runs in the child between fork and exec. It only
+        // calls async-signal-safe functions (`setsid`, `ioctl`) and allocates
+        // nothing, which is the documented requirement.
+        unsafe {
+            command.pre_exec(|| {
+                if new_session() < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if take_control_tty(0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+
+        let child = command.spawn()?;
+        Ok(PtyChild {
+            pid: child.id(),
+            child,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let program_c = CString::new(program)?;
+        let mut argv: Vec<CString> = Vec::with_capacity(args.len() + 2);
+        argv.push(program_c.clone());
+        for argument in args {
+            argv.push(CString::new(*argument)?);
+        }
+        let mut argv_ptrs: Vec<*mut libc::c_char> = argv
+            .iter()
+            .map(|value| value.as_ptr() as *mut libc::c_char)
+            .collect();
+        argv_ptrs.push(std::ptr::null_mut());
+
+        let mut environment: Vec<(CString, CString)> = std::env::vars_os()
+            .filter_map(|(key, value)| {
+                Some((
+                    CString::new(key.as_bytes()).ok()?,
+                    CString::new(value.as_bytes()).ok()?,
+                ))
+            })
+            .collect();
+        let mut overrides: Vec<(&str, String)> = vec![
+            ("TERM", "xterm-256color".to_owned()),
+            ("COLORTERM", "truecolor".to_owned()),
+        ];
+        overrides.extend(stamp.iter().map(|(key, value)| (*key, value.clone())));
+        for (key, value) in overrides {
+            let key = CString::new(key)?;
+            environment.retain(|(name, _)| name.as_bytes() != key.as_bytes());
+            environment.push((key, CString::new(value)?));
+        }
+        let mut env_strings: Vec<CString> = environment
+            .iter()
+            .map(|(key, value)| {
+                let mut joined = key.as_bytes().to_vec();
+                joined.push(b'=');
+                joined.extend_from_slice(value.as_bytes());
+                CString::new(joined)
+            })
+            .collect::<Result<_, _>>()?;
+        let mut envp: Vec<*mut libc::c_char> = env_strings
+            .iter()
+            .map(|value| value.as_ptr() as *mut libc::c_char)
+            .collect();
+        envp.push(std::ptr::null_mut());
+
+        let slave_c = CString::new(slave_path)?;
+        let directory_c = directory
+            .map(|path| CString::new(path.as_os_str().as_bytes()))
+            .transpose()?;
+
+        let mut actions: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
+        if unsafe { libc::posix_spawn_file_actions_init(&mut actions) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut attr: libc::posix_spawnattr_t = std::ptr::null_mut();
+        if unsafe { libc::posix_spawnattr_init(&mut attr) } != 0 {
+            unsafe { libc::posix_spawn_file_actions_destroy(&mut actions) };
+            return Err(io::Error::last_os_error());
+        }
+
+        let spawned = spawn_macos_child(
+            &mut actions,
+            &mut attr,
+            &program_c,
+            &argv_ptrs,
+            &envp,
+            &slave_c,
+            directory_c.as_deref(),
+        );
+        // SAFETY: destroy calls free what init allocated; the handles stay
+        // valid until they return.
+        unsafe {
+            libc::posix_spawnattr_destroy(&mut attr);
+            libc::posix_spawn_file_actions_destroy(&mut actions);
+        }
+        spawned
+    }
+}
+
+/// Builds the file actions and spawns with `posix_spawn` on macOS.
+#[cfg(target_os = "macos")]
+fn spawn_macos_child(
+    actions: &mut libc::posix_spawn_file_actions_t,
+    attr: &mut libc::posix_spawnattr_t,
+    program: &std::ffi::CString,
+    argv: &[*mut libc::c_char],
+    envp: &[*mut libc::c_char],
+    slave_path: &std::ffi::CString,
+    directory: Option<&std::ffi::CString>,
+) -> io::Result<PtyChild> {
+    if let Some(directory) = directory {
+        // SAFETY: the path outlives the call; the actions own their copy.
+        if unsafe { libc::posix_spawn_file_actions_addchdir_np(actions, directory.as_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    for fd in [0, 1, 2] {
+        // SAFETY: the slave path outlives the call; opening it as a session
+        // leader with no controlling terminal claims it as such.
+        if unsafe {
+            libc::posix_spawn_file_actions_addopen(actions, fd, slave_path.as_ptr(), O_RDWR, 0o600)
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    // SAFETY: attribute writes on an initialized, owned handle.
+    if unsafe { libc::posix_spawnattr_setflags(attr, POSIX_SPAWN_SETSID) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut pid: libc::pid_t = 0;
+    // SAFETY: every string pointer stays alive through the call, and the
+    // spawned child replaces itself with the shell immediately.
+    if unsafe {
+        libc::posix_spawn(
+            &mut pid,
+            program.as_ptr(),
+            actions,
+            attr,
+            argv.as_ptr(),
+            envp.as_ptr(),
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(PtyChild { pid: pid as u32 })
 }
 
 /// Size of the terminal behind `fd`, in `(columns, rows)`.
@@ -159,7 +437,7 @@ pub fn is_tty(fd: RawFd) -> bool {
 }
 
 /// Starts a new session. Used in the child before `exec`.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn new_session() -> i32 {
     // SAFETY: no memory is involved; the call only changes process attributes.
     unsafe { setsid() }
@@ -191,7 +469,7 @@ pub fn kill_terminal_session(leader: u32) {
 }
 
 /// Makes the terminal behind `fd` the controlling terminal of the session.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn take_control_tty(fd: RawFd) -> i32 {
     // SAFETY: `TIOCSCTTY` takes an int argument; zero means "this terminal".
     unsafe { ioctl(fd, platform::TIOCSCTTY, 0i32) }

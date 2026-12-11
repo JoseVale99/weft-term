@@ -7,9 +7,7 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 
 use crate::sys;
 
@@ -17,7 +15,7 @@ use crate::sys;
 #[derive(Debug)]
 pub struct Session {
     master: File,
-    child: Child,
+    child: sys::PtyChild,
     closed: bool,
 }
 
@@ -51,44 +49,14 @@ impl Session {
         stamp: &[(&str, String)],
         directory: Option<&Path>,
     ) -> io::Result<Self> {
-        let (master, slave, _path) = sys::open_pty()?;
+        let (master, slave, slave_path) = sys::open_pty()?;
         sys::set_size(slave.as_raw_fd(), cols, rows)?;
 
-        let stdin = Stdio::from(slave.try_clone()?);
-        let stdout = Stdio::from(slave.try_clone()?);
-        let stderr = Stdio::from(slave);
+        let child = sys::spawn_pty_child(program, args, &slave, &slave_path, stamp, directory)?;
+        // The parent keeps the master only: holding the slave would keep the
+        // master readable after the child closes its side.
+        drop(slave);
 
-        let mut command = Command::new(program);
-        if let Some(directory) = directory {
-            command.current_dir(directory);
-        }
-        command
-            .args(args)
-            .stdin(stdin)
-            .stdout(stdout)
-            .stderr(stderr)
-            .env("TERM", "xterm-256color")
-            .env("COLORTERM", "truecolor");
-        for (key, value) in stamp {
-            command.env(key, value);
-        }
-
-        // SAFETY: `pre_exec` runs in the child between fork and exec. It only
-        // calls async-signal-safe functions (`setsid`, `ioctl`) and allocates
-        // nothing, which is the documented requirement.
-        unsafe {
-            command.pre_exec(|| {
-                if sys::new_session() < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                if sys::take_control_tty(0) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-
-        let child = command.spawn()?;
         Ok(Self {
             master,
             child,
@@ -129,7 +97,7 @@ impl Session {
 
     /// Identifier of the process running on the other side of the PTY.
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.child.pid()
     }
 
     /// Terminates the shell and other processes attached to its PTY session.
@@ -138,9 +106,8 @@ impl Session {
             return;
         }
         self.closed = true;
-        sys::kill_terminal_session(self.child.id());
+        sys::kill_terminal_session(self.child.pid());
         let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
