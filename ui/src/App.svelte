@@ -541,7 +541,8 @@
         }
         layout = remapPane(layout, pane, id)
         if (tab.focused === pane) tab.focused = id
-        if (active === pane) active = id
+        // `active` holds tab ids, not pane ids: remapping a pane never
+        // changes which tab is selected.
         const info = paneInfo[pane]
         delete paneInfo[pane]
         if (info) paneInfo[id] = { ...info, exited: false }
