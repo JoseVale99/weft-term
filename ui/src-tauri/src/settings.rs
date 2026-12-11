@@ -104,6 +104,43 @@ pub async fn settings_load(path: tauri::State<'_, SettingsPath>) -> Result<Appea
     .await
 }
 
+/// The system font database, loaded once per process.
+fn font_database() -> &'static fontdb::Database {
+    static DATABASE: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
+    DATABASE.get_or_init(|| {
+        let mut database = fontdb::Database::new();
+        database.load_system_fonts();
+        database
+    })
+}
+
+/// Every installed monospace family, sorted for the settings picker.
+pub fn monospace_families(database: &fontdb::Database) -> Vec<String> {
+    let mut families: Vec<String> = database
+        .faces()
+        .filter(|face| face.monospaced)
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
+        .collect();
+    families.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    families.dedup();
+    families
+}
+
+/// The picker loads this on demand: scanning system fonts is too slow for the
+/// first frame.
+#[tauri::command]
+pub async fn terminal_fonts() -> Result<Vec<String>, String> {
+    crate::background(move || {
+        let families = monospace_families(font_database());
+        if families.is_empty() {
+            Err("No se encontraron fuentes monoespaciadas instaladas.".into())
+        } else {
+            Ok(families)
+        }
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn settings_save(
     path: tauri::State<'_, SettingsPath>,
@@ -158,6 +195,24 @@ pub fn settings_export(appearance: Appearance) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_font_picker_lists_sorted_monospace_families() {
+        let database = font_database();
+        let families = monospace_families(database);
+        // Every CI runner and desktop ships at least one monospace family.
+        assert!(!families.is_empty());
+        let mut sorted = families.clone();
+        sorted.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+        assert_eq!(families, sorted);
+        assert_eq!(
+            families.len(),
+            families
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        );
+    }
 
     #[test]
     fn prompt_listing_and_tab_preferences_round_trip() {

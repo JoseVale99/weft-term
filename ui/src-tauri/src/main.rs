@@ -183,6 +183,7 @@ fn main() {
             project::project_save,
             project::terminal_blocks,
             settings::settings_load,
+            settings::terminal_fonts,
             settings::settings_save,
             settings::settings_save_theme,
             settings::settings_import,
