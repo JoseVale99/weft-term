@@ -200,6 +200,8 @@
     const { padding, height: heightRatio } = spacing[density]
     const defaultBackground = background
     const defaultForeground = foreground
+    // Read in the effect body so opacity changes re-run the draw setup.
+    const backgroundAlpha = Math.max(0, Math.min(1, opacity))
     // Terminal translucency: background fills take the alpha, glyphs do not.
     const paint = (color: string, alpha: number) => {
       if (alpha >= 1) return color
@@ -288,7 +290,6 @@
         canvas.height = pixelHeight
       }
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
-      const backgroundAlpha = Math.max(0, Math.min(1, opacity))
       context.fillStyle = paint(defaultBackground, backgroundAlpha)
       context.fillRect(0, 0, width, height)
       context.textBaseline = 'alphabetic'
