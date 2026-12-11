@@ -290,6 +290,9 @@
         canvas.height = pixelHeight
       }
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
+      // Compositing over previous frames would bake the old opacity in, so
+      // clear the canvas before painting the translucent background.
+      context.clearRect(0, 0, width, height)
       context.fillStyle = paint(defaultBackground, backgroundAlpha)
       context.fillRect(0, 0, width, height)
       context.textBaseline = 'alphabetic'
