@@ -268,6 +268,10 @@ pub fn spawn_pty_child(
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
 
+        // The slave descriptor is only needed by the caller (size and drop);
+        // this path reaches the slave through its path instead.
+        let _ = slave;
+
         let program_c = CString::new(program)?;
         let mut argv: Vec<CString> = Vec::with_capacity(args.len() + 2);
         argv.push(program_c.clone());
