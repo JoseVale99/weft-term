@@ -5,12 +5,13 @@
   import { getCurrentWindow } from '@tauri-apps/api/window'
   import WindowControls, { type WindowControlLayout } from './lib/WindowControls.svelte'
   import Terminal from './lib/Terminal.svelte'
+  import ShortcutHint from './lib/ShortcutHint.svelte'
   import ProjectTools, { type FileDrafts } from './lib/ProjectTools.svelte'
   import Assistant from './lib/Assistant.svelte'
   import Usage from './lib/Usage.svelte'
   import ThemeEditor from './lib/ThemeEditor.svelte'
   import ProviderSettings from './lib/ProviderSettings.svelte'
-  import { defaultAppearance, promptElements, promptSymbols, promptElementEnabled, setPromptElement, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups, shortcutKeyLabel, spacing, terminalFont, type Appearance, type PromptElement } from './lib/appearance'
+  import { defaultAppearance, promptElements, promptSymbols, promptElementEnabled, setPromptElement, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups, shortcutHint, shortcutKeyLabel, spacing, terminalFont, type Appearance, type PromptElement, type Shortcut } from './lib/appearance'
   import Switch from './lib/Switch.svelte'
   import Choice from './lib/Choice.svelte'
   import PaneTree from './lib/PaneTree.svelte'
@@ -710,28 +711,28 @@
       {#if desktop}<div class="min-w-6 flex-1 self-stretch" data-tauri-drag-region></div>{/if}
     </nav>
     {/if}
-    <button class="weft-button weft-button--icon" aria-label={t("Nueva pestaña")} title={t("Nueva pestaña")} disabled={!desktop || creating} onclick={() => withLeave(() => void addTab())}><Plus size={17} aria-hidden="true" /></button>
+    <button class="weft-button weft-button--icon" aria-label={t("Nueva pestaña")} title={`${t("Nueva pestaña")} · ${shortcutHint('new_tab', savedAppearance.desktop.shortcuts)}`} disabled={!desktop || creating} onclick={() => withLeave(() => void addTab())}><Plus size={17} aria-hidden="true" /></button>
     <button class="weft-button weft-button--icon" bind:this={sidebarToggle} aria-label={t("Sesiones y espacios guardados")} title={t("Sesiones y espacios guardados")} aria-expanded={sidebarExpanded} onclick={() => sidebarExpanded = !sidebarExpanded}><PanelLeft size={16} aria-hidden="true" /></button>
     {#if view === 'terminal' && current}
       {@const tab = current}
-      <button class="weft-button weft-button--quiet" aria-label={t("Buscar en el espacio")} title={t("Buscar en el espacio")} aria-pressed={tools === 'search'} onclick={event => toggleTool('search', event.currentTarget)}><Search size={16} aria-hidden="true" /><span class="max-sm:sr-only">{t("Buscar")}</span></button>
+      <button class="weft-button weft-button--quiet" aria-label={t("Buscar en el espacio")} title={`${t("Buscar en el espacio")} · ${shortcutHint('search', savedAppearance.desktop.shortcuts)}`} aria-pressed={tools === 'search'} onclick={event => toggleTool('search', event.currentTarget)}><Search size={16} aria-hidden="true" /><span class="max-sm:sr-only">{t("Buscar")}</span></button>
       <details name="workbench-actions" class="workbench-menu">
         <summary class="weft-button weft-button--quiet"><Columns2 size={16} aria-hidden="true" /><span class="max-sm:sr-only">{t("Dividir")}</span></summary>
         <div class="workbench-menu-items" role="group" aria-label={t("Divisiones")}>
-          <button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('SideBySide') }}>{t("Dividir a la derecha")}</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('Stacked') }}>{t("Dividir abajo")}</button>
-          {#if 'Split' in tab.layout}<button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane() }}>{t("Cerrar panel")}</button>{/if}
+          <button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('SideBySide') }}>{t("Dividir a la derecha")}<ShortcutHint action="split_right" bindings={savedAppearance.desktop.shortcuts} /></button>
+          <button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane('Stacked') }}>{t("Dividir abajo")}<ShortcutHint action="split_down" bindings={savedAppearance.desktop.shortcuts} /></button>
+          {#if 'Split' in tab.layout}<button class="weft-button weft-button--quiet w-full justify-start" disabled={paneBusy} onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void changePane() }}>{t("Cerrar panel")}<ShortcutHint action="close_pane" bindings={savedAppearance.desktop.shortcuts} /></button>{/if}
         </div>
       </details>
       <details name="workbench-actions" class="workbench-menu">
         <summary class="weft-button weft-button--icon" aria-label={t("Más acciones")} title={t("Más acciones")}><Ellipsis size={17} aria-hidden="true" /></summary>
         <div class="workbench-menu-items" role="group" aria-label={t("Acciones de sesión")}>
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); workspaceName = spaceNames[tab.space] ?? ''; savingWorkspace = true }}>{t("Guardar espacio")}</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); rename(tab) }}>{t("Renombrar sesión")}</button>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); workspaceName = spaceNames[tab.space] ?? ''; savingWorkspace = true }}>{t("Guardar espacio")}<ShortcutHint action="save_workspace" bindings={savedAppearance.desktop.shortcuts} /></button>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); rename(tab) }}>{t("Renombrar sesión")}<ShortcutHint action="rename_tab" bindings={savedAppearance.desktop.shortcuts} /></button>
           <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); tab.pinned = !tab.pinned }}>{tab.pinned ? t("Desfijar sesión") : t("Fijar sesión")}</button>
           <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); moveTab(tab.id, -1) }}>{t("Mover a la izquierda")}</button>
           <button class="weft-button weft-button--quiet w-full justify-start" onclick={() => { closeWorkbenchMenus(); moveTab(tab.id, 1) }}>{t("Mover a la derecha")}</button>
-          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void closeTab(tab.id) }}>{t("Cerrar sesión")}</button>
+          <button class="weft-button weft-button--quiet w-full justify-start" onclick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void closeTab(tab.id) }}>{t("Cerrar sesión")}<ShortcutHint action="close_tab" bindings={savedAppearance.desktop.shortcuts} /></button>
         </div>
       </details>
     {/if}

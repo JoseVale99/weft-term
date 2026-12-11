@@ -161,6 +161,22 @@
     cursor: pointer;
   }
   .weft-pill:hover { background: color-mix(in srgb, var(--weft-text) 18%, transparent); }
+  /* Keyboard hint badge shown next to every actionable menu option. */
+  .weft-kbd {
+    flex: none;
+    border: 1px solid color-mix(in srgb, var(--weft-text) 18%, transparent);
+    border-radius: .25rem;
+    background: color-mix(in srgb, var(--weft-text) 6%, transparent);
+    padding: 0 .3rem;
+    font-family: inherit;
+    font-size: .65rem;
+    font-weight: 500;
+    letter-spacing: .02em;
+    line-height: 1.4;
+    color: var(--weft-muted);
+    white-space: nowrap;
+  }
+  .workbench-menu-items .weft-kbd { margin-left: auto; }
   .weft-button--primary {
     border-color: transparent;
     background: var(--weft-accent);
