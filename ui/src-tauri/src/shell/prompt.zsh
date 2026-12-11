@@ -7,6 +7,11 @@ if [[ ${WEFT_TERMINAL_CONTEXT-} = 1 ]]; then
     __weft_input_prompt() {
         PROMPT="$WEFT_PROMPT_SYMBOL "
         RPROMPT=''
+        # Short, clean route as the tab title; this precmd hook runs after the
+        # user's own hooks, so themed titles like `dir%` get replaced.
+        local title=${PWD##*/}
+        [ -n "$title" ] || title=/
+        print -Pn "\e]0;$title\a"
     }
 
     add-zsh-hook precmd __weft_input_prompt

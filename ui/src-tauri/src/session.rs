@@ -1120,6 +1120,8 @@ mod tests {
         wait_for(&sessions, id, "native-listing");
         sessions.input(id, "cd prompt-directory\r").expect("cd");
         let snapshot = wait_for(&sessions, id, "▸ ~/prompt-directory");
+        // The integration publishes a short, clean tab title after each cd.
+        assert_eq!(snapshot.title, "prompt-directory");
         let output = text(&snapshot);
         assert!(output.contains("> "));
         assert!(!output.contains("custom-prompt>"));
