@@ -6,7 +6,7 @@
   import { invoke } from '@tauri-apps/api/core'
   import { ClipboardPaste, Copy } from '@lucide/svelte'
   import { terminalPalette, type ThemePreset } from './themes'
-  import { encodeTerminalKey, encodeTerminalPaste, executeCommand, inputTerminal, currentNodeVersion, resizeTerminal, snapshotTerminal, selectionText, terminalLinkAt, type Cell, type CellPoint, type Snapshot } from './desktop'
+  import { encodeTerminalKey, encodeTerminalMouse, encodeTerminalPaste, executeCommand, inputTerminal, currentNodeVersion, mouseActive, resizeTerminal, snapshotTerminal, selectionText, terminalLinkAt, type Cell, type CellPoint, type Snapshot } from './desktop'
 
   let {
     id,
@@ -524,8 +524,30 @@
       event.preventDefault()
       void invoke('open_terminal_url', { address }).catch(reason => { error = String(reason) })
     }
+
+    // xterm mouse tracking: while the program listens, clicks, drags and the
+    // wheel are reports, not selection or scrollback. Shift keeps them local.
+    const mouseLive = () => !!(snapshot && !snapshot.exited && scrollOffset === 0 && mouseActive(snapshot.mouse))
+    let forwardedButton: number | null = null
+    function forwardMouse(event: PointerEvent | WheelEvent, action: 'press' | 'release' | 'motion', button: number, at: CellPoint) {
+      if (!mouseLive()) return false
+      const mode = snapshot?.mouse
+      if (!mode) return false
+      write(encodeTerminalMouse({ button, action, motion: action === 'motion' && button !== 3, shift: event.shiftKey, alt: event.altKey, ctrl: event.ctrlKey }, at.column, at.row, mode.sgr))
+      return true
+    }
     function pointerdown(event: PointerEvent) {
       if (event.button !== 0 || !snapshot || linkUnderPointer(event)) return
+      if (mouseLive() && !event.shiftKey) {
+        event.preventDefault()
+        input?.focus({ preventScroll: true })
+        const at = point(event)
+        if (forwardMouse(event, 'press', event.button, at)) {
+          forwardedButton = event.button
+          canvas.setPointerCapture(event.pointerId)
+        }
+        return
+      }
       event.preventDefault()
       input?.focus({ preventScroll: true })
       frozen = snapshot
@@ -540,11 +562,23 @@
         canvas.style.cursor = linkUnderPointer(event) ? 'pointer' : ''
         return
       }
+      if (forwardedButton !== null) {
+        // Modes 1002/1003 want motion while a button is held; 1000 does not.
+        const mode = snapshot?.mouse
+        if (mode && (mode.drag || mode.any)) forwardMouse(event, 'motion', forwardedButton, point(event))
+        return
+      }
       selection.focus = point(event)
       hasSelection = selectionText(frozen?.lines ?? [], selection.anchor, selection.focus).length > 0
       draw()
     }
     function pointerup(event: PointerEvent) {
+      if (forwardedButton !== null) {
+        forwardMouse(event, 'release', forwardedButton, point(event))
+        forwardedButton = null
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
+        return
+      }
       if (!dragging) return
       pointermove(event)
       dragging = false
@@ -555,6 +589,14 @@
       if (event.ctrlKey || event.metaKey || !snapshot) return
       event.preventDefault()
       const lines = event.deltaMode === 1 ? event.deltaY : event.deltaMode === 2 ? event.deltaY * snapshot.rows : event.deltaY / lineHeight
+      // A listening program gets wheel reports; Shift keeps local scrollback.
+      if (mouseLive() && !event.shiftKey) {
+        const at = point(event)
+        const button = lines > 0 ? 64 : 65
+        forwardMouse(event, 'press', button, at)
+        forwardMouse(event, 'release', button, at)
+        return
+      }
       wheelRemainder += lines
       const steps = Math.trunc(wheelRemainder)
       if (steps !== 0) {
