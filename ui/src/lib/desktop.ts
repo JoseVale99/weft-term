@@ -101,6 +101,20 @@ export function encodeTerminalPaste(text: string, bracketed: boolean): string {
   return bracketed ? `\x1b[200~${content}\x1b[201~` : content
 }
 
+/** A picked prompt choice runs at once: the command goes in (paste-safe) followed by Enter. */
+export function executeCommand(command: string, bracketed: boolean): string[] {
+  return [encodeTerminalPaste(command, bracketed), '\r']
+}
+
+/** The shell prompt prints the active Node version; reuse it to mark the picker. */
+export function currentNodeVersion(screen: string): string | null {
+  // Older prompts with stale versions stay visible above, so the newest one
+  // printed last is the active version.
+  let current: string | null = null
+  for (const match of screen.matchAll(/Node (v\d+\.\d+\.\d+)/g)) current = match[1]
+  return current
+}
+
 
 export interface CellPoint {
   row: number

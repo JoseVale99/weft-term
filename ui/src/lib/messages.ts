@@ -1,6 +1,9 @@
 const english: Record<string, string> = {
   "Sin resultados": "No results",
-  "La opción prepara un comando. Pulsa Enter en la terminal para ejecutarlo.": "This inserts a command. Press Enter in the terminal to run it.",
+  "Instaladas": "Installed",
+  "Carpetas": "Folders",
+  "Ramas": "Branches",
+  "Se ejecuta al elegirla:": "Runs when picked:",
   "No se encontraron versiones instaladas con NVM.": "No versions installed with NVM were found.",
   "No se pudieron cargar las opciones.": "Could not load choices.",
   "Versión de Node": "Node version",
