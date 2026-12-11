@@ -1172,6 +1172,11 @@ mod tests {
             ..Default::default()
         };
         let mut startup = integration.startup("bash", &preferences).expect("startup");
+        // A home without `.bashrc` keeps the runner's own profile from
+        // reordering PATH ahead of the fake node above.
+        startup
+            .env
+            .push(("HOME", home.to_string_lossy().into_owned()));
         let path = std::env::var("PATH").unwrap_or_default();
         startup
             .env
