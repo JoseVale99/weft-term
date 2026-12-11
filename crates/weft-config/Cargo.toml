@@ -25,3 +25,7 @@ pedantic = { level = "warn", priority = -1 }
 # noise, not signal.
 must_use_candidate = { level = "allow", priority = 1 }
 missing_errors_doc = { level = "allow", priority = 1 }
+# `Desktop` is a flat TOML surface of independent user switches, not a state
+# machine: the desktop reads and writes each one on its own, and grouping them
+# into enums would change every key users already have in config.toml.
+struct_excessive_bools = { level = "allow", priority = 1 }
