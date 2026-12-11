@@ -291,10 +291,15 @@
       }
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
       // Compositing over previous frames would bake the old opacity in, so
-      // clear the canvas before painting the translucent background.
+      // clear the canvas before painting.
       context.clearRect(0, 0, width, height)
-      context.fillStyle = paint(defaultBackground, backgroundAlpha)
-      context.fillRect(0, 0, width, height)
+      // The shared workbench glass already paints the terminal background at
+      // the app opacity; filling it here too would compound the two layers and
+      // make the terminal darker than the rest of the app.
+      if (backgroundAlpha >= 1) {
+        context.fillStyle = defaultBackground
+        context.fillRect(0, 0, width, height)
+      }
       context.textBaseline = 'alphabetic'
       appliedFont = ''
       const view = frozen ?? snapshot
