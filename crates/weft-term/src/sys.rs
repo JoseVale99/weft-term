@@ -95,6 +95,22 @@ const O_RDWR: i32 = 2;
 #[cfg(target_os = "macos")]
 const POSIX_SPAWN_SETSID: i16 = 0x0400;
 
+// SAFETY: declaration mirrors the C signature; calls pass owned descriptors
+// and pointer-free commands.
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+}
+
+/// Marks `fd` close-on-exec so the child never inherits the PTY master.
+#[cfg(target_os = "macos")]
+fn set_cloexec(fd: i32) {
+    const F_SETFD: i32 = 2;
+    const FD_CLOEXEC: i32 = 1;
+    // SAFETY: fcntl on a descriptor we own, with a pointer-free command.
+    unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
+}
+
 /// Opens a pseudo-terminal pair. Returns `(master, slave, slave_path)`.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn open_pty() -> io::Result<(File, File, String)> {
@@ -302,7 +318,7 @@ pub fn spawn_pty_child(
             environment.retain(|(name, _)| name.as_bytes() != key.as_bytes());
             environment.push((key, CString::new(value)?));
         }
-        let mut env_strings: Vec<CString> = environment
+        let env_strings: Vec<CString> = environment
             .iter()
             .map(|(key, value)| {
                 let mut joined = key.as_bytes().to_vec();
