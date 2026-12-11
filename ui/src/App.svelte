@@ -827,7 +827,7 @@
             style:line-height={spacing[appearance.desktop.density].height} style:padding={`${spacing[appearance.desktop.density].padding}px`}>
             <span style:color={theme.accent}>~/projects</span><span style:color={theme.muted}>{' $ '}</span>cargo test<br />
             <span style:color={`${theme.ansi[2]}`}>ok</span><br />
-            <span style:color={theme.muted}>{'$ '}</span><span aria-hidden="true" class={['inline-block w-[1ch] border-accent align-middle',
+            <span style:color={theme.muted}>{'$ '}</span><span aria-hidden="true" class={['weft-caret inline-block w-[1ch] border-accent align-middle',
               appearance.desktop.cursor === 'block' ? 'h-[1em] bg-accent/60' : appearance.desktop.cursor === 'bar' ? 'h-[1em] border-l-2' : 'h-[1em] border-b-2']}></span>
           </div>
         </fieldset>
