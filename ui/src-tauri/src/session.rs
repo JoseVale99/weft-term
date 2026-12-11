@@ -1191,6 +1191,63 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn zsh_reports_the_directory_without_percent_artifacts() {
+        // zsh ships on macOS and most CI images; skip the test where it does not.
+        let probe = std::process::Command::new("zsh").arg("--version").output();
+        if probe.map(|output| !output.status.success()).unwrap_or(true) {
+            return;
+        }
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let home = base.join(format!("weft zsh pct {}", std::process::id()));
+        let directory = home.join("pct%dir");
+        std::fs::create_dir_all(&directory).expect("directory");
+
+        let sessions = DesktopSessions::default();
+        let integration = crate::shell::ShellIntegration::new(home.join("config.toml"));
+        let preferences = weft_config::Desktop {
+            terminal_context: true,
+            ..Default::default()
+        };
+        let mut startup = integration.startup("zsh", &preferences).expect("startup");
+        // A home without `.zshrc` keeps the runner's own profile from
+        // interfering with the emitted cwd.
+        startup
+            .env
+            .push(("HOME", home.to_string_lossy().into_owned()));
+        let id = sessions
+            .start_program("zsh", startup, 100, 40, Some(&home), None)
+            .expect("shell");
+        sessions.input(id, "cd 'pct%dir'\r").expect("cd");
+        // The command echo matches before the shell reports the new cwd, so
+        // poll the snapshot instead of waiting for text.
+        let expected = directory.to_str().expect("utf8 directory");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let snapshot = loop {
+            let snapshot = sessions
+                .snapshot(id, None)
+                .expect("snapshot")
+                .expect("initial");
+            if snapshot.cwd.as_deref() == Some(expected) {
+                break snapshot;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "cwd never became {expected}: {:?}",
+                snapshot.cwd
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        // A zsh pattern quirk used to append `%25` to every OSC 7 payload,
+        // which decoded into a trailing `%` and broke splitting from the pane.
+        assert_eq!(snapshot.cwd.as_deref(), directory.to_str());
+        sessions.close(id).expect("close");
+        std::fs::remove_dir_all(home).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_created_shell_keeps_its_native_starting_directory_in_snapshots() {
         let directory =
             std::env::temp_dir().join(format!("weft desktop cwd 日本語 {}", std::process::id()));

@@ -9,7 +9,9 @@
 __weft_precmd() {
     local code=$?
     printf '\033]133;D;%s\007' "$code"
-    local directory=${PWD//%/%25}
+    # In zsh parameter patterns a bare `%` anchors at the end of the string,
+    # so a bracket class is the portable way to match a literal percent.
+    local directory=${PWD//[%]/%25}
     directory=${directory//;/%3B}
     directory=${directory//$'\e'/%1B}
     directory=${directory//$'\a'/%07}

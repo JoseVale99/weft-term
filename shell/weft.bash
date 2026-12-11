@@ -16,7 +16,7 @@ __weft_prompt_command() {
     # `D` for the previous command, with its real exit code. On the very first
     # prompt Weft ignores the stray report instead of inventing a block.
     printf '\033]133;D;%s\007' "$code"
-    local directory=${PWD//%/%25}
+    local directory=${PWD//[%]/%25}
     directory=${directory//;/%3B}
     directory=${directory//$'\e'/%1B}
     directory=${directory//$'\a'/%07}
