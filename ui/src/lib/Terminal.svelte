@@ -218,6 +218,7 @@
     let appliedSize = ''
     let resizing = false
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
+    let caretOn = true
     let width = 0
     let height = 0
     if (snapshot?.id !== target) {
@@ -257,6 +258,10 @@
 
     // Neighbouring cells that share a style paint as one run, so a frame costs a
     // handful of fillText calls instead of one per cell.
+    function caretShown() {
+      return !!(snapshot && snapshot.cursor.visible && !snapshot.exited && scrollOffset === 0 && !selection && !frozen)
+    }
+
     function draw() {
       if (!active || !context) return
       const dpr = window.devicePixelRatio || 1
@@ -332,7 +337,7 @@
         }
         context.globalAlpha = 1
       }
-      if (snapshot && snapshot.cursor.visible && !snapshot.exited && scrollOffset === 0 && selectionStart === selectionEnd) {
+      if (caretOn && snapshot && snapshot.cursor.visible && !snapshot.exited && scrollOffset === 0 && selectionStart === selectionEnd) {
         const x = padding + snapshot.cursor.x * cellWidth
         const y = padding + snapshot.cursor.y * lineHeight
         context.fillStyle = caretColor
@@ -438,9 +443,17 @@
     }
 
     wake = () => {
+      caretOn = true
       if (timer) clearTimeout(timer)
       void poll()
     }
+    // Terminal-style hard blink: the caret alternates between drawn and
+    // erased; typing resets it to visible and pauses until the next tick.
+    const blink = setInterval(() => {
+      if (!caretShown()) { caretOn = true; return }
+      caretOn = !caretOn
+      draw()
+    }, 530)
     clearSelection = () => {
       if (!selection && !frozen) return
       selection = null
@@ -548,6 +561,7 @@
       canvas.removeEventListener('pointercancel', pointerup)
       canvas.removeEventListener('wheel', wheel)
       if (timer) clearTimeout(timer)
+      clearInterval(blink)
       clearTimeout(resizeTimer)
       observer.disconnect()
       window.removeEventListener('resize', measure)
