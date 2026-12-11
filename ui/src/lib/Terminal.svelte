@@ -6,7 +6,7 @@
   import { invoke } from '@tauri-apps/api/core'
   import { ClipboardPaste, Copy } from '@lucide/svelte'
   import { terminalPalette, type ThemePreset } from './themes'
-  import { encodeTerminalKey, encodeTerminalPaste, inputTerminal, resizeTerminal, snapshotTerminal, selectionText, terminalLinkAt, type Cell, type CellPoint, type Snapshot } from './desktop'
+  import { encodeTerminalKey, encodeTerminalPaste, executeCommand, inputTerminal, currentNodeVersion, resizeTerminal, snapshotTerminal, selectionText, terminalLinkAt, type Cell, type CellPoint, type Snapshot } from './desktop'
 
   let {
     id,
@@ -25,6 +25,7 @@
     focusRequest = 0,
     prompt,
     branch,
+    onRan,
     onFocus,
     onTitle,
     onDirectory,
@@ -47,6 +48,8 @@
     focusRequest?: number
     prompt?: Appearance["desktop"]
     branch?: string
+    /** Called after a prompt choice ran, so cwd and git state refresh at once. */
+    onRan?: () => void
     onFocus?: () => void
     onDirectory?: (cwd: string | null) => void
     onTitle?: (title: string) => void
@@ -639,11 +642,14 @@
   {#if error}<p class="absolute right-3 bottom-3 left-3 rounded-lg border border-red-400/40 bg-red-950 px-3.5 py-2.5 text-[13px] leading-relaxed break-words text-red-200" role="alert">{t(error)}</p>{/if}
 </div>
 {#if ready && focused && !snapshot?.exited && prompt?.terminal_context && ((!prompt.prompt_hide_directory && snapshot?.cwd) || (!prompt.prompt_hide_git && branch) || prompt.prompt_node)}
-  <PromptMenus {id} cwd={snapshot?.cwd ?? null} {branch}
+  <PromptMenus {id} cwd={snapshot?.cwd ?? null} {branch} nodeVersion={currentNodeVersion(screenText)}
     showDirectory={!prompt.prompt_hide_directory} showBranch={!prompt.prompt_hide_git} showNode={prompt.prompt_node}
-    insert={command => {
+    run={(keys: string[]) => {
       input?.focus({ preventScroll: true })
-      write(encodeTerminalPaste(command, snapshot?.bracketed_paste ?? false))
+      for (const chunk of keys) write(chunk)
+      // A choice can switch branches or versions: refresh the context soon.
+      setTimeout(() => onRan?.(), 400)
+      setTimeout(() => onRan?.(), 1500)
     }} />
 {/if}
 </div>
