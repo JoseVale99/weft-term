@@ -1,5 +1,5 @@
-//! Read-only choices for the terminal prompt. The UI inserts the chosen command
-//! into the terminal input so it can be reviewed before execution.
+//! Read-only choices for the terminal prompt. The UI executes the chosen
+//! command at once, so every choice carries a complete, quoted command.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -126,6 +126,19 @@ fn node_version(name: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(version)
 }
 
+/// Build the command for a version. nvm-windows persists the active version
+/// itself; nvm for POSIX shells forgets it, so also save it as the default.
+fn node_choice(version: &str, shell: &str) -> Choice {
+    let command = match shell {
+        "pwsh" | "powershell" => format!("nvm use {version}"),
+        _ => format!("nvm use {version} && nvm alias default {version}"),
+    };
+    Choice {
+        label: format!("v{version}"),
+        command,
+    }
+}
+
 fn node_versions(shell: &str) -> Vec<Choice> {
     let Some(root) = (match shell {
         "pwsh" | "powershell" => std::env::var_os("NVM_HOME").map(PathBuf::from),
@@ -149,13 +162,7 @@ fn node_versions(shell: &str) -> Vec<Choice> {
     versions.dedup();
     versions
         .into_iter()
-        .map(|[major, minor, patch]| {
-            let version = format!("{major}.{minor}.{patch}");
-            Choice {
-                label: format!("v{version}"),
-                command: format!("nvm use {version}"),
-            }
-        })
+        .map(|[major, minor, patch]| node_choice(&format!("{major}.{minor}.{patch}"), shell))
         .collect()
 }
 
@@ -181,5 +188,15 @@ mod tests {
         for invalid in ["v22", "22.23.0", "v22.23.0-beta", "v+22.23.0", "v22.23.0.1"] {
             assert!(node_version(invalid).is_none());
         }
+    }
+
+    #[test]
+    fn node_choices_save_the_version_as_default_outside_windows() {
+        assert_eq!(
+            node_choice("22.23.0", "bash").command,
+            "nvm use 22.23.0 && nvm alias default 22.23.0"
+        );
+        assert_eq!(node_choice("22.23.0", "pwsh").command, "nvm use 22.23.0");
+        assert_eq!(node_choice("22.23.0", "bash").label, "v22.23.0");
     }
 }
