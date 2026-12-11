@@ -42,7 +42,6 @@
   let pending = $state(false)
   let refresh = $state(0)
   let previewRequest = 0
-  let lastPane: number | undefined
   let lastCwd: string | null = null
   const showEditor = $derived(file !== null && mode !== 'blocks')
   let savingFile = $state(false)
@@ -99,8 +98,9 @@
     if (!open) return
     const pane = focused
     const reportedCwd = cwd
-    const reset = lastPane !== pane || lastCwd !== reportedCwd
-    lastPane = pane
+    // The panel keeps its state while minimized; it only resets when the
+    // reported directory actually changes.
+    const reset = lastCwd !== reportedCwd
     lastCwd = reportedCwd
     if (reset) {
       selectedRoot = null
