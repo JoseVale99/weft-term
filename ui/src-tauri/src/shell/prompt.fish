@@ -35,6 +35,12 @@ end
 
 if test "$WEFT_TERMINAL_CONTEXT" = 1
     function fish_prompt
+        # Short, clean route as the tab title.
+        set -l title (string split -r -m1 / -- $PWD)[-1]
+        if test -z "$title"
+            set title /
+        end
+        printf '\e]0;%s\a' "$title"
         printf '%s ' "$WEFT_PROMPT_SYMBOL"
     end
 
