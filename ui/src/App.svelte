@@ -10,7 +10,9 @@
   import Usage from './lib/Usage.svelte'
   import ThemeEditor from './lib/ThemeEditor.svelte'
   import ProviderSettings from './lib/ProviderSettings.svelte'
-  import { defaultAppearance, promptSymbols, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './lib/appearance'
+  import { defaultAppearance, promptElements, promptSymbols, promptElementEnabled, setPromptElement, shellIntegrationChanged, shortcutAction, shortcutConflict, shortcutEntries, shortcutGroups, shortcutKeyLabel, spacing, terminalFont, type Appearance, type PromptElement } from './lib/appearance'
+  import Switch from './lib/Switch.svelte'
+  import Choice from './lib/Choice.svelte'
   import PaneTree from './lib/PaneTree.svelte'
   import { moveWithinGroup, panes, remapPane, sessionNumber, type Layout, type Orientation } from './lib/layout'
   import { customPreset, filterThemes, resolveTheme, themes, type CustomTheme } from './lib/themes'
@@ -25,6 +27,7 @@
   let tabs = $state<Tab[]>([])
   let active = $state<number | null>(null)
   let view = $state<'terminal' | 'appearance' | 'shortcuts' | 'providers' | 'assistant' | 'usage'>('terminal')
+  let settingsSection = $state<'themes' | 'text' | 'terminal' | 'tabs' | 'window' | 'panels'>('themes')
   let appearance = $state<Appearance>(structuredClone(defaultAppearance))
   let savedAppearance = $state.raw(structuredClone(defaultAppearance))
   const savedThemeLabel = $derived(savedAppearance.themes.find(item => item.name === savedAppearance.terminal.theme)?.name ?? themes.find(item => item.name === savedAppearance.terminal.theme)?.label ?? savedAppearance.terminal.theme)
@@ -273,6 +276,10 @@
       view = 'terminal'
     } catch (reason) { error = String(reason) }
     finally { creating = false }
+  }
+
+  const promptElementLabels: Record<PromptElement, string> = {
+    user: 'Usuario', host: 'Equipo', directory: 'Carpeta', git: 'Rama Git', time: 'Hora local', node: 'Versión de Node',
   }
 
   async function closeTab(id: number) {
@@ -743,7 +750,7 @@
       {#if closedTabs.length > 0}<button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Reabrir última pestaña")} title={t("Reabrir última pestaña")} onclick={reopenTab}><RotateCcw size={16} aria-hidden="true" />{#if sidebarExpanded}{t("Reabrir pestaña")}{/if}</button>{/if}
       <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Asistente")} title={t("Asistente")} aria-current={view === 'assistant' ? 'page' : undefined} onclick={() => void openAssistant()}><Bot size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Asistente")}{/if}</button>
       <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Consumo de IA")} title={t("Consumo de IA")} onclick={openUsage}><ChartPie size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Consumo de IA")}{/if}</button>
-      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Ajustes")} title={t("Ajustes")} aria-current={inSettings ? 'page' : undefined} onclick={() => { view = 'appearance'; notice = '' }}><SlidersHorizontal size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Ajustes")}{/if}</button>
+      <button class="weft-button weft-button--quiet sidebar-action" aria-label={t("Ajustes")} title={t("Ajustes")} aria-current={inSettings ? 'page' : undefined} onclick={() => { view = 'appearance'; settingsSection = 'themes'; notice = '' }}><SlidersHorizontal size={17} aria-hidden="true" />{#if sidebarExpanded}{t("Ajustes")}{/if}</button>
     </div>
   </aside>
   <main class="flex min-w-0 flex-1 flex-col">
@@ -766,11 +773,9 @@
         </div>
         <label class="my-4 flex items-center justify-between gap-4 rounded-xl border border-content/10 bg-panel px-4 py-3">
           {t("Idioma")}
-          <select class="settings-input" bind:value={appearance.desktop.language}>
-            <option value="es" lang="es">Español</option>
-            <option value="en" lang="en">English</option>
-          </select>
+          <div class="w-40"><Choice label={t("Idioma")} value={appearance.desktop.language} options={[{ value: 'es', label: 'Español' }, { value: 'en', label: 'English' }]} onchange={value => appearance.desktop.language = value as 'es' | 'en'} /></div>
         </label>
+        {#if settingsSection === 'themes'}
         <fieldset id="appearance-themes" class="settings-card">
           <legend class="font-semibold">{t("Temas")}</legend>
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -805,7 +810,9 @@
             {#if visibleThemes.length === 0}<p role="status" class="col-span-full py-6 text-sm text-muted">{t("Ningún tema coincide con la búsqueda.")}</p>{/if}
           </div>
         </fieldset>
-        <fieldset id="appearance-text" class="settings-card mt-5">
+        {/if}
+        {#if settingsSection === 'text'}
+        <fieldset id="appearance-text" class="settings-card">
           <legend class="font-semibold">{t("Texto y cursor")}</legend>
           <div class="flex items-center justify-between gap-6">
             <label for="font" class="flex items-center gap-2 font-medium"><Type size={17} aria-hidden="true" />{t("Tamaño de letra")}</label>
@@ -816,9 +823,7 @@
               <input class="rounded-md border border-content/15 bg-panel p-2" placeholder={t("Fuente del sistema")} maxlength="80" bind:value={appearance.desktop.font_family} />
             </label>
             <label class="grid gap-2">Cursor
-              <select class="rounded-md border border-content/15 bg-panel p-2" bind:value={appearance.desktop.cursor}>
-                <option value="underline">{t("Subrayado")}</option><option value="bar">{t("Barra")}</option><option value="block">{t("Bloque")}</option>
-              </select>
+              <div><Choice label={t("Cursor")} value={appearance.desktop.cursor} options={[{ value: 'underline', label: t("Subrayado") }, { value: 'bar', label: t("Barra") }, { value: 'block', label: t("Bloque") }]} onchange={value => appearance.desktop.cursor = value as Appearance['desktop']['cursor']} /></div>
             </label>
           </div>
           <div class="mt-4 overflow-auto rounded-lg border border-content/10 bg-surface" aria-label={t("Vista previa del terminal")}
@@ -831,17 +836,19 @@
               appearance.desktop.cursor === 'block' ? 'h-[1em] bg-accent/60' : appearance.desktop.cursor === 'bar' ? 'h-[1em] border-l-2' : 'h-[1em] border-b-2']}></span>
           </div>
         </fieldset>
-        <fieldset id="appearance-terminal" class="settings-card mt-5">
+        {/if}
+        {#if settingsSection === 'terminal'}
+        <fieldset id="appearance-terminal" class="settings-card">
           <legend>{t("Personalizar terminal")}</legend>
-          <label class="flex items-center justify-between gap-4">
-            {t("Origen del prompt")}
-            <select class="settings-input" bind:value={appearance.desktop.terminal_context}>
-              <option value={false}>{t("Shell del sistema")}</option>
-              <option value={true}>Weft</option>
-            </select>
-          </label>
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <span class="font-medium">{t("Origen del prompt")}</span>
+            <div role="group" aria-label={t("Origen del prompt")} class="flex rounded-lg border border-content/10 p-1">
+              <button aria-pressed={!appearance.desktop.terminal_context} class="weft-button weft-button--quiet weft-button--compact" onclick={() => appearance.desktop.terminal_context = false}>{t("Shell del sistema")}</button>
+              <button aria-pressed={appearance.desktop.terminal_context} class="weft-button weft-button--quiet weft-button--compact" onclick={() => appearance.desktop.terminal_context = true}>Weft</button>
+            </div>
+          </div>
           {#if appearance.desktop.terminal_context}
-            <div class="mt-3 grid gap-3 rounded-md border border-content/15 p-3">
+            <div class="mt-4 grid gap-4 rounded-xl border border-content/15 bg-surface/40 p-4">
               <div class="flex items-center justify-between gap-4">
                 <span class="font-semibold">{t("Elementos del prompt")}</span>
                 <button class="weft-button weft-button--quiet" onclick={() => {
@@ -854,71 +861,76 @@
                   appearance.desktop.prompt_symbol = 'chevron'
                 }}>{t("Restablecer prompt")}</button>
               </div>
-              <div class="flex flex-wrap gap-x-5 gap-y-2">
-                <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.prompt_user} />{t("Usuario")}</label>
-                <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.prompt_host} />{t("Equipo")}</label>
-                <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent"
-                  checked={!appearance.desktop.prompt_hide_directory} onchange={event => appearance.desktop.prompt_hide_directory = !event.currentTarget.checked} />{t("Carpeta")}</label>
-                <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent"
-                  checked={!appearance.desktop.prompt_hide_git} onchange={event => appearance.desktop.prompt_hide_git = !event.currentTarget.checked} />{t("Rama Git")}</label>
-                <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.prompt_time} />{t("Hora local")}</label>
-                <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.prompt_node} />{t("Versión de Node")}</label>
+              <div role="group" aria-label={t("Elementos del prompt")} class="flex flex-wrap gap-2">
+                {#each promptElements as element (element)}
+                  {@const enabled = promptElementEnabled(appearance.desktop, element)}
+                  <button
+                    aria-pressed={enabled}
+                    class={['flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                      enabled ? 'border-accent bg-accent/15 text-content' : 'border-content/20 text-muted hover:border-content/40']}
+                    onclick={() => setPromptElement(appearance.desktop, element, !enabled)}
+                  >
+                    {#if enabled}<Check size={12} class="text-accent" aria-hidden="true" />{/if}
+                    {t(promptElementLabels[element])}
+                  </button>
+                {/each}
               </div>
-              <label class="flex items-center justify-between gap-4">
-                {t("Símbolo de entrada")}
-                <select class="settings-input font-mono" bind:value={appearance.desktop.prompt_symbol}>
-                  {#each Object.entries(promptSymbols) as [value, symbol]}
-                    <option {value}>{symbol}</option>
-                  {/each}
-                </select>
-              </label>
-              <div class="rounded-md p-3 font-mono" style:background={theme.surface} style:color={theme.text} aria-label={t("Vista previa del prompt")}>
-                {#if appearance.desktop.prompt_user || appearance.desktop.prompt_host || !appearance.desktop.prompt_hide_directory || !appearance.desktop.prompt_hide_git || appearance.desktop.prompt_time || appearance.desktop.prompt_node}
+              <div class="flex items-center justify-between gap-4">
+                <span class="font-medium">{t("Símbolo de entrada")}</span>
+                <div class="w-24"><Choice mono label={t("Símbolo de entrada")} value={appearance.desktop.prompt_symbol} options={Object.entries(promptSymbols).map(([value, symbol]) => ({ value, label: symbol }))} onchange={value => appearance.desktop.prompt_symbol = value as keyof typeof promptSymbols} /></div>
+              </div>
+              <div class="rounded-lg p-3 font-mono" style:background={theme.surface} style:color={theme.text} aria-label={t("Vista previa del prompt")}>
+                {#if promptElements.some(element => promptElementEnabled(appearance.desktop, element))}
                   <div class="mb-1 flex flex-wrap gap-x-3">
-                    {#if appearance.desktop.prompt_user}<span style:color={theme.ansi[6]}>{t("usuario")}</span>{/if}
-                    {#if appearance.desktop.prompt_host}<span style:color={theme.ansi[6]}>{t("equipo")}</span>{/if}
-                    {#if !appearance.desktop.prompt_hide_directory}<span style:color={theme.ansi[6]}>▸ ~/projects</span>{/if}
-                    {#if !appearance.desktop.prompt_hide_git}<span style:color={theme.ansi[2]}>⑂ main</span>{/if}
-                    {#if appearance.desktop.prompt_time}<span>15:48</span>{/if}
-                    {#if appearance.desktop.prompt_node}<span>Node v22.0.0</span>{/if}
+                    {#if promptElementEnabled(appearance.desktop, 'user')}<span style:color={theme.ansi[6]}>{t("usuario")}</span>{/if}
+                    {#if promptElementEnabled(appearance.desktop, 'host')}<span style:color={theme.ansi[6]}>{t("equipo")}</span>{/if}
+                    {#if promptElementEnabled(appearance.desktop, 'directory')}<span style:color={theme.ansi[6]}>▸ ~/projects</span>{/if}
+                    {#if promptElementEnabled(appearance.desktop, 'git')}<span style:color={theme.ansi[2]}>⑂ main</span>{/if}
+                    {#if promptElementEnabled(appearance.desktop, 'time')}<span>15:48</span>{/if}
+                    {#if promptElementEnabled(appearance.desktop, 'node')}<span>Node v22.0.0</span>{/if}
                   </div>
                 {/if}
                 <span>{promptSymbols[appearance.desktop.prompt_symbol]}</span>
               </div>
             </div>
           {/if}
-          <label class="mt-3 flex items-center justify-between gap-4">
-            {t("Iconos en ls y ll")}
-            <input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.listing_icons} />
-          </label>
+          <div class="mt-4 flex items-center justify-between gap-4">
+            <label for="listing-icons">{t("Iconos en ls y ll")}</label>
+            <Switch id="listing-icons" label={t("Iconos en ls y ll")} checked={appearance.desktop.listing_icons} onchange={value => appearance.desktop.listing_icons = value} />
+          </div>
           <p class="mt-2 text-sm text-muted">{t("Al guardar, las terminales abiertas se reinician y aplican la nueva configuración del prompt o de los listados.")}</p>
         </fieldset>
-        <fieldset id="appearance-tabs" class="settings-card mt-5">
+        {/if}
+        {#if settingsSection === 'tabs'}
+        <fieldset id="appearance-tabs" class="settings-card">
           <legend>{t("Pestañas")}</legend>
-          <label class="flex items-center justify-between gap-4">
-            {t("Pestañas verticales en la barra lateral")}
-            <input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.vertical_tabs} />
-          </label>
-          <label class="mt-3 flex items-center justify-between gap-4">
-            {t("Botón de cierre a la izquierda")}
-            <input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.tab_close_left} />
-          </label>
+          <div class="flex items-center justify-between gap-4">
+            <label for="vertical-tabs">{t("Pestañas verticales en la barra lateral")}</label>
+            <Switch id="vertical-tabs" label={t("Pestañas verticales en la barra lateral")} checked={appearance.desktop.vertical_tabs} onchange={value => appearance.desktop.vertical_tabs = value} />
+          </div>
+          <div class="mt-3 flex items-center justify-between gap-4">
+            <label for="tab-close-left">{t("Botón de cierre a la izquierda")}</label>
+            <Switch id="tab-close-left" label={t("Botón de cierre a la izquierda")} checked={appearance.desktop.tab_close_left} onchange={value => appearance.desktop.tab_close_left = value} />
+          </div>
         </fieldset>
-        <fieldset id="appearance-window" class="settings-card mt-5">
+        {/if}
+        {#if settingsSection === 'window'}
+        <fieldset id="appearance-window" class="settings-card">
           <legend class="font-semibold">{t("Ventana")}</legend>
           <label class="grid gap-2">{t("Densidad")}
-            <select class="rounded-md border border-content/15 bg-panel p-2" bind:value={appearance.desktop.density}>
-              <option value="compact">{t("Compacta")}</option><option value="normal">Normal</option><option value="comfortable">{t("Amplia")}</option>
-            </select>
+            <div class="w-48"><Choice label={t("Densidad")} value={appearance.desktop.density} options={[{ value: 'compact', label: t("Compacta") }, { value: 'normal', label: 'Normal' }, { value: 'comfortable', label: t("Amplia") }]} onchange={value => appearance.desktop.density = value as Appearance['desktop']['density']} /></div>
           </label>
         </fieldset>
-        <fieldset id="appearance-panels" class="settings-card mt-5">
+        {/if}
+        {#if settingsSection === 'panels'}
+        <fieldset id="appearance-panels" class="settings-card">
           <legend class="font-semibold">{t("Paneles")}</legend>
-          <label class="flex items-center gap-2">
-            <input type="checkbox" class="accent-accent" bind:checked={appearance.desktop.show_explorer} />
-            {t("Mostrar el explorador al abrir Weft")}
-          </label>
+          <div class="flex items-center justify-between gap-4">
+            <label for="show-explorer">{t("Mostrar el explorador al abrir Weft")}</label>
+            <Switch id="show-explorer" label={t("Mostrar el explorador al abrir Weft")} checked={appearance.desktop.show_explorer} onchange={value => appearance.desktop.show_explorer = value} />
+          </div>
         </fieldset>
+        {/if}
         <div class="mt-8 flex flex-wrap justify-between gap-3">
           <div class="flex flex-wrap gap-3">
             <button class="weft-button weft-button--quiet" disabled={!settingsReady || savingTheme || savingAppearance} onclick={() => openTransfer('import')}>{t("Importar TOML")}</button>
@@ -1022,12 +1034,9 @@
       <button class="weft-button weft-button--quiet" aria-current={view === 'appearance' ? 'page' : undefined} onclick={() => view = 'appearance'}><Palette size={16} aria-hidden="true" /> {t("Apariencia")}</button>
       {#if view === 'appearance'}
         <div class="settings-links">
-          <a href="#appearance-themes">{t("Temas")}</a>
-          <a href="#appearance-text">{t("Texto y cursor")}</a>
-          <a href="#appearance-terminal">{t("Personalizar terminal")}</a>
-          <a href="#appearance-tabs">{t("Pestañas")}</a>
-          <a href="#appearance-window">{t("Ventana")}</a>
-          <a href="#appearance-panels">{t("Paneles")}</a>
+          {#each [{ id: 'themes', label: t("Temas") }, { id: 'text', label: t("Texto y cursor") }, { id: 'terminal', label: t("Personalizar terminal") }, { id: 'tabs', label: t("Pestañas") }, { id: 'window', label: t("Ventana") }, { id: 'panels', label: t("Paneles") }] as section}
+            <button aria-current={settingsSection === section.id ? 'page' : undefined} onclick={() => settingsSection = section.id as typeof settingsSection}>{section.label}</button>
+          {/each}
         </div>
       {/if}
       <button class="weft-button weft-button--quiet" aria-current={view === 'shortcuts' ? 'page' : undefined} onclick={() => view = 'shortcuts'}><Keyboard size={16} aria-hidden="true" /> {t("Atajos de teclado")}</button>
