@@ -586,8 +586,9 @@
   }
 
   function closeTools() {
-    if (projectTools) projectTools.requestClose()
-    else hideTools()
+    // Hiding the panel is a minimize: drafts and the open file survive in the
+    // component, which only resets when the directory actually changes.
+    hideTools()
   }
 
   function hideTools() {
