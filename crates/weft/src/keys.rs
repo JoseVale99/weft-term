@@ -68,6 +68,8 @@ pub enum Key {
 #[derive(Debug, Default)]
 pub struct Decoder {
     buffer: Vec<u8>,
+    #[cfg(windows)]
+    previous_cr: bool,
 }
 
 impl Decoder {
@@ -78,6 +80,16 @@ impl Decoder {
 
     /// Appends bytes read from the terminal.
     pub fn push(&mut self, bytes: &[u8]) {
+        // Windows console reads can deliver a single Enter as CRLF, even
+        // split across reads. A second Enter would submit an empty command.
+        #[cfg(windows)]
+        for &byte in bytes {
+            if !(self.previous_cr && byte == b'\n') {
+                self.buffer.push(byte);
+            }
+            self.previous_cr = byte == b'\r';
+        }
+        #[cfg(not(windows))]
         self.buffer.extend_from_slice(bytes);
     }
 
@@ -260,6 +272,20 @@ mod tests {
     #[test]
     fn printable_ascii_is_decoded() {
         assert_eq!(decode(b"ls"), [Key::Char('l'), Key::Char('s')]);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_enter_is_one_key_even_across_reads() {
+        let mut decoder = Decoder::new();
+        decoder.push(b"\r");
+        assert_eq!(decoder.next(), Some(Key::Enter));
+        decoder.push(b"\nX\r\n");
+        assert_eq!(decoder.next(), Some(Key::Char('X')));
+        assert_eq!(decoder.next(), Some(Key::Enter));
+        assert_eq!(decoder.next(), None);
+        assert_eq!(decode(b"\r\r"), [Key::Enter, Key::Enter]);
+        assert_eq!(decode(b"\n"), [Key::Enter]);
     }
 
     #[test]

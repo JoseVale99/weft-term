@@ -14,7 +14,7 @@ use std::path::PathBuf;
 /// word completes against commands and history, which is what users expect when
 /// they press Tab at the start of a line.
 pub fn is_path(word: &str) -> bool {
-    word.contains('/') || word.starts_with('.') || word.starts_with('~')
+    word.contains(std::path::is_separator) || word.starts_with('.') || word.starts_with('~')
 }
 
 /// Paths in the directory the word points into, keeping the typed prefix.
@@ -24,28 +24,25 @@ pub fn is_path(word: &str) -> bool {
 /// them. Empty words are not paths and produce nothing: completing every entry
 /// of the current directory on a stray Tab is noise, not help.
 pub fn path_candidates(word: &str) -> Vec<String> {
-    let Some(slash) = word.rfind('/') else {
+    let Some(slash) = word.rfind(std::path::is_separator) else {
         return Vec::new();
     };
     let (directory, prefix) = (&word[..=slash], &word[slash + 1..]);
-    let read = if directory == "/" {
-        PathBuf::from("/")
-    } else {
-        PathBuf::from(directory)
-    };
-    let Ok(entries) = fs::read_dir(&read) else {
+    let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
     };
     let mut candidates: Vec<String> = entries
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.starts_with(prefix) {
+            let start = name.get(..prefix.len())?;
+            if start != prefix && !(cfg!(windows) && start.eq_ignore_ascii_case(prefix)) {
                 return None;
             }
-            let mut candidate = format!("{directory}{name}");
+            // The editor requires every suggestion to start with the typed word.
+            let mut candidate = format!("{word}{}", &name[prefix.len()..]);
             if entry.path().is_dir() {
-                candidate.push('/');
+                candidate.push_str(&word[slash..=slash]);
             }
             Some(candidate)
         })
@@ -127,6 +124,24 @@ mod tests {
         assert!(path_candidates(&format!("{base}/n")).contains(&format!("{base}/notes.txt")));
         assert!(path_candidates(&format!("{base}/missing/")).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn completes_windows_paths_with_the_typed_separator_and_prefix() {
+        let dir = scratch("native");
+        fs::create_dir(dir.join("Proyectos")).expect("folder");
+        let base = dir.display();
+        assert!(is_path(r"C:\Users"));
+        assert_eq!(
+            path_candidates(&format!(r"{base}\pro")),
+            [format!(r"{base}\proyectos\")]
+        );
+        assert_eq!(
+            path_candidates(&format!("{base}/Pro")),
+            [format!("{base}/Proyectos/")]
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
