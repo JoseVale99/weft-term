@@ -26,58 +26,51 @@ jobs:
         os: [ubuntu-24.04, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           # A dmg for both Apple architectures needs both std libraries.
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui/src-tauri
 
-      # macOS: one binary that runs natively on Intel and Apple silicon.
-      - name: Universal binary and dmg
-        if: matrix.os == 'macos-latest'
-        run: |
-          cargo build --release -p weft --target aarch64-apple-darwin
-          cargo build --release -p weft --target x86_64-apple-darwin
-          lipo -create -output target/release/weft \
-            target/aarch64-apple-darwin/release/weft \
-            target/x86_64-apple-darwin/release/weft
-          cargo xtask package --out dist --strict --no-build
-
-      # WiX ships with the Windows image but outside PATH.
-      - name: Put WiX on PATH
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset*" -Directory | Select-Object -First 1
-          if ($wix) { "$($wix.FullName)\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH }
-          else { Write-Warning 'WiX not found; the msi step will fail' }
-
-      - name: Tarball, deb, rpm and AppImage
+      - name: Install Linux bundling dependencies
         if: matrix.os == 'ubuntu-24.04'
         run: |
-          # rpm builds the Fedora package and appimagetool the AppImage; a
-          # missing tool is skipped by xtask unless --strict demands it.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq rpm
-          appimagetool_url='https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage'
-          curl --location --silent --show-error --fail --retry 3 -o appimagetool "$appimagetool_url"
-          chmod +x appimagetool
-          ./appimagetool --appimage-extract >/dev/null
-          mkdir -p "$HOME/.local/bin"
-          ln -sf "$PWD/squashfs-root/AppRun" "$HOME/.local/bin/appimagetool"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          cargo xtask package --out dist --strict
+          # libfuse2: linuxdeploy runs as an AppImage during bundling.
+          sudo apt-get install -y -qq libfuse2
+          #,rpmbuild-equivalent metadata is produced by tauri itself.
 
-      - name: Tarball and msi
-        if: matrix.os == 'windows-latest'
-        run: cargo xtask package --out dist --strict
+      - name: Build the desktop bundles
+        working-directory: ui
+        shell: bash
+        run: |
+          case "${{ matrix.os }}" in
+            ubuntu-24.04)
+              npx tauri build --bundles deb,rpm,appimage ;;
+            macos-latest)
+              # One .app that runs natively on Intel and Apple silicon.
+              npx tauri build --target universal-apple-darwin --bundles dmg,app ;;
+            windows-latest)
+              npx tauri build --bundles msi,nsis ;;
+          esac
 
       - uses: actions/upload-artifact@v4
         with:
           name: weft-${{ matrix.os }}
           path: |
-            dist/*
-            !dist/*.wixpdb
+            ui/src-tauri/target/release/bundle/deb/*.deb
+            ui/src-tauri/target/release/bundle/rpm/*.rpm
+            ui/src-tauri/target/release/bundle/appimage/*.AppImage
+            ui/src-tauri/target/release/bundle/dmg/*.dmg
+            ui/src-tauri/target/release/bundle/msi/*.msi
+            ui/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
   publish:
@@ -117,8 +110,29 @@ jobs:
             minisign -S -s "$RUNNER_TEMP/weft.key" -m "$file"
           done
           rm -f "$RUNNER_TEMP/weft.key"
+      - name: Release notes
+        run: |
+          cat > NOTES.md <<'EOF'
+          ## Downloads
+
+          ### 🐧 Linux
+          - **deb** — Debian/Ubuntu: `sudo apt install ./Weft_VERSION_amd64.deb`
+          - **rpm** — Fedora/RHEL/openSUSE: `sudo dnf install ./Weft-VERSION-1.x86_64.rpm`
+          - **AppImage** — portable, no install: `chmod +x` and run it
+
+          ### 🍎 macOS
+          - **dmg** — one build for Intel and Apple silicon
+
+          ### 🪟 Windows
+          - **`Weft_VERSION_x64-setup.exe`** — NSIS installer
+          - **msi** — MSI installer for managed deployments
+
+          Verify every file against `SHA256SUMS` (`sha256sum -c SHA256SUMS`).
+          EOF
+          sed -i "s/VERSION/${GITHUB_REF_NAME#v}/g" NOTES.md
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: NOTES.md
           fail_on_unmatched_files: true
           generate_release_notes: true

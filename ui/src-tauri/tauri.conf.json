@@ -27,7 +27,20 @@
     "enableGTKAppId": true
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage",
+      "dmg",
+      "msi",
+      "nsis"
+    ],
+    "category": "DeveloperTool",
+    "homepage": "https://github.com/JoseVale99/weft-term",
+    "licenseFile": "../../LICENSE",
+    "shortDescription": "Terminal with blocks and agents",
+    "longDescription": "A native terminal written in Rust: commands become blocks with an exit code, a directory and a duration, and an assistant can propose the next one.",
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",
