@@ -96,6 +96,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # Artifacts keep their bundle subdirectories (deb/, rpm/, msi/...);
+      # the checksums and the release want everything at the top level.
+      - name: Flatten the artifact tree
+        run: |
+          find dist -mindepth 2 -type f -exec mv {} dist/ \;
+          find dist -mindepth 1 -type d -empty -delete
+          ls dist
       - name: The tag matches the version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
