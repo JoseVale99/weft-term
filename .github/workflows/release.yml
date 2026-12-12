@@ -31,7 +31,8 @@ jobs:
               ui/src-tauri/target/release/bundle/rpm/*.rpm
               ui/src-tauri/target/release/bundle/appimage/*.AppImage
           - os: macos-latest
-            artifacts: ui/src-tauri/target/release/bundle/dmg/*.dmg
+            # --target universal-apple-darwin bundles under its own triple.
+            artifacts: ui/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - os: windows-latest
             artifacts: |
               ui/src-tauri/target/release/bundle/msi/*.msi
