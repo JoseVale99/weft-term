@@ -260,8 +260,6 @@ one.
 
 %install
 install -Dm755 weft %{{buildroot}}/usr/bin/weft
-install -Dm644 README.md %{{buildroot}}%{{_docdir}}/weft/README.md
-install -Dm644 LICENSE %{{buildroot}}%{{_docdir}}/weft/LICENSE
 
 %files
 /usr/bin/weft
