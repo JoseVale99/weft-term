@@ -182,6 +182,9 @@ fn rpm(
     let specs = top.join("SPECS");
     fs::create_dir_all(&sources)?;
     fs::create_dir_all(&specs)?;
+    // rpm bakes _topdir into the generated %prep scripts, so a relative
+    // path (the CI's --out dist) breaks their cd commands.
+    let top = absolute_path(&top)?;
     fs::copy(tarball, sources.join(format!("weft-{version}.tar.gz")))?;
     let spec = specs.join("weft.spec");
     fs::write(&spec, rpm_spec(name, version, architecture))?;
