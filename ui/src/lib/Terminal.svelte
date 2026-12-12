@@ -103,6 +103,9 @@
   let scrollBy = (_rows: number) => {}
   let clearSelection = () => {}
   let composing = false
+  // Only prompt metadata needs to update the DOM. The grid is painted on canvas.
+  let promptCwd = $state<string | null>(null)
+  let exited = $state(false)
   let snapshot: Snapshot | null = null
   let inputQueue: Promise<void> = Promise.resolve()
   let wake = () => {}
@@ -230,7 +233,6 @@
     let viewEpoch = 0
     let dragging = false
     let wheelRemainder = 0
-    let exited = false
     let title: string | undefined
     let cellWidth = size * 0.6
     const lineHeight = Math.ceil(size * heightRatio)
@@ -244,6 +246,8 @@
     let height = 0
     if (snapshot?.id !== target) {
       snapshot = null
+      promptCwd = null
+      exited = false
       frozen = null
       selection = null
       hasSelection = false
@@ -452,7 +456,10 @@
           scrollOffset = next.scroll ?? Math.min(scrollOffset, next.history_len)
           scrollLabel = scrollOffset
           revision = next.revision
-          if (!before || next.cwd !== before.cwd) onDirectory?.(next.cwd)
+          if (!before || next.cwd !== before.cwd) {
+            promptCwd = next.cwd
+            onDirectory?.(next.cwd)
+          }
           if (next.title !== title) { title = next.title; onTitle?.(next.title) }
           if (next.exited && !exited) { exited = true; onExit?.() }
           if (!ready && snapshot.lines.some((line) => line.some((cell) => cell.text.trim() !== ''))) ready = true
@@ -672,7 +679,7 @@
   ></textarea>
   <p id={`terminal-help-${id}`} class="sr-only">{t("Terminal conectado al shell. Escribe comandos y pulsa Enter. Las flechas, Tab y combinaciones Control se envían al proceso activo. Arrastra para seleccionar. Usa clic derecho y Copiar, o pulsa Ctrl / Cmd + Shift +")} {t(shortcutKeyLabel(shortcuts.copy))}{t(". Usa clic derecho y Pegar para insertar texto del portapapeles. Ctrl o Cmd más clic abre una dirección web.")}</p>
   <pre class="sr-only" aria-label={t("Contenido del terminal")}>{screenText}</pre>
-  {#if !ready}
+  {#if !ready && !exited}
     <p class="absolute bottom-3 left-3 rounded-md bg-black/50 px-2.5 py-1 text-xs text-muted" role="status">{t("Iniciando el shell…")}</p>
   {/if}
   {#if scrollLabel > 0 || hasSelection}
@@ -683,8 +690,8 @@
   {/if}
   {#if error}<p class="absolute right-3 bottom-3 left-3 rounded-lg border border-red-400/40 bg-red-950 px-3.5 py-2.5 text-[13px] leading-relaxed break-words text-red-200" role="alert">{t(error)}</p>{/if}
 </div>
-{#if ready && focused && !snapshot?.exited && prompt?.terminal_context && ((!prompt.prompt_hide_directory && snapshot?.cwd) || (!prompt.prompt_hide_git && branch) || prompt.prompt_node)}
-  <PromptMenus {id} cwd={snapshot?.cwd ?? null} {branch} nodeVersion={currentNodeVersion(screenText)}
+{#if ready && focused && !exited && prompt?.terminal_context && ((!prompt.prompt_hide_directory && promptCwd) || (!prompt.prompt_hide_git && branch) || prompt.prompt_node)}
+  <PromptMenus {id} cwd={promptCwd} {branch} nodeVersion={currentNodeVersion(screenText)}
     showDirectory={!prompt.prompt_hide_directory} showBranch={!prompt.prompt_hide_git} showNode={prompt.prompt_node}
     run={(keys: string[]) => {
       input?.focus({ preventScroll: true })

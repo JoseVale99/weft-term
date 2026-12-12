@@ -32,7 +32,11 @@ pub struct Listing {
 }
 
 fn excluded(name: &str) -> bool {
-    matches!(name, ".git" | "node_modules" | "target" | ".venv")
+    [".git", "node_modules", "target", ".venv"]
+        .iter()
+        .any(|directory| {
+            name == *directory || (cfg!(windows) && name.eq_ignore_ascii_case(directory))
+        })
 }
 
 fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -62,6 +66,7 @@ fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
 
 fn browse(root: &Path, relative: &str, query: &str) -> Result<Listing, String> {
     let start = resolve(root, relative)?;
+    let query = query.replace('/', std::path::MAIN_SEPARATOR_STR);
     let recursive = !query.is_empty();
     let mut stack = vec![start];
     let mut entries = Vec::new();
@@ -100,7 +105,7 @@ fn browse(root: &Path, relative: &str, query: &str) -> Result<Listing, String> {
                 continue;
             };
             let relative = relative.to_owned();
-            if relative.to_lowercase().contains(query) {
+            if relative.to_lowercase().contains(&query) {
                 entries.push(Entry {
                     path: relative,
                     directory: kind.is_dir(),
@@ -500,6 +505,18 @@ mod tests {
         assert_eq!(listing.entries[0].path, "src");
         let found = browse(&project, "", "informe").expect("search");
         assert_eq!(found.entries.len(), 1);
+        assert_eq!(
+            browse(&project, "", "src/informe").unwrap().entries.len(),
+            1
+        );
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                browse(&project, "", r"src\informe").unwrap().entries.len(),
+                1
+            );
+            assert!(browse(&project, "TARGET", "").is_err());
+        }
         assert_eq!(
             preview(&project, &found.entries[0].path).expect("preview"),
             "你好"
