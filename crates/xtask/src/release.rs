@@ -21,6 +21,10 @@ const DOCUMENTS: [(&str, &str); 2] = [
     ("LICENSE", "LICENSE"),
 ];
 
+/// The bundle icons, drawn for Weft (not copied): the Tauri icon set is the
+/// single source of truth for every platform.
+const ICONS: &str = "ui/src-tauri/icons";
+
 /// An icon in the freedesktop naming scheme, drawn for Weft (not copied).
 const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <rect x="4" y="8" width="56" height="48" rx="8" fill="#101418"/>
@@ -269,11 +273,14 @@ fn macos_installer(
     let resources = bundle.join("Contents").join("Resources");
     fs::create_dir_all(&resources)?;
     fs::write(resources.join("weft.svg"), ICON)?;
+    // macOS bundles need a real .icns; the SVG alone never reaches the Dock.
+    fs::copy(
+        workspace_root().join(ICONS).join("icon.icns"),
+        resources.join("weft.icns"),
+    )?;
     fs::write(
         bundle.join("Contents").join("Info.plist"),
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n  <key>CFBundleName</key><string>Weft</string>\n  <key>CFBundleIdentifier</key><string>dev.weft.terminal</string>\n  <key>CFBundleExecutable</key><string>weft</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>{version}</string>\n  <key>LSMinimumSystemVersion</key><string>11.0</string>\n</dict></plist>\n",
-        ),
+        info_plist(version),
     )?;
     let target = out.join(format!("weft-{version}-{}.dmg", host()));
     let status = Command::new("hdiutil")
@@ -294,13 +301,23 @@ fn macos_installer(
     }
 }
 
+/// `Info.plist` of the macOS bundle; the icon comes from Resources/weft.icns.
+fn info_plist(version: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n  <key>CFBundleName</key><string>Weft</string>\n  <key>CFBundleIdentifier</key><string>dev.weft.terminal</string>\n  <key>CFBundleExecutable</key><string>weft</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleIconFile</key><string>weft</string>\n  <key>CFBundleShortVersionString</key><string>{version}</string>\n  <key>LSMinimumSystemVersion</key><string>11.0</string>\n</dict></plist>\n",
+        version = version,
+    )
+}
+
 /// WiX source for the MSI; generated so the version has one source of truth.
-fn wix_source(version: &str, binary: &Path, licence: &Path) -> String {
+fn wix_source(version: &str, binary: &Path, licence: &Path, icon: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="9f2b6f0d-6d1c-4f5e-9d8a-1c2b3a4d5e6f" Name="Weft" Language="1033" Version="{version}" Manufacturer="Weft contributors" UpgradeCode="7b6f0e4a-2d1c-4a3b-8f9e-0d1c2b3a4d5e">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <Property Id="ARPPRODUCTICON">WeftIcon.ico</Property>
+    <Icon Id="WeftIcon.ico" SourceFile="{icon}" />
     <MajorUpgrade DowngradeErrorMessage="A newer Weft is already installed." />
     <Media Id="1" Cabinet="weft.cab" EmbedCab="yes" />
     <Directory Id="TARGETDIR" Name="SourceDir">
@@ -322,6 +339,8 @@ fn wix_source(version: &str, binary: &Path, licence: &Path) -> String {
   </Product>
 </Wix>
 "#,
+        version = version,
+        icon = icon.display(),
         binary = binary.display(),
         licence = licence.display(),
     )
@@ -336,9 +355,17 @@ fn windows_installer(
 ) -> io::Result<Vec<PathBuf>> {
     let tree = staging.join(name);
     let source = staging.join("weft.wxs");
+    // The MSI needs the icon file next to its sources for ARPPRODUCTICON.
+    let icon = staging.join("weft.ico");
+    fs::copy(workspace_root().join(ICONS).join("icon.ico"), &icon)?;
     fs::write(
         &source,
-        wix_source(version, &tree.join("weft.exe"), &tree.join("LICENSE")),
+        wix_source(
+            version,
+            &tree.join("weft.exe"),
+            &tree.join("LICENSE"),
+            &icon,
+        ),
     )?;
     let wixobj = staging.join("weft.wixobj");
     let compiled = Command::new("candle.exe")
@@ -509,6 +536,32 @@ fn workspace_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_platform_installer_has_its_icon_source() {
+        let root = workspace_root().join(ICONS);
+        // macOS needs a real .icns and Windows an .ico: both are generated
+        // once from the drawn PNG and must never go missing.
+        assert!(root.join("icon.icns").is_file(), "missing icon.icns");
+        assert!(root.join("icon.ico").is_file(), "missing icon.ico");
+        assert!(
+            root.join("128x128.png").is_file(),
+            "missing icon.png source"
+        );
+    }
+
+    #[test]
+    fn the_macos_bundle_declares_its_icon_and_the_msi_its_installer_icon() {
+        assert!(info_plist("1.2.3").contains("<key>CFBundleIconFile</key><string>weft</string>"));
+        let source = wix_source(
+            "1.2.3",
+            Path::new("weft.exe"),
+            Path::new("LICENSE"),
+            Path::new("staging/weft.ico"),
+        );
+        assert!(source.contains("<Property Id=\"ARPPRODUCTICON\">WeftIcon.ico</Property>"));
+        assert!(source.contains("SourceFile=\"staging/weft.ico\""));
+    }
 
     #[test]
     fn the_version_comes_from_the_workspace() {
