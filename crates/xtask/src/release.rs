@@ -153,13 +153,121 @@ fn linux_installers(
 ) -> io::Result<Vec<PathBuf>> {
     let tree = staging.join(name);
     let mut artifacts = Vec::new();
+    let tarball = out.join(format!("{name}.tar.gz"));
     let deb = deb(out, &tree, version, strict)?;
     artifacts.extend(deb);
+    let rpm = rpm(out, &tarball, name, version, strict)?;
+    artifacts.extend(rpm);
     // The AppImage is an extra: a host without `appimagetool` still ships the
-    // tarball and the deb, which is what the release job requires.
+    // tarball, the deb and the rpm, which is what the release job requires.
     let image = appimage(out, &tree, version, false)?;
     artifacts.extend(image);
     Ok(artifacts)
+}
+
+/// RPM built from the already-packed tarball: the sources are identical to
+/// what the portable archive ships, so the spec needs no build step.
+fn rpm(
+    out: &Path,
+    tarball: &Path,
+    name: &str,
+    version: &str,
+    strict: bool,
+) -> io::Result<Vec<PathBuf>> {
+    // RPM names the architecture exactly like Rust does.
+    let architecture = std::env::consts::ARCH;
+    let top = out.join("rpmbuild");
+    let _ = fs::remove_dir_all(&top);
+    let sources = top.join("SOURCES");
+    let specs = top.join("SPECS");
+    fs::create_dir_all(&sources)?;
+    fs::create_dir_all(&specs)?;
+    fs::copy(tarball, sources.join(format!("weft-{version}.tar.gz")))?;
+    let spec = specs.join("weft.spec");
+    fs::write(&spec, rpm_spec(name, version, architecture))?;
+
+    let status = Command::new("rpmbuild")
+        .arg("-bb")
+        .args(["--define", &format!("_topdir {}", top.display())])
+        .args(["--target", architecture])
+        .arg(&spec)
+        .status();
+    match status {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            let _ = fs::remove_dir_all(&top);
+            return Err(io::Error::other(format!("rpmbuild failed with {status}")));
+        }
+        Err(error) if strict => {
+            let _ = fs::remove_dir_all(&top);
+            return Err(io::Error::other(format!("no rpmbuild: {error}")));
+        }
+        Err(error) => {
+            println!("package: no rpm, rpmbuild is not available ({error})");
+            let _ = fs::remove_dir_all(&top);
+            return Ok(Vec::new());
+        }
+    }
+    // The release tag gains a dist suffix on RPM-based hosts, so the file
+    // is located instead of guessed.
+    let built = top.join("RPMS").join(architecture);
+    let mut found = Vec::new();
+    for entry in fs::read_dir(&built)? {
+        let entry = entry?;
+        let file = entry.file_name();
+        if file.to_string_lossy().starts_with("weft-") {
+            found.push(entry.path());
+        }
+    }
+    let _ = fs::remove_dir_all(&top);
+    if found.len() != 1 {
+        return Err(io::Error::other(format!(
+            "expected one rpm, found {} under {}",
+            found.len(),
+            built.display()
+        )));
+    }
+    let target = out.join(format!("weft_{version}_{architecture}.rpm"));
+    let _ = fs::remove_file(&target);
+    fs::rename(&found[0], &target)?;
+    Ok(vec![target])
+}
+
+/// The spec is generated so the version has one source of truth.
+fn rpm_spec(name: &str, version: &str, architecture: &str) -> String {
+    format!(
+        r#"Name:           weft
+Version:        {version}
+Release:        1%{{?dist}}
+Summary:        Terminal with blocks and agents
+License:        MIT
+URL:            https://github.com/JoseVale99/weft-term
+Source0:        weft-{version}.tar.gz
+BuildArch:      {architecture}
+
+%define debug_package %{{nil}}
+
+%description
+A native terminal written in Rust: commands become blocks with an exit
+code, a directory and a duration, and an assistant can propose the next
+one.
+
+%prep
+%setup -q -n {name}
+
+%install
+install -Dm755 weft %{{buildroot}}/usr/bin/weft
+install -Dm644 README.md %{{buildroot}}%{{_docdir}}/weft/README.md
+install -Dm644 LICENSE %{{buildroot}}%{{_docdir}}/weft/LICENSE
+
+%files
+/usr/bin/weft
+%doc README.md LICENSE
+"#,
+        name = name,
+        version = version,
+        architecture = architecture,
+    )
 }
 
 fn deb(out: &Path, tree: &Path, version: &str, strict: bool) -> io::Result<Vec<PathBuf>> {
@@ -455,6 +563,8 @@ fn windows_installer(
     if !status.success() {
         return Err(io::Error::other(format!("light.exe failed with {status}")));
     }
+    // WiX debug data is build-time noise; the release only ships the msi.
+    let _ = fs::remove_file(target.with_extension("wixpdb"));
     Ok(vec![target])
 }
 
@@ -672,6 +782,16 @@ mod tests {
         );
         assert!(source.contains("weft.exe"), "the exe is embedded: {source}");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_rpm_spec_unpacks_the_same_tarball_the_release_ships() {
+        let spec = rpm_spec("weft-0.1.0-linux-x86_64", "0.1.0", "x86_64");
+        assert!(spec.contains("Version:        0.1.0"));
+        assert!(spec.contains("Source0:        weft-0.1.0.tar.gz"));
+        assert!(spec.contains("%setup -q -n weft-0.1.0-linux-x86_64"));
+        assert!(spec.contains("BuildArch:      x86_64"));
+        assert!(spec.contains("/usr/bin/weft"));
     }
 
     #[test]

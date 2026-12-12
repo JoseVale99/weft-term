@@ -49,13 +49,20 @@ jobs:
           if ($wix) { "$($wix.FullName)\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH }
           else { Write-Warning 'WiX not found; the msi step will fail' }
 
-      - name: Tarball, deb and AppImage
+      - name: Tarball, deb, rpm and AppImage
         if: matrix.os == 'ubuntu-latest'
         run: |
-          # appimagetool is optional: the tarball and the deb are required.
-          if ! command -v appimagetool >/dev/null; then
-            echo 'appimagetool not installed, skipping the AppImage'
-          fi
+          # rpm builds the Fedora package and appimagetool the AppImage; a
+          # missing tool is skipped by xtask unless --strict demands it.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm
+          appimagetool_url='https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage'
+          curl --location --silent --show-error --fail --retry 3 -o appimagetool "$appimagetool_url"
+          chmod +x appimagetool
+          ./appimagetool --appimage-extract >/dev/null
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$PWD/squashfs-root/AppRun" "$HOME/.local/bin/appimagetool"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           cargo xtask package --out dist --strict
 
       - name: Tarball and msi
