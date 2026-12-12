@@ -59,7 +59,8 @@ pub(crate) fn build(out: &Path, strict: bool) -> io::Result<Vec<PathBuf>> {
     let _ = fs::remove_dir_all(&staging);
     let inside = staging.join(&name);
     fs::create_dir_all(&inside)?;
-    fs::copy(&binary, inside.join("weft"))?;
+    let exe_name = format!("weft{}", std::env::consts::EXE_SUFFIX);
+    fs::copy(&binary, inside.join(&exe_name))?;
     for (from, to) in DOCUMENTS {
         let source = root.join(from);
         if source.is_file() {
@@ -328,6 +329,18 @@ fn info_plist(version: &str) -> String {
     )
 }
 
+/// Canonicalizes the directory and re-joins the file name: the referenced
+/// file may not exist yet, and `light.exe` must receive absolute paths.
+fn absolute_path(path: &Path) -> io::Result<PathBuf> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("path without a parent directory"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("path without a file name"))?;
+    Ok(parent.canonicalize()?.join(name))
+}
+
 /// WiX source for the MSI; generated so the version has one source of truth.
 fn wix_source(version: &str, binary: &Path, licence: &Path, icon: &Path) -> String {
     format!(
@@ -377,14 +390,18 @@ fn windows_installer(
     // The MSI needs the icon file next to its sources for ARPPRODUCTICON.
     let icon = staging.join("weft.ico");
     fs::copy(workspace_root().join(ICONS).join("icon.ico"), &icon)?;
+    // WiX resolves relative SourceFile values against the .wxs location,
+    // not the caller's working directory, so with the CI's relative
+    // `--out dist` light.exe could not find the payload. Every path
+    // embedded in the .wxs is absolute.
+    let payload: io::Result<Vec<PathBuf>> = [tree.join("weft.exe"), tree.join("LICENSE"), icon]
+        .iter()
+        .map(|p| absolute_path(p))
+        .collect();
+    let payload = payload?;
     fs::write(
         &source,
-        wix_source(
-            version,
-            &tree.join("weft.exe"),
-            &tree.join("LICENSE"),
-            &icon,
-        ),
+        wix_source(version, &payload[0], &payload[1], &payload[2]),
     )?;
     let wixobj = staging.join("weft.wixobj");
     let compiled = Command::new("candle.exe")
@@ -580,6 +597,37 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(out);
+    }
+
+    #[test]
+    fn the_msi_payload_is_embedded_with_absolute_paths() {
+        // Regression for the first release run: WiX resolves relative
+        // SourceFile values against the .wxs location, so with the CI's
+        // relative --out dist light.exe could not find weft.exe.
+        let base = std::env::temp_dir().join(format!("weft-wix-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let staging = base.join("dist/staging");
+        fs::create_dir_all(staging.join("tree")).expect("staging");
+        fs::write(staging.join("tree/weft.exe"), b"exe").expect("exe");
+        fs::write(staging.join("LICENSE"), b"license").expect("license");
+        fs::write(staging.join("weft.ico"), b"ico").expect("icon");
+        let paths: io::Result<Vec<PathBuf>> = [
+            staging.join("tree/weft.exe"),
+            staging.join("LICENSE"),
+            staging.join("weft.ico"),
+        ]
+        .iter()
+        .map(|p| absolute_path(p))
+        .collect();
+        let paths = paths.expect("absolute paths");
+        let source = wix_source("1.2.3", &paths[0], &paths[1], &paths[2]);
+
+        assert!(
+            !source.contains("SourceFile=\"dist"),
+            "no SourceFile may stay relative: {source}"
+        );
+        assert!(source.contains("weft.exe"), "the exe is embedded: {source}");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
