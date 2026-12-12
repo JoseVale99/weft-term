@@ -30,6 +30,15 @@ const BEL: u8 = 0x07;
 const C1_ST: u8 = 0x9c;
 /// C1 OSC introducer (0x9d).
 const C1_OSC: u8 = 0x9d;
+
+/// A C1 terminator can also be part of a UTF-8 character, for example Ü.
+pub(crate) fn ends_osc(byte: u8, payload: &[u8]) -> bool {
+    match byte {
+        BEL => true,
+        C1_ST => !matches!(std::str::from_utf8(payload), Err(error) if error.error_len().is_none()),
+        _ => false,
+    }
+}
 /// Upper bound for one OSC payload. Real payloads are tens of bytes; anything
 /// larger is hostile or broken and is dropped instead of growing the buffer.
 const MAX_PAYLOAD: usize = 4096;
@@ -56,6 +65,7 @@ pub enum Event {
 enum State {
     #[default]
     Ground,
+    Utf8(u8),
     Escape,
     Osc,
     OscEscape,
@@ -92,6 +102,9 @@ impl Parser {
             index += 1;
             match self.state {
                 State::Ground => match byte {
+                    0xc2..=0xdf => self.state = State::Utf8(1),
+                    0xe0..=0xef => self.state = State::Utf8(2),
+                    0xf0..=0xf4 => self.state = State::Utf8(3),
                     ESC => self.state = State::Escape,
                     C1_OSC => {
                         self.payload.clear();
@@ -99,6 +112,17 @@ impl Parser {
                     }
                     _ => {}
                 },
+                State::Utf8(remaining) => {
+                    // A continuation byte can look like a standalone C1 OSC.
+                    if !(0x80..=0xbf).contains(&byte) {
+                        self.state = State::Ground;
+                        index -= 1;
+                    } else if remaining == 1 {
+                        self.state = State::Ground;
+                    } else {
+                        self.state = State::Utf8(remaining - 1);
+                    }
+                }
                 State::Escape => match byte {
                     b']' => {
                         self.payload.clear();
@@ -111,7 +135,7 @@ impl Parser {
                     _ => self.state = State::Ground,
                 },
                 State::Osc => match byte {
-                    BEL | C1_ST => {
+                    _ if ends_osc(byte, &self.payload) => {
                         self.dispatch(out);
                         self.state = State::Ground;
                     }
@@ -183,7 +207,10 @@ pub fn parse_payload(payload: &str) -> Option<Event> {
             }),
             _ => None,
         },
-        "7" => parts.next().map(|uri| Event::Cwd(uri.to_owned())),
+        // A directory name can itself contain semicolons.
+        "7" => payload
+            .strip_prefix("7;")
+            .map(|uri| Event::Cwd(uri.to_owned())),
         _ => None,
     }
 }
@@ -211,6 +238,12 @@ fn command_line(encoded: &str) -> Option<String> {
 /// Converts an OSC 7 `file://host/path` URI (or a bare path) into a path
 /// string, decoding `%XX` escapes.
 pub fn cwd_from_uri(uri: &str) -> String {
+    // CMD expands $P as a native path. Its percent signs are literal.
+    if let [drive, b':', b'\\' | b'/', ..] = uri.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        return uri.to_owned();
+    }
     let rest = uri.strip_prefix("file://").unwrap_or(uri);
     // Drop the authority: everything after the first `/` is the path. For
     // `file:///home/x` the authority is empty and the path starts at index 0.

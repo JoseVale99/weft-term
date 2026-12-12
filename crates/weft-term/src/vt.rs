@@ -202,7 +202,7 @@ impl Terminal {
                 }
             }
             State::Osc => match byte {
-                0x07 | 0x9c => {
+                _ if osc::ends_osc(byte, &self.osc) => {
                     self.dispatch_osc();
                     self.state = State::Ground;
                 }
@@ -240,6 +240,14 @@ impl Terminal {
     }
 
     fn ground(&mut self, byte: u8) {
+        // UTF-8 continuation bytes can overlap the single-byte CSI and OSC codes.
+        if !self.utf8.is_empty() {
+            if (0x80..=0xbf).contains(&byte) {
+                self.utf8(byte);
+                return;
+            }
+            self.utf8.clear();
+        }
         match byte {
             0x1b => self.state = State::Escape,
             0x9b => {

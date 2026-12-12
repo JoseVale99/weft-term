@@ -88,6 +88,28 @@ fn cwd_uri_is_decoded() {
 }
 
 #[test]
+fn windows_directory_reports_preserve_literal_characters_across_chunks() {
+    assert_eq!(
+        parse("“Windows”\x1b]133;A\x07".as_bytes(), 1),
+        vec![Event::PromptStart]
+    );
+    let path = r"D:\Mi carpeta\Üñ;100%20";
+    let report = format!("\x1b]7;{path}\x1b\\");
+    let events = vec![Event::Cwd(path.into())];
+    assert_eq!(parse(report.as_bytes(), 1), events);
+    let mut terminal = weft_term::Terminal::new(80, 24);
+    for byte in report.as_bytes() {
+        terminal.feed(&[*byte]);
+    }
+    assert_eq!(terminal.take_events(), events);
+    assert_eq!(weft_term::osc::cwd_from_uri(path), path);
+    assert_eq!(
+        parse(b"\x1b]7;file:///C:/here\x9c", 1),
+        vec![Event::Cwd("file:///C:/here".into())]
+    );
+}
+
+#[test]
 fn cwd_updates_open_prompt_but_not_closed_blocks() {
     let stream =
         b"\x1b]133;A\x07\x1b]7;file:///a\x07\x1b]133;D;0\x07\x1b]7;file:///b\x07\x1b]133;A\x07";
