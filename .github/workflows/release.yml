@@ -159,22 +159,16 @@ jobs:
         run: |
           release=$(curl -sSf -H "Authorization: Bearer $GITHUB_TOKEN" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" || true)
-          id=$(echo "$release" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')
+          id=$(echo "$release" | jq -r '.id // empty')
           if [ -n "$id" ]; then
             curl -sSf -H "Authorization: Bearer $GITHUB_TOKEN" \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" \
-            | python3 -c '
-              import json, sys, os, urllib.request
-              repo = os.environ["GITHUB_REPOSITORY"]
-              token = os.environ["GITHUB_TOKEN"]
-              for asset in json.load(sys.stdin):
-                  asset_id = asset["id"]
-                  url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
-                  req = urllib.request.Request(url, method="DELETE",
-                      headers={"Authorization": f"Bearer {token}"})
-                  urllib.request.urlopen(req)
-                  print("deleted", asset["name"])
-            '
+            | jq -r '.[] | "\(.id) \(.name)"' \
+            | while read -r asset_id name; do
+                curl -sSf -X DELETE -H "Authorization: Bearer $GITHUB_TOKEN" \
+                  "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > /dev/null
+                echo "deleted $name"
+              done
           fi
       - uses: softprops/action-gh-release@v2
         with:
