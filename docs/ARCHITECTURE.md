@@ -231,8 +231,11 @@ instala).
 - El indice de busqueda (`weft_term::search`) tokeniza bloques y comandos en
   palabras minusculas y las guarda en un mapa ordenado: una consulta hace un
   barrido por prefijo y, con varias palabras, cruza las listas. La prueba de
-  p95 con 100 000 bloques se queda muy por debajo de 50 ms. `weft search`
-  consulta historial y sesiones y `weft export` vuelca el log como Markdown.
+  p95 con 100 000 bloques acota el presupuesto en 500 ms: el limite existe
+  para atrapar regresiones algoritmicas (un reescaneo completo iria a
+  segundos), no para calificar el hardware, porque los runners de CI compilan
+  en debug y los lentos rondan los 150 ms. `weft search` consulta historial y
+  sesiones y `weft export` vuelca el log como Markdown.
 - Los workflows se eligen desde la paleta (`Workflows`): las flechas mueven la
   seleccion, Tab recorre los parametros y Enter expande el comando en el PTY,
   mostrando el error de validacion dentro del formulario.
