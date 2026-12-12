@@ -358,12 +358,12 @@ fn absolute_path(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// WiX source for the MSI; generated so the version has one source of truth.
-fn wix_source(version: &str, platform: &str, binary: &Path, licence: &Path, icon: &Path) -> String {
+fn wix_source(version: &str, binary: &Path, licence: &Path, icon: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="9f2b6f0d-6d1c-4f5e-9d8a-1c2b3a4d5e6f" Name="Weft" Language="1033" Version="{version}" Manufacturer="Weft contributors" UpgradeCode="7b6f0e4a-2d1c-4a3b-8f9e-0d1c2b3a4d5e">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="{platform}" />
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
     <Property Id="ARPPRODUCTICON">WeftIcon.ico</Property>
     <Icon Id="WeftIcon.ico" SourceFile="{icon}" />
     <MajorUpgrade DowngradeErrorMessage="A newer Weft is already installed." />
@@ -388,7 +388,6 @@ fn wix_source(version: &str, platform: &str, binary: &Path, licence: &Path, icon
 </Wix>
 "#,
         version = version,
-        platform = platform,
         icon = icon.display(),
         binary = binary.display(),
         licence = licence.display(),
@@ -417,18 +416,21 @@ fn windows_installer(
         .collect();
     let payload = payload?;
     // Without a 64-bit package, WiX flags the components as 32-bit in a
-    // 64-bit directory (ICE80).
-    let platform = match std::env::consts::ARCH {
+    // 64-bit directory (ICE80). WiX v3 takes the architecture as a
+    // candle flag; the Package element has no Platform attribute there.
+    let arch = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         _ => "x64",
     };
     fs::write(
         &source,
-        wix_source(version, platform, &payload[0], &payload[1], &payload[2]),
+        wix_source(version, &payload[0], &payload[1], &payload[2]),
     )?;
     let wixobj = staging.join("weft.wixobj");
     let compiled = Command::new("candle.exe")
         .arg("-nologo")
+        .arg("-arch")
+        .arg(arch)
         .arg("-out")
         .arg(&wixobj)
         .arg(&source)
@@ -662,17 +664,13 @@ mod tests {
         .map(|p| absolute_path(p))
         .collect();
         let paths = paths.expect("absolute paths");
-        let source = wix_source("1.2.3", "x64", &paths[0], &paths[1], &paths[2]);
+        let source = wix_source("1.2.3", &paths[0], &paths[1], &paths[2]);
 
         assert!(
             !source.contains("SourceFile=\"dist"),
             "no SourceFile may stay relative: {source}"
         );
         assert!(source.contains("weft.exe"), "the exe is embedded: {source}");
-        assert!(
-            source.contains("Platform=\"x64\""),
-            "the 64-bit components need a 64-bit package: {source}"
-        );
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -694,7 +692,6 @@ mod tests {
         assert!(info_plist("1.2.3").contains("<key>CFBundleIconFile</key><string>weft</string>"));
         let source = wix_source(
             "1.2.3",
-            "x64",
             Path::new("weft.exe"),
             Path::new("LICENSE"),
             Path::new("staging/weft.ico"),
