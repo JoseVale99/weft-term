@@ -161,6 +161,11 @@ fn main() {
             let window = window::decorate(builder)
                 .enable_clipboard_access()
                 .build()?;
+            // Wayland and some X11 setups ignore the bundle icon in dev: the
+            // window gets the drawn icon explicitly.
+            window
+                .set_icon(tauri::include_image!("icons/128x128.png"))
+                .map_err(|error| error.to_string())?;
             window::track(&window, saved);
             if saved.is_some_and(|geometry| geometry.maximized) {
                 let _ = window.maximize();
