@@ -47,6 +47,10 @@ jobs:
           sudo apt-get install -y -qq libfuse2
           #,rpmbuild-equivalent metadata is produced by tauri itself.
 
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci
+
       - name: Build the desktop bundles
         working-directory: ui
         shell: bash
