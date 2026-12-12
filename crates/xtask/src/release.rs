@@ -75,15 +75,7 @@ pub(crate) fn build(out: &Path, strict: bool) -> io::Result<Vec<PathBuf>> {
     fs::write(&integration, script)?;
 
     let tarball = out.join(format!("{name}.tar.gz"));
-    let status = Command::new("tar")
-        .current_dir(&staging)
-        .arg("-czf")
-        .arg(&tarball)
-        .arg(&name)
-        .status()?;
-    if !status.success() {
-        return Err(io::Error::other("tar failed"));
-    }
+    tar_tree(&staging, &tarball, &name)?;
     let mut artifacts = vec![tarball];
 
     // The platform installers reuse the unpacked tree, which is why it is
@@ -100,6 +92,33 @@ pub(crate) fn build(out: &Path, strict: bool) -> io::Result<Vec<PathBuf>> {
     write_checksums(out, &artifacts)?;
     sign(out, &artifacts)?;
     Ok(artifacts)
+}
+
+/// Packs the staging tree into the tarball.
+///
+/// `tar` runs with `current_dir` on the staging tree, so a relative
+/// archive path (`dist/...`) would resolve inside the staging directory
+/// and fail. The CI passes `--out dist`, which is relative: the archive
+/// is always handed over as an absolute path.
+fn tar_tree(staging: &Path, tarball: &Path, name: &str) -> io::Result<()> {
+    let parent = tarball
+        .parent()
+        .ok_or_else(|| io::Error::other("tarball without a parent directory"))?;
+    let file_name = tarball
+        .file_name()
+        .ok_or_else(|| io::Error::other("tarball without a file name"))?;
+    let absolute = parent.canonicalize()?.join(file_name);
+    let status = Command::new("tar")
+        .current_dir(staging)
+        .arg("-czf")
+        .arg(&absolute)
+        .arg(name)
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("tar failed"))
+    }
 }
 
 /// Drops the artifacts of a previous run so a release directory never mixes
@@ -536,6 +555,32 @@ fn workspace_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tarball_lands_in_the_output_even_when_tar_runs_inside_the_staging_tree() {
+        // Regression for the first release run: `tar` runs with its working
+        // directory on the staging tree, so the CI's relative `--out dist`
+        // resolved to a directory that did not exist and the packaging died
+        // on all three platforms.
+        let base = std::env::temp_dir().join(format!("weft-tar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let staging = base.join("staging/weft-0.0.0");
+        fs::create_dir_all(&staging).expect("staging");
+        fs::write(staging.join("weft"), b"binary").expect("binary");
+        // Relative on purpose: this is what the CI passes.
+        let out = "dist-from-test";
+        fs::create_dir_all(out).expect("out");
+        let tarball = Path::new(out).join("weft-0.0.0-x.tar.gz");
+
+        tar_tree(&base.join("staging"), &tarball, "weft-0.0.0").expect("tar");
+
+        assert!(
+            !fs::read(&tarball).expect("tarball").is_empty(),
+            "a non-empty tarball must exist at the relative output path"
+        );
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(out);
+    }
 
     #[test]
     fn every_platform_installer_has_its_icon_source() {
