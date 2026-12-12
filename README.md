@@ -78,13 +78,42 @@ npm ci
 npm run desktop -- dev
 ```
 
+#### Windows 11 development
+
+Use Node.js 22, Rust stable, a matching Windows linker and the WebView2
+Runtime. In PowerShell, use `npm.cmd` if the execution policy blocks `npm.ps1`.
+From the repository root, install the UI dependencies once and start Tauri.
+
+```powershell
+npm.cmd --prefix ui ci
+$crates = (Resolve-Path -LiteralPath .\crates).Path
+npm.cmd --prefix ui run desktop -- dev --additional-watch-folders "$crates"
+```
+
+Tauri starts Vite on port 1420. Stop any separate Vite preview for this
+checkout first. Saving a CSS change updates the window in place. Editing
+Rust can restart the app and close running shells.
+
+By default, new Windows terminals use `COMSPEC` (usually `cmd.exe`).
+Enabling prompt customization or listing icons selects Windows PowerShell
+unless you set `shell` under `[terminal]` in your config. After changing
+directories in CMD or PowerShell, split the pane to open a shell in the
+same directory.
+
+If Cargo reports `os error 32` while the app is running, use a separate
+build directory for desktop tests from the repository root.
+
+```powershell
+cargo test --locked --manifest-path ui/src-tauri/Cargo.toml --target-dir target/desktop-tests
+```
+
 ### CLI, GPU window, and TUI
 
 The Rust workspace also provides the `weft` binary.
 
 ```sh
 cargo run -p weft --          # GPU window when a display is available
-cargo run -p weft -- tui      # Full-screen terminal UI on Unix
+cargo run -p weft -- tui      # Full-screen terminal UI on Unix and Windows
 cargo run -p weft -- shell    # Command-block shell
 cargo run -p weft -- run 'git status'
 ```
