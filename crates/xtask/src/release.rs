@@ -222,7 +222,6 @@ fn rpm(
             found.push(entry.path());
         }
     }
-    let _ = fs::remove_dir_all(&top);
     if found.len() != 1 {
         return Err(io::Error::other(format!(
             "expected one rpm, found {} under {}",
@@ -232,8 +231,9 @@ fn rpm(
     }
     let target = out.join(format!("weft_{version}_{architecture}.rpm"));
     let _ = fs::remove_file(&target);
-    // The rename must happen before the build tree goes away.
-    let moved = top.join("artifact.rpm");
+    // The staging area must be outside the build tree: the tree is
+    // removed before the artifact reaches its final name.
+    let moved = out.join(format!(".{architecture}.rpm.moving"));
     fs::rename(&found[0], &moved)?;
     fs::remove_dir_all(&top)?;
     fs::rename(&moved, &target)?;
@@ -797,6 +797,45 @@ mod tests {
         assert!(spec.contains("%setup -q -n weft-0.1.0-linux-x86_64"));
         assert!(spec.contains("BuildArch:      x86_64"));
         assert!(spec.contains("/usr/bin/weft"));
+    }
+
+    #[test]
+    fn rpm_packages_the_same_tarball_the_release_ships() {
+        // Needs a host rpmbuild; the ubuntu CI job installs one.
+        if Command::new("rpmbuild").arg("--version").output().is_err() {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("weft-rpm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let name = format!("weft-0.1.0-{}", host());
+        let tree = base.join("pkg").join(&name);
+        fs::create_dir_all(&tree).expect("tree");
+        fs::write(tree.join("weft"), b"binary").expect("binary");
+        fs::write(tree.join("README.md"), b"guide").expect("guide");
+        fs::write(tree.join("LICENSE"), b"MIT").expect("license");
+        let out = base.join("dist");
+        fs::create_dir_all(&out).expect("out");
+        let tarball = out.join(format!("{name}.tar.gz"));
+        let status = Command::new("tar")
+            .arg("-czf")
+            .arg(&tarball)
+            .arg("-C")
+            .arg(base.join("pkg"))
+            .arg(&name)
+            .status()
+            .expect("tar");
+        assert!(status.success());
+
+        let artifacts = rpm(&out, &tarball, &name, "0.1.0", false).expect("rpm");
+
+        assert_eq!(artifacts.len(), 1);
+        let target = out.join(format!("weft_0.1.0_{}.rpm", std::env::consts::ARCH));
+        assert!(target.is_file(), "the rpm must survive the tree cleanup");
+        assert!(
+            !out.join("rpmbuild").exists(),
+            "the build tree must go away"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
