@@ -157,9 +157,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          release=$(curl -sSf -H "Authorization: Bearer $GITHUB_TOKEN" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" || true)
-          id=$(echo "$release" | jq -r '.id // empty')
+          # Draft releases do not resolve through /releases/tags, so the
+          # lookup walks the full list instead.
+          id=$(curl -sSf -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .id // empty' \
+            | head -n1)
           if [ -n "$id" ]; then
             curl -sSf -H "Authorization: Bearer $GITHUB_TOKEN" \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" \
@@ -174,5 +177,6 @@ jobs:
         with:
           files: dist/*
           body_path: NOTES.md
+          draft: false
           fail_on_unmatched_files: true
           generate_release_notes: true
