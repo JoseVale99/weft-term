@@ -73,6 +73,22 @@ impl ShellIntegration {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let mut startup = Startup::default();
+        // Windows shells need a directory report even with their native prompt.
+        #[cfg(windows)]
+        if name == "cmd" {
+            let prompt = std::env::var("PROMPT").unwrap_or_else(|_| "$P$G".into());
+            let report = r"$E]7;$P$E\";
+            if !prompt.starts_with(report) {
+                startup.env.push(("PROMPT", format!("{report}{prompt}")));
+            }
+            return Ok(startup);
+        }
+        if !preferences.listing_icons
+            && !preferences.terminal_context
+            && !(cfg!(windows) && matches!(name.as_str(), "pwsh" | "powershell"))
+        {
+            return Ok(startup);
+        }
         match name.as_str() {
             "bash" => {
                 startup.args = vec![

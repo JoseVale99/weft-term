@@ -69,6 +69,15 @@ impl Session {
         stamp: &[(&str, String)],
         directory: Option<&Path>,
     ) -> io::Result<Self> {
+        if program.is_empty()
+            || program.contains(['\0', '"'])
+            || args.iter().any(|arg| arg.contains('\0'))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Windows executable name or argument",
+            ));
+        }
         let directory = directory.map(|path| {
             path.as_os_str()
                 .encode_wide()
@@ -221,26 +230,44 @@ fn environment_block(
     block
 }
 
-/// Appends `text` in UTF-16, quoted when it contains spaces, Windows style.
+/// Windows argument parsing halves backslashes before a quote. Escape literal
+/// quotes and double trailing backslashes before closing a quoted argument.
 fn push_quoted(out: &mut Vec<u16>, text: &str) {
-    let needs_quotes = text.is_empty() || text.chars().any(char::is_whitespace);
-    if needs_quotes {
-        out.push(b'"' as u16);
+    if !text.is_empty() && !text.contains('"') && !text.contains(char::is_whitespace) {
+        out.extend(text.encode_utf16());
+        return;
     }
+    let mut slashes = 0;
+    out.push(b'"' as u16);
     for unit in text.encode_utf16() {
         if unit == b'"' as u16 {
-            out.push(b'"' as u16);
+            out.extend(std::iter::repeat_n(b'\\' as u16, slashes + 1));
         }
         out.push(unit);
+        slashes = if unit == b'\\' as u16 { slashes + 1 } else { 0 };
     }
-    if needs_quotes {
-        out.push(b'"' as u16);
-    }
+    out.extend(std::iter::repeat_n(b'\\' as u16, slashes));
+    out.push(b'"' as u16);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_arguments_preserve_quotes_empty_strings_and_trailing_slashes() {
+        for (input, expected) in [
+            ("", "\"\""),
+            ("simple", "simple"),
+            (r"C:\Mi carpeta\", r#""C:\Mi carpeta\\""#),
+            (r#"Write-Output "a b""#, r#""Write-Output \"a b\"""#),
+            (r#"a\"b"#, r#""a\\\"b""#),
+        ] {
+            let mut encoded = Vec::new();
+            push_quoted(&mut encoded, input);
+            assert_eq!(String::from_utf16(&encoded).unwrap(), expected);
+        }
+    }
 
     /// The console starts in the requested directory, reports output, and exits normally.
     #[test]

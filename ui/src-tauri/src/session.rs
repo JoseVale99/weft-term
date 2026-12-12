@@ -317,8 +317,7 @@ impl DesktopSessions {
             .map(crate::shell::ShellIntegration::preferences)
             .transpose()?
             .unwrap_or_default();
-        let icons = preferences.listing_icons;
-        let configured = platform::shell(icons || preferences.terminal_context);
+        let configured = platform::shell(preferences.listing_icons || preferences.terminal_context);
         let shell = shell.unwrap_or(&configured);
         if shell.trim().is_empty() || shell.chars().any(char::is_control) {
             return Err(
@@ -326,10 +325,8 @@ impl DesktopSessions {
             );
         }
         let startup = match &self.integration {
-            Some(integration) if icons || preferences.terminal_context => {
-                integration.startup(shell, &preferences)?
-            }
-            _ => crate::shell::Startup::default(),
+            Some(integration) => integration.startup(shell, &preferences)?,
+            None => crate::shell::Startup::default(),
         };
         self.start_program(shell, startup, cols, rows, directory, root)
     }
@@ -1428,6 +1425,68 @@ mod tests {
         assert!(after.exited);
         assert!(sessions.input(id, "x").is_err());
         sessions.close(id).expect("close");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_shells_report_directory_changes_to_new_panes() {
+        let root = std::env::temp_dir().join(format!("weft cwd {}", std::process::id()));
+        let child = root.join("carpeta ñ;100%20");
+        std::fs::create_dir_all(&child).expect("fixture");
+        let config = root.join("config.toml");
+        let sessions = DesktopSessions::new(config.clone());
+        let cmd = sessions
+            .create_in(160, 24, Some(&root), Some("cmd.exe"))
+            .expect("CMD");
+        sessions
+            .input(cmd, "cd \"carpeta ñ;100%20\"\r")
+            .expect("cd");
+
+        let integration = crate::shell::ShellIntegration::new(config);
+        let mut startup = integration
+            .startup(
+                "powershell.exe",
+                &weft_config::Desktop {
+                    terminal_context: true,
+                    prompt_hide_git: true,
+                    ..Default::default()
+                },
+            )
+            .expect("PowerShell integration");
+        startup.args.insert(0, "-NoProfile".into());
+        startup
+            .args
+            .last_mut()
+            .unwrap()
+            .push_str("\nSet-Location -LiteralPath 'carpeta ñ;100%20'");
+        let ps = sessions
+            .start_program("powershell.exe", startup, 160, 24, Some(&root), None)
+            .expect("PowerShell");
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        for id in [cmd, ps] {
+            loop {
+                let cwd = sessions.cwd(id).expect("directory").expect("cwd");
+                if Path::new(&cwd) == child {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "pane {id} reported {cwd:?}, expected {child:?}"
+                );
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            let sibling = sessions
+                .create_child(id, 120, 24, Some("cmd.exe"))
+                .expect("split");
+            assert_eq!(
+                PathBuf::from(sessions.cwd(sibling).unwrap().unwrap()),
+                child
+            );
+            sessions.close(sibling).expect("close split");
+            sessions.close(id).expect("close shell");
+        }
+        std::fs::remove_dir_all(root).expect("cleanup");
     }
 
     #[cfg(windows)]
