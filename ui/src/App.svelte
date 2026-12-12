@@ -161,7 +161,7 @@
 
   const currentDirectory = $derived(current ? paneInfo[current.focused]?.cwd : null)
   const shortDirectory = $derived(currentDirectory && currentDirectory.length > 46
-    ? currentDirectory.replace(/^(.+)[\\/]([^\\/]+[\\/][^\\/]+)$/, '…/$2')
+    ? currentDirectory.replace(/^.+([\\/][^\\/]+[\\/][^\\/]+)$/, '…$1')
     : currentDirectory)
   let gitContext = $state<GitContext | null>(null)
   let refreshGitContext = () => {}
@@ -172,10 +172,12 @@
     gitContext = null
     if (!desktop || view !== 'terminal' || id === undefined || !directory) return
     let live = true
+    let request = 0
     let refresh: ReturnType<typeof setTimeout> | undefined
     async function readGitContext() {
+      const currentRequest = ++request
       const result = await invoke<GitContext | null>('project_git_context', { id }).catch(() => null)
-      if (!live) return
+      if (!live || currentRequest !== request) return
       gitContext = result
       refresh = setTimeout(readGitContext, 2500)
     }
@@ -1047,7 +1049,7 @@
                     <Terminal {id} prompt={savedAppearance.desktop} branch={tab.focused === id ? gitContext?.branch : undefined} shortcuts={savedAppearance.desktop.shortcuts} fontSize={savedAppearance.terminal.font_size} opacity={terminalOpacity} {themeName} customTheme={themeName === selectedCustomTheme?.name ? theme : undefined} background={theme.surface} foreground={theme.text} cursorColor={theme.accent}
                       fontFamily={savedAppearance.desktop.font_family} cursor={savedAppearance.desktop.cursor} density={savedAppearance.desktop.density}
                       focused={view === 'terminal' && tab.focused === id} focusRequest={terminalFocus} onFocus={() => focusPane(tab.id, id)}
-                      onRan={refreshGitContext}
+                      onRan={() => refreshGitContext()}
                       onTitle={title => updatePane(id, { title: title || 'Terminal' })}
                       onDirectory={cwd => updatePane(id, { cwd })}
                       onExit={() => updatePane(id, { exited: true })} />

@@ -24,6 +24,18 @@ fn text(terminal: &Terminal, y: usize) -> String {
 }
 
 #[test]
+fn utf8_continuations_do_not_start_control_sequences() {
+    let mut terminal = term(60, 2);
+    let line = "“Windows” Ûnico, mañana y después";
+    for byte in line.as_bytes() {
+        terminal.feed(&[*byte]);
+    }
+    assert_eq!(text(&terminal, 0), line);
+    terminal.feed(b"\x9b2J");
+    assert_eq!(text(&terminal, 0), "");
+}
+
+#[test]
 fn printing_wraps_at_the_margin() {
     let mut terminal = term(5, 3);
     terminal.feed(b"abcdefg");

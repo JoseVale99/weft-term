@@ -471,7 +471,7 @@ fn completions(history: &History) -> Vec<String> {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if entry.path().is_dir() {
-                candidates.push(format!("{name}/"));
+                candidates.push(format!("{name}{}", std::path::MAIN_SEPARATOR));
             } else {
                 candidates.push(name);
             }
@@ -523,13 +523,30 @@ fn is_executable(path: &Path) -> bool {
 }
 
 fn expand_home(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        format!("{}/{}", platform::home(), rest)
+    // cd is a built-in, so cmd.exe never removes the surrounding quotes.
+    #[cfg(windows)]
+    let path = path
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(path);
+    if let Some(rest) = path
+        .strip_prefix('~')
+        .filter(|rest| rest.starts_with(std::path::is_separator))
+    {
+        format!("{}{rest}", platform::home())
     } else if path == "~" {
         platform::home()
     } else {
         path.to_owned()
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn cd_accepts_quoted_windows_paths_and_native_home_separator() {
+    assert_eq!(expand_home(r#""C:\Mi carpeta\ñ""#), r"C:\Mi carpeta\ñ");
+    assert_eq!(expand_home(r"~\src"), format!(r"{}\src", platform::home()));
+    assert_eq!(expand_home("~other"), "~other");
 }
 
 fn print_help() {

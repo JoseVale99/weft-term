@@ -612,20 +612,35 @@ fn sign(out: &Path, artifacts: &[PathBuf]) -> io::Result<()> {
 
 /// `sha256sum`-compatible digest of one file.
 fn sha256(path: &Path) -> io::Result<String> {
+    #[cfg(windows)]
+    let output = Command::new("certutil.exe")
+        .arg("-hashfile")
+        .arg(path)
+        .arg("SHA256")
+        .output()?;
+    #[cfg(not(windows))]
     let output = Command::new("sha256sum").arg(path).output().or_else(|_| {
         Command::new("shasum")
             .args(["-a", "256"])
             .arg(path)
             .output()
     })?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let digest = text.split_whitespace().next().unwrap_or_default();
-    // GNU sha256sum prefixes the line with a backslash when it escapes the filename.
-    let digest = digest.strip_prefix('\\').unwrap_or(digest);
-    if digest.len() != 64 {
-        return Err(io::Error::other(format!("no sha256 tool: {text}")));
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "SHA256 failed for {}: {}",
+            path.display(),
+            output.status
+        )));
     }
-    Ok(digest.to_owned())
+    // CertUtil surrounds the digest with localized messages. GNU sha256sum
+    // prefixes a backslash when escaping the filename.
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .map(|word| word.strip_prefix('\\').unwrap_or(word))
+        .find(|word| word.len() == 64 && word.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| io::Error::other(format!("missing SHA256 for {}", path.display())))
 }
 
 fn directory_size(path: &Path) -> io::Result<u64> {

@@ -72,6 +72,18 @@ function global:prompt {
             Write-Host (Get-Date -Format 'HH:mm') -NoNewline
             $hasContext = $true
         }
+        if ($env:WEFT_PROMPT_NODE -eq '1') {
+            $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($node) {
+                $oldExitCode = $global:LASTEXITCODE
+                $version = & $node.Source --version 2>$null
+                $global:LASTEXITCODE = $oldExitCode
+                if ($version -match '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+                    Write-Host "  Node $version" -NoNewline
+                    $hasContext = $true
+                }
+            }
+        }
         if ($hasContext) { Write-Host }
         return "$env:WEFT_PROMPT_SYMBOL "
     }
