@@ -232,7 +232,11 @@ fn rpm(
     }
     let target = out.join(format!("weft_{version}_{architecture}.rpm"));
     let _ = fs::remove_file(&target);
-    fs::rename(&found[0], &target)?;
+    // The rename must happen before the build tree goes away.
+    let moved = top.join("artifact.rpm");
+    fs::rename(&found[0], &moved)?;
+    fs::remove_dir_all(&top)?;
+    fs::rename(&moved, &target)?;
     Ok(vec![target])
 }
 

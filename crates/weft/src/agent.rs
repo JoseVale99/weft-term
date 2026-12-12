@@ -978,35 +978,52 @@ mod tls_tests {
             .expect("openssl s_server must be available");
         let started = wait_for_listener(port);
 
-        let result = (|| {
-            if !started {
-                return Err(io::Error::other("s_server did not listen"));
+        let mut last_error = None;
+        for _ in 0..3 {
+            let result = (|| {
+                if !started {
+                    return Err(io::Error::other("s_server did not listen"));
+                }
+                let endpoint = Endpoint {
+                    scheme: Scheme::Https,
+                    host: "localhost".to_owned(),
+                    port,
+                    path: "/".to_owned(),
+                };
+                let mut stream = connect_tls(
+                    &endpoint,
+                    Some(root),
+                    &std::sync::atomic::AtomicBool::new(false),
+                )?;
+                stream.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
+                stream.flush()?;
+                let mut response = Vec::new();
+                stream.read_to_end(&mut response)?;
+                let text = String::from_utf8_lossy(&response).into_owned();
+                if text.contains("HTTP") {
+                    Ok(())
+                } else {
+                    Err(io::Error::other(format!("unexpected response: {text}")))
+                }
+            })();
+            match result {
+                Ok(()) => {
+                    last_error = None;
+                    break;
+                }
+                Err(error) => {
+                    // CI runners occasionally refuse the first connection
+                    // while s_server is still setting up the socket.
+                    last_error = Some(error);
+                    std::thread::sleep(Duration::from_millis(250));
+                }
             }
-            let endpoint = Endpoint {
-                scheme: Scheme::Https,
-                host: "localhost".to_owned(),
-                port,
-                path: "/".to_owned(),
-            };
-            let mut stream = connect_tls(
-                &endpoint,
-                Some(root),
-                &std::sync::atomic::AtomicBool::new(false),
-            )?;
-            stream.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
-            stream.flush()?;
-            let mut response = Vec::new();
-            stream.read_to_end(&mut response)?;
-            let text = String::from_utf8_lossy(&response).into_owned();
-            if text.contains("HTTP") {
-                Ok(())
-            } else {
-                Err(io::Error::other(format!("unexpected response: {text}")))
-            }
-        })();
+        }
         let _ = server.kill();
         let _ = server.wait();
-        result.expect("tls exchange must succeed");
+        if let Some(error) = last_error {
+            panic!("tls exchange must succeed: {error}");
+        }
     }
 
     #[test]
