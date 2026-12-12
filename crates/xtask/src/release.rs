@@ -329,6 +329,22 @@ fn info_plist(version: &str) -> String {
     )
 }
 
+/// `Path::canonicalize` on Windows returns verbatim `\\?\` paths, which
+/// light.exe cannot open (LGHT0103). Strips the prefix when present.
+fn readable_path(path: PathBuf) -> PathBuf {
+    let text = match path.into_os_string().into_string() {
+        Ok(text) => text,
+        Err(raw) => return PathBuf::from(raw),
+    };
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => PathBuf::from(text),
+    }
+}
+
 /// Canonicalizes the directory and re-joins the file name: the referenced
 /// file may not exist yet, and `light.exe` must receive absolute paths.
 fn absolute_path(path: &Path) -> io::Result<PathBuf> {
@@ -338,7 +354,7 @@ fn absolute_path(path: &Path) -> io::Result<PathBuf> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::other("path without a file name"))?;
-    Ok(parent.canonicalize()?.join(name))
+    Ok(readable_path(parent.canonicalize()?.join(name)))
 }
 
 /// WiX source for the MSI; generated so the version has one source of truth.
@@ -597,6 +613,25 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(out);
+    }
+
+    #[test]
+    fn verbatim_windows_paths_become_readable_without_the_prefix() {
+        // Regression for the first release run: light.exe answers LGHT0103
+        // when a SourceFile carries the verbatim \\?\ prefix that
+        // canonicalize produces on Windows.
+        assert_eq!(
+            readable_path(PathBuf::from(r"\\?\C:\dist\weft.exe")),
+            PathBuf::from(r"C:\dist\weft.exe")
+        );
+        assert_eq!(
+            readable_path(PathBuf::from(r"\\?\UNC\server\share\weft.exe")),
+            PathBuf::from(r"\\server\share\weft.exe")
+        );
+        assert_eq!(
+            readable_path(PathBuf::from("/tmp/weft.exe")),
+            PathBuf::from("/tmp/weft.exe")
+        );
     }
 
     #[test]
