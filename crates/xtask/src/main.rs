@@ -8,7 +8,6 @@
 #[cfg(test)]
 mod architecture;
 mod corpus;
-mod release;
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -27,7 +26,6 @@ fn main() -> ExitCode {
         Some("parity") => parity(),
         Some("record") => record(),
         Some("deny") => deny(),
-        Some("package") => package(&args[1..]),
         Some("help" | "--help" | "-h") | None => {
             print_help();
             ExitCode::SUCCESS
@@ -96,47 +94,6 @@ fn step(name: &str, arguments: &[&str]) -> ExitCode {
         }
         Err(error) => {
             eprintln!("{name}: could not run cargo: {error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-/// Builds the portable release archive for this host and its checksums.
-///
-/// The archive holds the binary, the licence, the user guide and the shell
-/// integration, so it unpacks and runs without a package manager. Installers
-/// for each platform (AppImage, deb, dmg, msi) wrap the same binary.
-fn package(arguments: &[String]) -> ExitCode {
-    if arguments
-        .iter()
-        .any(|argument| argument == "--help" || argument == "-h")
-    {
-        println!("usage: cargo xtask package [--out <dir>] [--strict] [--no-build]");
-        return ExitCode::SUCCESS;
-    }
-    // `--no-build` lets a script build a universal binary first and then wrap
-    // it, instead of the package step replacing it with a host build.
-    if !arguments.iter().any(|argument| argument == "--no-build") {
-        println!("==> package: cargo build --release -p weft");
-        if step("package", &["build", "--release", "-p", "weft"]) != ExitCode::SUCCESS {
-            return ExitCode::FAILURE;
-        }
-    }
-    let out = arguments
-        .iter()
-        .position(|argument| argument == "--out")
-        .and_then(|index| arguments.get(index + 1))
-        .map_or_else(|| workspace_root().join("dist"), PathBuf::from);
-    let strict = arguments.iter().any(|argument| argument == "--strict");
-    match release::build(&out, strict) {
-        Ok(paths) => {
-            for path in paths {
-                println!("{}", path.display());
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("package: {error}");
             ExitCode::FAILURE
         }
     }
