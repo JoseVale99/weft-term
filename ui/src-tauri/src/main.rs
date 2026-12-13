@@ -33,9 +33,11 @@ async fn terminal_create(
         let config = weft_config::Config::load(path).map_err(|error| error.to_string())?;
         if let Some(parent) = parent {
             sessions.create_child(parent, cols, rows, config.terminal.shell.as_deref())
-        } else if config.terminal.shell.is_none() && cwd.is_none() {
-            sessions.create(cols, rows)
         } else {
+            let cwd = cwd.or_else(appimage_shell_home);
+            if config.terminal.shell.is_none() && cwd.is_none() {
+                return sessions.create(cols, rows);
+            }
             sessions.create_in(
                 cols,
                 rows,
@@ -129,8 +131,42 @@ fn development_cannot_intercept_installed_app_activation() {
     assert_eq!(desktop_identifier(base, true), "dev.weft.terminal.dev");
 }
 
+#[test]
+fn appimage_starts_outside_the_read_only_bundle() {
+    use std::path::Path;
+    let bundle = &std::env::temp_dir().join(".mount_Weft");
+    let home = Path::new("/home/user");
+    assert_eq!(
+        appimage_directory(&bundle.join("usr"), bundle, home),
+        Some(home)
+    );
+    assert_eq!(appimage_directory(Path::new("/work"), bundle, home), None);
+}
+
+// AppRun changes into the read-only bundle before launching the host.
+fn appimage_directory<'a>(
+    cwd: &std::path::Path,
+    bundle: &std::path::Path,
+    home: &'a std::path::Path,
+) -> Option<&'a std::path::Path> {
+    (bundle.is_absolute() && cwd.starts_with(bundle)).then_some(home)
+}
+
+// WebKit resolves its helpers relative to AppRun's working directory.
+// Override only the shell directory, keeping the host in the bundle.
+fn appimage_shell_home() -> Option<String> {
+    let bundle = std::env::var_os("APPDIR")?;
+    let home = std::env::var("HOME").ok()?;
+    appimage_directory(
+        &std::env::current_dir().ok()?,
+        bundle.as_ref(),
+        home.as_ref(),
+    )?;
+    Some(home)
+}
+
 fn main() {
-    let development = !cfg!(feature = "custom-protocol");
+    let development = tauri::is_dev();
     let mut context = tauri::generate_context!();
     context.config_mut().identifier = desktop_identifier(&context.config().identifier, development);
     // A leftover headless instance holds the database lock and would eat
