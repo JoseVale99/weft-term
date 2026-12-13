@@ -114,11 +114,29 @@ pub(crate) async fn background<T: Send + 'static>(
         .map_err(|error| error.to_string())?
 }
 
+fn desktop_identifier(base: &str, development: bool) -> String {
+    if development {
+        format!("{base}.dev")
+    } else {
+        base.to_owned()
+    }
+}
+
+#[test]
+fn development_cannot_intercept_installed_app_activation() {
+    let base = "dev.weft.terminal";
+    assert_eq!(desktop_identifier(base, false), base);
+    assert_eq!(desktop_identifier(base, true), "dev.weft.terminal.dev");
+}
+
 fn main() {
+    let development = !cfg!(feature = "custom-protocol");
+    let mut context = tauri::generate_context!();
+    context.config_mut().identifier = desktop_identifier(&context.config().identifier, development);
     // A leftover headless instance holds the database lock and would eat
     // every launcher click with a silent panic: the process dies before any
     // window exists and the menu shows nothing. Say so in a dialog.
-    let store = match weft_store::Store::open_default() {
+    let store = match weft_store::Store::open_profile(development) {
         Ok(store) => Arc::new(std::sync::Mutex::new(store)),
         Err(error) => {
             rfd::MessageDialog::new()
@@ -221,7 +239,7 @@ fn main() {
             agent::agent_usage,
             agent::agent_usage_clear
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Weft desktop event loop")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {

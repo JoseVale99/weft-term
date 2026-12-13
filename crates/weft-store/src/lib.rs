@@ -149,19 +149,28 @@ impl Store {
     /// location as reported by the environment. No compile-time platform switch
     /// is needed: whichever variable exists decides.
     pub fn open_default() -> io::Result<Self> {
+        Self::open_profile(false)
+    }
+
+    /// Development builds keep their own database unless explicitly overridden.
+    pub fn open_profile(development: bool) -> io::Result<Self> {
         if let Some(dir) = env::var_os("WEFT_DATA_DIR") {
             return Self::open(dir);
         }
-        if let Some(dir) = env::var_os("XDG_DATA_HOME") {
-            return Self::open(PathBuf::from(dir).join("weft"));
-        }
-        if let Some(dir) = env::var_os("LOCALAPPDATA") {
-            return Self::open(PathBuf::from(dir).join("Weft"));
-        }
-        if let Some(home) = env::var_os("HOME") {
-            return Self::open(PathBuf::from(home).join(".local/share/weft"));
-        }
-        Self::open("weft-data")
+        let root = if let Some(dir) = env::var_os("XDG_DATA_HOME") {
+            PathBuf::from(dir).join("weft")
+        } else if let Some(dir) = env::var_os("LOCALAPPDATA") {
+            PathBuf::from(dir).join("Weft")
+        } else if let Some(home) = env::var_os("HOME") {
+            PathBuf::from(home).join(".local/share/weft")
+        } else {
+            PathBuf::from("weft-data")
+        };
+        Self::open_under(root, development)
+    }
+
+    fn open_under(root: PathBuf, development: bool) -> io::Result<Self> {
+        Self::open(if development { root.join("dev") } else { root })
     }
 
     /// Directory backing this store.
@@ -652,6 +661,19 @@ fn decode(field: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn development_and_installed_sessions_can_write_independently() {
+        let (release, root) = store("profiles");
+        let dev = Store::open_under(root.clone(), true).expect("independent dev database");
+        dev.append_history("dev").expect("write");
+        assert!(release.load_history(10).expect("read").is_empty());
+        drop((dev, release));
+        let installed = Store::open_under(root.clone(), false).expect("reopen");
+        assert_eq!(installed.root(), root);
+        drop(installed);
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn a_second_window_leaves_the_database_where_it_is() {
