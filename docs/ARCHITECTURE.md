@@ -92,7 +92,9 @@ estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
 Tauri compila los assets de Vite y genera los paquetes de Linux, Windows y
 macOS. El flujo de release instala el RPM en Fedora y extrae la AppImage
 sin FUSE. En cada caso, `scripts/smoke-desktop.sh` comprueba que el frontend
-inicia un proceso con entrada y salida conectadas a una PTY. Solo los tags
+inicia un proceso con entrada y salida conectadas a una PTY. La prueba usa
+`setsid` y verifica en los píxeles de la ventana que el WebView pintó el
+marcador de color emitido por el shell. Solo los tags
 `v*` pueden publicar. Una ejecución manual permite ensayar el empaquetado.
 
 ## Calidad

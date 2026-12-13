@@ -77,7 +77,7 @@ jobs:
         shell: bash
         run: |
           dnf install -y ./bundles/rpm/*.rpm xorg-x11-server-Xvfb \
-            dbus-daemon shadow-utils util-linux mesa-dri-drivers dejavu-sans-mono-fonts
+            dbus-daemon shadow-utils util-linux ImageMagick python3 mesa-dri-drivers dejavu-sans-mono-fonts
           useradd -m tester
           install -m755 scripts/smoke-desktop.sh /home/tester/smoke
           install -m755 bundles/appimage/*.AppImage /home/tester/Weft.AppImage
