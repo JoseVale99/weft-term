@@ -1,161 +1,467 @@
 <p align="center">
-  <img src="ui/src-tauri/icons/128x128.png" width="88" height="88" alt="">
+  <img src="ui/src-tauri/icons/128x128.png" width="112" height="112" alt="Weft logo">
 </p>
 
 <h1 align="center">Weft</h1>
 
 <p align="center">
-  A Rust-powered terminal workspace for Linux, macOS, and Windows.
+  A modern, Rust-powered terminal workspace.
+  <br>
+  Built with Rust, Tauri, and Svelte. No Electron.
 </p>
 
 <p align="center">
-  <a href="#run-weft">Run Weft</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#screenshots">Screenshots</a> ·
-  <a href="#development">Development</a>
+  <a href="https://github.com/JoseVale99/weft-term/releases/latest">
+    <img src="https://img.shields.io/github/v/release/JoseVale99/weft-term?style=flat-square&label=release" alt="Latest release">
+  </a>
+  <a href="https://github.com/JoseVale99/weft-term/releases">
+    <img src="https://img.shields.io/github/downloads/JoseVale99/weft-term/total?style=flat-square&label=downloads" alt="Downloads">
+  </a>
+  <a href="https://github.com/JoseVale99/weft-term/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/JoseVale99/weft-term/ci.yml?style=flat-square&label=build" alt="Build status">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License">
+  </a>
 </p>
 
-![Weft desktop on Linux with two stacked terminals, a file explorer, and an open TOML file](docs/screenshots/weft-desktop.png)
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#download--install">Download</a> ·
+  <a href="#building-from-source">Development</a> ·
+  <a href="docs/USER_GUIDE.md">Documentation</a>
+</p>
 
-Weft brings terminal sessions, project files, command history, and an optional
-AI assistant into one workspace. The desktop interface uses Tauri, Svelte,
-and the system WebView. Rust handles the terminal engine, PTY sessions, storage,
-and agent tools.
+<p align="center">
+  <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft desktop workspace">
+</p>
+
+Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brings terminal sessions, project files, structured command history, and an optional AI assistant into a single desktop application.
+
+The terminal engine, PTY sessions, persistence, and agent tools are powered by Rust. The desktop interface is built with Svelte and Tauri, using the system WebView instead of a bundled browser runtime.
+
+---
 
 ## Features
 
-### Terminal and files
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Terminal</h3>
+      <ul>
+        <li>Multiple terminal tabs and resizable split panes</li>
+        <li>Persistent workspaces</li>
+        <li>Native shell sessions powered by Rust</li>
+        <li>Mouse selection, copy, and paste</li>
+        <li>Clickable URLs with Ctrl/Cmd-click</li>
+        <li>Working directory inheritance when splitting panes</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Command Blocks</h3>
+      <ul>
+        <li>Structured command history</li>
+        <li>Exit codes and execution duration</li>
+        <li>Working directory tracking</li>
+        <li>Search through previous commands</li>
+        <li>Copy individual command outputs</li>
+        <li>Shell integration for Bash, Zsh, and Fish</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Workspace</h3>
+      <ul>
+        <li>Integrated file explorer</li>
+        <li>Built-in text editor</li>
+        <li>Browse files alongside terminal sessions</li>
+        <li>Horizontal and vertical tab layouts</li>
+        <li>Configurable keyboard shortcuts</li>
+        <li>Command palette accessible with <code>F1</code></li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>AI Assistant</h3>
+      <ul>
+        <li>Optional AI integration</li>
+        <li>OpenAI-compatible providers</li>
+        <li>Command approval before execution</li>
+        <li>Integrated agent tools</li>
+        <li>Token usage tracking</li>
+        <li>Estimated usage costs</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Customization</h3>
+      <ul>
+        <li>Light, dark, and custom themes</li>
+        <li>Configurable fonts and cursors</li>
+        <li>Custom shell prompts</li>
+        <li>File and folder icons in shell listings</li>
+        <li>Configurable tab controls</li>
+        <li>Desktop-aware window controls</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Desktop Experience</h3>
+      <ul>
+        <li>Linux, macOS, and Windows support</li>
+        <li>Rust-powered terminal engine</li>
+        <li>System WebView through Tauri</li>
+        <li>No bundled Chromium runtime</li>
+        <li>Separate development and production profiles</li>
+        <li>Native desktop installation packages</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
-- Arrange terminals in tabs and resizable splits. Save a workspace to come back
-  to it later.
-- Copy and paste with the mouse. Ctrl/Cmd-click a printed URL to open it in
-  your browser.
-- Browse the active terminal’s working directory and edit text files beside
-  the shell.
-
-### Command blocks and assistant
-
-- Find past commands, check how they exited, and copy their output. Command
-  blocks use shell integration for bash, zsh, and fish.
-- Connect an OpenAI-compatible provider if you want an assistant in the
-  workspace. You approve proposed commands before they run. Weft also shows
-  token usage and estimated costs.
-
-### Appearance
-
-- Choose a light or dark theme, or make your own. Change the font, cursor, and
-  keyboard shortcuts in Settings.
-- The title bar follows the button layout of supported desktops.
-
-In **Settings → Appearance → Terminal customization**, choose your system
-shell prompt or the Weft prompt. Choose which details Weft displays and set
-its input symbol. You can also turn on file and folder icons for interactive
-`ls`, `ls -la`, and `ll`. Save your changes and open a new terminal. Bash,
-Zsh, Fish, and PowerShell are supported. On Windows, Weft uses PowerShell
-for these features when no specific shell is configured.
-
-Under **Settings → Appearance → Tabs**, use the sidebar for vertical tabs or move the close button to the left of each tab.
+---
 
 ## Screenshots
 
-Both screenshots were taken on Linux using a sample project. The first shows
-the terminal and editor in Carbon. Below is the theme gallery in Paper.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft Carbon theme">
+      <br>
+      <sub>Terminal workspace · Carbon</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/weft-appearance.png" width="100%" alt="Weft Paper theme">
+      <br>
+      <sub>Appearance settings · Paper</sub>
+    </td>
+  </tr>
+</table>
 
-![Weft Appearance settings in the Paper theme with the theme gallery and right-hand settings navigation](docs/screenshots/weft-appearance.png)
+---
 
-## Run Weft
+## Download & Install
 
-[Download Weft for Linux, macOS, or Windows](https://github.com/JoseVale99/weft-term/releases/latest) · [v0.1.3 release notes](docs/releases/v0.1.3.md)
+Download the latest stable version from the
+[GitHub Releases](https://github.com/JoseVale99/weft-term/releases/latest) page.
 
-### Desktop app
+| Platform | Package | Notes |
+| :--- | :--- | :--- |
+| Windows x64 | `-setup.exe` | Standard NSIS installer |
+| Windows x64 | `.msi` | Managed deployments |
+| Linux x86-64 | `.AppImage` | Portable, no installation required |
+| Linux (Debian / Ubuntu) | `.deb` | Debian-based distributions |
+| Linux (Fedora / RHEL) | `.rpm` | RPM-based distributions |
+| macOS | `.dmg` | Universal build for Intel and Apple silicon |
 
-From the repository root, run the Tauri desktop app with Rust stable, Node.js 22,
-and the platform’s WebView development libraries. The desktop CI workflow
-lists the Linux packages and runs the checks on Linux, macOS, and Windows.
-[Desktop CI](.github/workflows/ci.yml)
+### Linux
 
-```sh
+**Debian / Ubuntu**
+
+```bash
+sudo apt install ./Weft_*_amd64.deb
+```
+
+**Fedora / RHEL**
+
+```bash
+sudo dnf install ./Weft-*.rpm
+```
+
+**AppImage**
+
+```bash
+chmod +x Weft_*_amd64.AppImage
+./Weft_*_amd64.AppImage
+```
+
+If FUSE is unavailable:
+
+```bash
+./Weft_*_amd64.AppImage --appimage-extract-and-run
+```
+
+### macOS
+
+Open the downloaded DMG and drag Weft into the Applications folder.
+
+### Windows
+
+Run the setup executable and follow the installation instructions. Use the MSI package for managed deployments.
+
+### Integrity Verification
+
+All release artifacts include SHA-256 checksums.
+
+Download `SHA256SUMS` from the corresponding release and verify the downloaded files.
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+See the [latest release notes](https://github.com/JoseVale99/weft-term/releases/latest) for platform-specific verification instructions.
+
+---
+
+## Terminal Integration
+
+Weft extends traditional terminal sessions with structured command blocks, customizable prompts, and workspace-aware navigation.
+
+### Command Blocks
+
+With shell integration enabled, each executed command includes:
+
+- Command output
+- Working directory
+- Exit code
+- Execution duration
+
+Command history can be searched and individual outputs can be copied directly from the workspace.
+
+### Shell Customization
+
+Navigate to **Settings > Appearance > Terminal customization** to configure:
+
+- System or Weft shell prompt
+- Prompt information and input symbol
+- File and directory icons
+- Interactive directory listings with `ls`, `ls -la`, and `ll`
+
+Prompt customization supports Bash, Zsh, Fish, and PowerShell.
+
+On Windows, Weft uses PowerShell for these features when no explicit shell is configured.
+
+### Workspace Layout
+
+Navigate to **Settings > Appearance > Tabs** to configure horizontal or vertical tabs and customize the position of tab controls.
+
+See the [User Guide](docs/USER_GUIDE.md) for additional configuration options.
+
+---
+
+## AI Assistant
+
+Weft includes an optional AI assistant that integrates directly with the terminal workspace.
+
+Connect an OpenAI-compatible provider to use the assistant with your preferred model.
+
+Proposed commands require explicit user approval before execution. Token consumption and estimated costs are available within the application.
+
+The assistant is optional. Terminal sessions, file management, and workspace functionality remain available without an AI provider.
+
+---
+
+## Building from Source
+
+### Requirements
+
+- Rust stable
+- Node.js 22
+- npm
+- Platform-specific Tauri dependencies
+- System WebView development libraries
+
+Platform dependencies and build requirements are documented in the
+[Desktop CI workflow](.github/workflows/ci.yml).
+
+### Clone the Repository
+
+```bash
+git clone https://github.com/JoseVale99/weft-term.git
+cd weft-term
+```
+
+### Desktop Development
+
+```bash
 cd ui
 npm ci
 npm run desktop -- dev
 ```
 
-#### Windows 11 development
+Tauri starts the Vite development server on port `1420`.
 
-Use Node.js 22, Rust stable, a matching Windows linker and the WebView2
-Runtime. In PowerShell, use `npm.cmd` if the execution policy blocks `npm.ps1`.
-From the repository root, install the UI dependencies once and start Tauri.
+Frontend changes are reflected through hot reload. Changes to Rust components may restart the desktop application and close active terminal sessions.
+
+### Windows Development
+
+Windows requires a compatible Rust linker and the WebView2 Runtime.
+
+If the PowerShell execution policy prevents `npm.ps1` from running, use `npm.cmd`.
+
+From the repository root:
 
 ```powershell
 npm.cmd --prefix ui ci
+
 $crates = (Resolve-Path -LiteralPath .\crates).Path
+
 npm.cmd --prefix ui run desktop -- dev --additional-watch-folders "$crates"
 ```
 
-Tauri starts Vite on port 1420. Stop any separate Vite preview for this
-checkout first. Saving a CSS change updates the window in place. Editing
-Rust can restart the app and close running shells.
-
-By default, new Windows terminals use `COMSPEC` (usually `cmd.exe`).
-Enabling prompt customization or listing icons selects Windows PowerShell
-unless you set `shell` under `[terminal]` in your config. After changing
-directories in CMD or PowerShell, split the pane to open a shell in the
-same directory.
-
-If Cargo reports `os error 32` while the app is running, use a separate
-build directory for desktop tests from the repository root.
+If Cargo reports `os error 32` while the desktop application is running, use a separate target directory for testing:
 
 ```powershell
 cargo test --locked --manifest-path ui/src-tauri/Cargo.toml --target-dir target/desktop-tests
 ```
 
-### Optional CLI
+By default, Windows terminal sessions use `COMSPEC`, typically `cmd.exe`.
 
-Build the CLI separately with Cargo. Desktop installers include the Tauri app.
+Prompt customization and listing icons select Windows PowerShell unless a different shell is explicitly configured under `[terminal]`.
 
-```sh
-cargo run -p weft --                  # Block shell
+### Build Desktop Packages
+
+```bash
+npm --prefix ui run desktop -- build
+```
+
+The Tauri bundler generates installation packages for the target platform.
+
+Development builds use a separate application ID and data directory to keep installed application settings and command history isolated.
+
+The default data directory can be overridden through `WEFT_DATA_DIR`.
+
+---
+
+## Command-Line Interface
+
+Weft also provides an optional standalone CLI, built separately from the desktop application.
+
+```bash
+cargo run -p weft --
+```
+
+Execute a command:
+
+```bash
 cargo run -p weft -- run 'git status'
+```
+
+Display available commands:
+
+```bash
 cargo run -p weft -- help
 ```
 
-See the [user guide](docs/USER_GUIDE.md) for shell integration and CLI usage.
+See the [User Guide](docs/USER_GUIDE.md) for CLI usage and shell integration.
 
-## Development
+---
 
-```sh
+## Architecture
+
+Weft separates terminal functionality from the desktop presentation layer through a modular Rust workspace.
+
+| Component | Responsibility |
+| :--- | :--- |
+| `weft-term` | Terminal engine, PTY sessions, parsing, and rendering data |
+| `weft-config` | Application configuration and preferences |
+| `weft-store` | Persistence and command history |
+| `weft-agent` | AI integration and agent tools |
+| `weft` | Standalone command-line interface |
+| `ui` | Svelte desktop interface and Tauri integration |
+
+The terminal engine operates independently of the desktop interface, while Tauri connects the frontend to the Rust workspace.
+
+The recorded PTY corpus provides reproducible validation of terminal parsing and rendering behavior.
+
+### Technology Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| Core | Rust |
+| Desktop runtime | Tauri |
+| Frontend | Svelte |
+| Rendering | System WebView |
+| Terminal sessions | PTY |
+| Build tooling | Cargo and npm |
+
+Read more in the [Architecture](docs/ARCHITECTURE.md) and
+[Technology Stack](docs/STACK.md) documentation.
+
+---
+
+## Development & Testing
+
+Run the Rust workspace tests:
+
+```bash
 cargo test
 cargo xtask gate
+```
+
+Validate terminal parsing and rendering:
+
+```bash
+cargo xtask parity
+```
+
+Run frontend checks:
+
+```bash
 npm --prefix ui ci
 npm --prefix ui run check
 npm --prefix ui test
 npm --prefix ui run build
+```
+
+Run desktop integration tests:
+
+```bash
 cargo test --manifest-path ui/src-tauri/Cargo.toml
 ```
 
-The Rust workspace separates the UI-independent terminal engine
-(`weft-term`), configuration (`weft-config`), persistence (`weft-store`),
-and agent (`weft-agent`). The recorded PTY corpus provides a reproducible check
-for terminal parsing and rendering data through `cargo xtask parity`.
-[Architecture](docs/ARCHITECTURE.md) · [Stack](docs/STACK.md)
+The CI pipeline validates the application across Linux, macOS, and Windows.
 
-### Package the desktop app
+The release workflow also verifies PTY startup and visible shell output on Fedora before publishing Linux packages.
 
-```sh
-npm --prefix ui run desktop -- build
-```
+[Continuous Integration](.github/workflows/ci.yml) ·
+[Release Workflow](.github/workflows/release.yml)
 
-Development uses a separate application ID and a `dev` data subdirectory.
-An explicit `WEFT_DATA_DIR` overrides the default. Close older development
-builds before launching the installed app for the first time.
+---
 
-On Fedora, install the RPM with `sudo dnf install ./Weft-*.rpm`.
-If FUSE is unavailable, run the executable AppImage with
-`--appimage-extract-and-run`. The release workflow tests PTY startup
-on Fedora before publishing. Manual runs only build and test the bundles.
+## Documentation
 
-[Release workflow](.github/workflows/release.yml)
+| Resource | Description |
+| :--- | :--- |
+| [User Guide](docs/USER_GUIDE.md) | Application usage, shell integration, and CLI |
+| [Architecture](docs/ARCHITECTURE.md) | Internal architecture and component design |
+| [Technology Stack](docs/STACK.md) | Technologies and implementation details |
+| [Release Notes](https://github.com/JoseVale99/weft-term/releases) | Releases, improvements, and bug fixes |
+
+---
+
+## Contributing
+
+Contributions, bug reports, and feature suggestions are welcome.
+
+- [Report an issue](https://github.com/JoseVale99/weft-term/issues)
+- [Suggest a feature](https://github.com/JoseVale99/weft-term/issues/new)
+- [Submit a pull request](https://github.com/JoseVale99/weft-term/pulls)
+
+Before submitting changes, run the relevant Rust and frontend validation checks.
+
+---
+
+## Star History
+
+<p align="center">
+  <a href="https://www.star-history.com/#JoseVale99/weft-term&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=JoseVale99/weft-term&type=Date&theme=dark">
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=JoseVale99/weft-term&type=Date">
+      <img src="https://api.star-history.com/svg?repos=JoseVale99/weft-term&type=Date" alt="Weft Star History" width="100%">
+    </picture>
+  </a>
+</p>
+
+---
 
 ## License
 
-Weft is an independent project distributed under the [MIT license](LICENSE).
+Weft is an independent, open-source project distributed under the
+[MIT License](LICENSE).
+
+<p align="center">
+  <sub>Built with Rust, Tauri, and Svelte.</sub>
+</p>
