@@ -165,7 +165,7 @@ jobs:
           blocks with their exit code, directory and duration; F1 opens the
           command palette.
           EOF
-          sed -i "s/\\$VERSION/${GITHUB_REF_NAME#v}/g" NOTES.md
+          sed -i "s/VERSION/${GITHUB_REF_NAME#v}/g" NOTES.md
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
