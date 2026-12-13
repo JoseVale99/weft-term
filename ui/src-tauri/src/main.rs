@@ -115,10 +115,22 @@ pub(crate) async fn background<T: Send + 'static>(
 }
 
 fn main() {
-    let store = Arc::new(std::sync::Mutex::new(
-        weft_store::Store::open_default()
-            .expect("open Weft storage; close another Weft instance if its database is busy"),
-    ));
+    // A leftover headless instance holds the database lock and would eat
+    // every launcher click with a silent panic: the process dies before any
+    // window exists and the menu shows nothing. Say so in a dialog.
+    let store = match weft_store::Store::open_default() {
+        Ok(store) => Arc::new(std::sync::Mutex::new(store)),
+        Err(error) => {
+            rfd::MessageDialog::new()
+                .set_title("Weft")
+                .set_level(rfd::MessageLevel::Error)
+                .set_description(format!(
+                    "Weft ya está corriendo: otra ventana está usando su base de datos.\nCierra esa ventana y vuelve a intentarlo.\n\n{error}"
+                ))
+                .show();
+            std::process::exit(1);
+        }
+    };
     let config_path = std::env::var_os("WEFT_CONFIG")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
