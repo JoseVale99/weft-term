@@ -2,26 +2,15 @@
 //!
 //! Commands:
 //!
-//! - `weft` GPU window when a display is reachable, otherwise the full-screen
-//!   TUI; the block shell when stdin is not a terminal
-//! - `weft tui` full-screen TUI on a pseudo-terminal
-//! - `weft gpu` GPU window (fails when there is no display or adapter)
 //! - `weft run <cmd>`   run one command and report its block
 //! - `weft shell`       block shell without a pseudo-terminal
 //! - `weft integration` print the shell integration script for bash/zsh/fish
 //! - `weft help`        command list
 
 mod agent;
-mod app;
-mod clipboard;
-mod gpu;
 mod keys;
-mod panel;
 mod platform;
-mod render;
 mod repl;
-mod search;
-mod selection;
 mod theme;
 
 use std::env;
@@ -35,39 +24,11 @@ use weft_term::search::{Doc, Index};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Sessions the sidebar lists, newest first, without failing when the store
-/// is missing or empty.
-pub fn load_sessions(limit: usize) -> Vec<app::SessionItem> {
-    Store::open_default()
-        .and_then(|store| store.recent_sessions(limit))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|entry| app::SessionItem {
-            when: entry.when,
-            command: entry.command,
-            exit_code: entry.exit_code,
-        })
-        .collect()
-}
-
-/// Assistant configuration, or a readable error when the file is invalid.
-pub fn load_agent() -> Result<weft_config::Agent, weft_config::Error> {
-    Config::load(config_path()).map(|config| config.agent)
-}
-
-/// Workflows configured for the picker.
-pub fn load_flows() -> Vec<app::Flow> {
-    weft_config::Config::load(config_path())
-        .map(|config| config.workflows.iter().map(app::Flow::new).collect())
-        .unwrap_or_default()
-}
-
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        None => front_end(),
+        None | Some("shell") => repl::run(),
         Some("run") => run_command(&args[1..]),
-        Some("shell") => repl::run(),
         Some("integration") => integration(&args[1..]),
         Some("history") => history(&args[1..]),
         Some("sessions") => sessions(&args[1..]),
@@ -76,8 +37,6 @@ fn main() -> ExitCode {
         Some("theme" | "themes") => themes(),
         Some("search") => search(&args[1..]),
         Some("export") => export(&args[1..]),
-        Some("gpu") => platform::gpu_with_fps(args.iter().any(|arg| arg == "--fps")),
-        Some("tui") => interactive(),
         Some("help" | "--help" | "-h") => {
             print_help();
             Ok(())
@@ -89,7 +48,7 @@ fn main() -> ExitCode {
         Some(other) => {
             eprintln!("weft: unknown command `{other}`");
             eprintln!("Run `weft help` for the command list.");
-            Ok(())
+            return ExitCode::FAILURE;
         }
     };
 
@@ -100,24 +59,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// Picks the front-end: the GPU window when a display is reachable, the TUI
-/// otherwise (or when the GPU one cannot start).
-fn front_end() -> io::Result<()> {
-    if platform::has_display() {
-        match platform::gpu() {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                eprintln!("weft: gpu front-end unavailable ({error}); using the tui");
-            }
-        }
-    }
-    interactive()
-}
-
-fn interactive() -> io::Result<()> {
-    platform::interactive()
 }
 
 fn run_command(args: &[String]) -> io::Result<()> {
@@ -355,7 +296,7 @@ weft {VERSION}
 A native terminal with agents, written in Rust.
 
 Usage:
-  weft                  interactive terminal
+  weft                  block shell (same as weft shell)
   weft run <command>    run one command and report its block
   weft shell            block shell without a pseudo-terminal
   weft integration <sh> print integration for bash, zsh or fish
@@ -372,7 +313,7 @@ Usage:
   weft --version        version
 
 Environment:
-  SHELL                 shell started by the interactive terminal
+  SHELL                 shell started by the block shell (same as weft shell)
   WEFT_DATA_DIR         override the directory for history and sessions
   WEFT_CONFIG           configuration file (default: data dir/config.toml)
   OPENAI_API_KEY        bearer token for the assistant (or WEFT_API_KEY)

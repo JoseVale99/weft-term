@@ -3,17 +3,12 @@
 // The dependency shims below must compile on every host so the unused
 // crate dependencies lint stays satisfied where the tests do not run.
 
-use copypasta as _;
-use glyphon as _;
-use pollster as _;
 use rustls as _;
 use webpki_roots as _;
 use weft_agent as _;
 use weft_config as _;
 use weft_store as _;
 use weft_term as _;
-use wgpu as _;
-use winit as _;
 
 #[cfg(windows)]
 mod windows_only {

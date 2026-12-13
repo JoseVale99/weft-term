@@ -2,8 +2,7 @@
 # Resolves the real versions of every external crate Weft uses.
 #
 # Why a script instead of a hand-written [workspace.dependencies]: guessing
-# versions produces unbuildable manifests when the ecosystem moves (wgpu majors
-# move fast). `cargo add` asks the registry and writes a compatible range; the
+# versions produces unbuildable manifests. `cargo add` writes a compatible range and the
 # lockfile is what we commit.
 #
 # Usage:
@@ -78,20 +77,8 @@ add weft-agent async-trait
 add weft-agent tracing
 add weft-agent uuid --features v4,serde
 
-echo "== weft: ventana, GPU, texto, layout =="
-add weft winit
-add weft wgpu
-add weft glyphon
-add weft cosmic-text
-add weft taffy
-add weft pollster
-add weft bytemuck
-add weft arboard
-add weft notify
-add weft anyhow
-add weft tracing
-add weft tracing-subscriber --features env-filter,fmt
-# Crates internos como path dependencies.
+echo "== weft: CLI =="
+# Internal path dependencies.
 if [[ $PRINT -eq 1 ]]; then
   echo "cargo add -p weft --path crates/weft-term"
   echo "cargo add -p weft --path crates/weft-config"
@@ -110,9 +97,3 @@ add_dev weft-term proptest
 add_dev weft-term expectrl
 add_dev weft-term tempfile
 add_dev weft-term criterion
-
-echo
-echo "Listo. Verifica compatibilidad de GPU con:"
-echo "  cargo tree -i wgpu"
-echo "  cargo tree -i vte"
-echo "glyphon debe compartir la major de wgpu; alacritty_terminal fija su vte."

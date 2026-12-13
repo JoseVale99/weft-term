@@ -1,5 +1,4 @@
-//! Windows glue: `COMSPEC`, console raw mode, ConPTY window size and the
-//! full-screen GPU/TUI front-ends.
+//! Block shell platform support.
 
 use std::env;
 use std::io;
@@ -27,11 +26,6 @@ pub fn home() -> String {
     env::var("USERPROFILE").unwrap_or_else(|_| ".".to_owned())
 }
 
-/// Size of the console output buffer, in `(columns, rows)`.
-pub fn window_size() -> io::Result<(usize, usize)> {
-    sys::window_size()
-}
-
 /// Width of the terminal, or 80 columns when it cannot be measured.
 pub fn columns() -> usize {
     sys::window_size().map_or(80, |(columns, _)| columns)
@@ -40,19 +34,4 @@ pub fn columns() -> usize {
 /// Whether standard input is a terminal.
 pub fn is_interactive() -> bool {
     std::io::IsTerminal::is_terminal(&io::stdin())
-}
-
-/// The user's shell, for the full-screen terminal.
-pub fn default_shell() -> String {
-    env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_owned())
-}
-
-/// Whether a graphical display is reachable for the GPU front-end.
-pub fn has_display() -> bool {
-    true
-}
-
-/// Runs the front-end that fits the environment.
-pub fn interactive() -> io::Result<()> {
-    super::tui::run()
 }

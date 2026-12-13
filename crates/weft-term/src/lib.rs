@@ -13,8 +13,8 @@
 //! - [`pty`]: a running shell on a pseudo-terminal (Unix);
 //! - [`conpty`]: the same session API over Windows ConPTY.
 //!
-//! Nothing here may depend on winit, wgpu or any renderer. If a change needs a
-//! window to be tested, it belongs in the `weft` binary crate.
+//! This crate is renderer-independent. If a change needs a
+//! window to be tested, it belongs in the Tauri desktop app.
 
 #![deny(unsafe_code)]
 #![warn(missing_debug_implementations)]

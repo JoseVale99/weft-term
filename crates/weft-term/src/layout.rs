@@ -1,8 +1,8 @@
 //! Pane layout: spans, split tree and rectangle computation.
 //!
 //! The tree is pure data, so nesting, focus changes and closing panes can be
-//! tested without a terminal. `weft` renders the rectangles and separators that
-//! this module produces.
+//! tested without a terminal. The desktop host uses the serialized layout for
+//! workspace persistence.
 
 /// Direction in which an area is split.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

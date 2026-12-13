@@ -18,13 +18,8 @@ const ALLOWED: [(&str, &[&str]); 6] = [
     (
         "weft",
         &[
-            "copypasta",
-            "glyphon",
-            "pollster",
             "rustls",
             "webpki-roots",
-            "wgpu",
-            "winit",
             "weft-agent",
             "weft-config",
             "weft-store",
