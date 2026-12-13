@@ -24,8 +24,6 @@ mod windows_only {
 
     use weft_term::Session;
 
-    use super::*;
-
     #[test]
     fn block_shell_accepts_another_command_after_cmd_exits() {
         let dir = std::env::temp_dir().join(format!("weft shell {}", std::process::id()));

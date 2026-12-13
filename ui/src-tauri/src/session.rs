@@ -779,18 +779,23 @@ mod platform {
     #[cfg(windows)]
     pub fn directory(mut path: String) -> String {
         let bytes = path.as_bytes();
-        if bytes.len() >= 4
+        let drive = bytes.len() >= 4
             && bytes[0] == b'/'
             && bytes[1].is_ascii_alphabetic()
             && bytes[2] == b':'
-            && bytes[3] == b'/'
-        {
+            && bytes[3] == b'/';
+        if drive {
             path.remove(0);
         }
         // PowerShell reports OSC 7 with forward slashes, and a `/` cannot
-        // appear inside a Windows file name: everything compares against
-        // native backslash paths.
-        path.replace('/', "\\")
+        // appear inside a Windows file name: drive paths compare against
+        // native backslash paths. A URI without a drive letter is a POSIX
+        // path (for example from a remote shell) and stays untouched.
+        if drive || bytes.len() >= 3 && bytes[1] == b':' && bytes[2] == b'/' {
+            path.replace('/', "\\")
+        } else {
+            path
+        }
     }
 
     #[cfg(unix)]
@@ -1467,10 +1472,16 @@ mod tests {
             .expect("PowerShell");
 
         let deadline = Instant::now() + Duration::from_secs(20);
+        // The temp dir may be reported as an 8.3 short name (RUNNER~1) by
+        // std::env::temp_dir while the shell reports the long one: both are
+        // the same directory, so the comparison canonicalizes.
+        let same_directory = |left: &Path, right: &Path| {
+            left.canonicalize().ok() == right.canonicalize().ok() && left.exists()
+        };
         for id in [cmd, ps] {
             loop {
                 let cwd = sessions.cwd(id).expect("directory").expect("cwd");
-                if Path::new(&cwd) == child {
+                if same_directory(Path::new(&cwd), &child) {
                     break;
                 }
                 assert!(
@@ -1482,9 +1493,10 @@ mod tests {
             let sibling = sessions
                 .create_child(id, 120, 24, Some("cmd.exe"))
                 .expect("split");
-            assert_eq!(
-                PathBuf::from(sessions.cwd(sibling).unwrap().unwrap()),
-                child
+            let sibling_cwd = PathBuf::from(sessions.cwd(sibling).unwrap().unwrap());
+            assert!(
+                same_directory(&sibling_cwd, &child),
+                "split reported {sibling_cwd:?}, expected {child:?}"
             );
             sessions.close(sibling).expect("close split");
             sessions.close(id).expect("close shell");
