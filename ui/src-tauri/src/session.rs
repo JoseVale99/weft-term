@@ -779,19 +779,20 @@ mod platform {
     #[cfg(windows)]
     pub fn directory(mut path: String) -> String {
         let bytes = path.as_bytes();
-        let drive = bytes.len() >= 4
+        let drive_root = bytes.len() >= 4
             && bytes[0] == b'/'
             && bytes[1].is_ascii_alphabetic()
             && bytes[2] == b':'
             && bytes[3] == b'/';
-        if drive {
+        let drive = bytes.len() >= 3 && bytes[1] == b':' && bytes[2] == b'/';
+        if drive_root {
             path.remove(0);
         }
         // PowerShell reports OSC 7 with forward slashes, and a `/` cannot
         // appear inside a Windows file name: drive paths compare against
         // native backslash paths. A URI without a drive letter is a POSIX
         // path (for example from a remote shell) and stays untouched.
-        if drive || bytes.len() >= 3 && bytes[1] == b':' && bytes[2] == b'/' {
+        if drive_root || drive {
             path.replace('/', "\\")
         } else {
             path
