@@ -12,6 +12,8 @@ use std::io;
 #[cfg(unix)]
 use std::os::fd::{FromRawFd, RawFd};
 #[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
 use std::path::Path;
 
 #[cfg(target_os = "linux")]
@@ -115,7 +117,7 @@ fn set_cloexec(fd: i32) {
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn open_pty() -> io::Result<(File, File, String)> {
     // SAFETY: `posix_openpt` returns a new file descriptor or -1.
-    let fd = unsafe { posix_openpt(O_RDWR) };
+    let fd = unsafe { posix_openpt(O_RDWR | libc::O_NOCTTY) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -135,7 +137,10 @@ pub fn open_pty() -> io::Result<(File, File, String)> {
     let path = unsafe { std::ffi::CStr::from_ptr(name) }
         .to_string_lossy()
         .into_owned();
+    // A desktop launcher can make us a session leader. Only the shell
+    // should acquire this terminal, otherwise hangup terminates the host.
     let slave = std::fs::OpenOptions::new()
+        .custom_flags(libc::O_NOCTTY)
         .read(true)
         .write(true)
         .open(&path)?;
@@ -427,7 +432,7 @@ fn spawn_macos_child(
 #[cfg(target_os = "macos")]
 pub fn open_pty() -> io::Result<(File, File, String)> {
     // SAFETY: `posix_openpt` returns a new file descriptor or -1.
-    let fd = unsafe { posix_openpt(O_RDWR) };
+    let fd = unsafe { posix_openpt(O_RDWR | libc::O_NOCTTY) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -448,7 +453,10 @@ pub fn open_pty() -> io::Result<(File, File, String)> {
     let path = unsafe { std::ffi::CStr::from_ptr(name) }
         .to_string_lossy()
         .into_owned();
+    // A desktop launcher can make us a session leader. Only the shell
+    // should acquire this terminal, otherwise hangup terminates the host.
     let slave = std::fs::OpenOptions::new()
+        .custom_flags(libc::O_NOCTTY)
         .read(true)
         .write(true)
         .open(&path)?;
@@ -1185,4 +1193,31 @@ impl Drop for RawMode {
             );
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn desktop_session_leader_keeps_the_pty_for_the_shell() {
+    use std::process::Command;
+    const CHILD: &str = "WEFT_SESSION_LEADER_TEST";
+    if std::env::var_os(CHILD).is_some() {
+        assert!(File::open("/dev/tty").is_err());
+        let (_master, _slave, _) = open_pty().expect("open PTY");
+        assert!(
+            File::open("/dev/tty").is_err(),
+            "desktop acquired the shell PTY"
+        );
+        return;
+    }
+    let status = Command::new("setsid")
+        .args(["--fork", "--wait"])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sys::desktop_session_leader_keeps_the_pty_for_the_shell",
+        ])
+        .env(CHILD, "1")
+        .status()
+        .expect("run as a desktop session leader");
+    assert!(status.success(), "desktop exited with {status}");
 }

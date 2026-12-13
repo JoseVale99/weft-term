@@ -4,6 +4,8 @@
 //! real pseudo-terminal and the snapshot the engine is expected to produce.
 //! A failure points at the first row, block or attribute that differs.
 
+#[cfg(unix)]
+use libc as _;
 use proptest as _;
 use std::fs;
 use std::path::PathBuf;
