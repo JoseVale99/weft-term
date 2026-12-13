@@ -2694,11 +2694,11 @@ dependencies = [
 
 [[package]]
 name = "weft-agent"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "weft-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "weft-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "redb",
 ]

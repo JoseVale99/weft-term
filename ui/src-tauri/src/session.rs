@@ -787,7 +787,10 @@ mod platform {
         {
             path.remove(0);
         }
-        path
+        // PowerShell reports OSC 7 with forward slashes, and a `/` cannot
+        // appear inside a Windows file name: everything compares against
+        // native backslash paths.
+        path.replace('/', "\\")
     }
 
     #[cfg(unix)]

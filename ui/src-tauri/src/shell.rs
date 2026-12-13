@@ -83,9 +83,9 @@ impl ShellIntegration {
             }
             return Ok(startup);
         }
-        if !preferences.listing_icons
-            && !preferences.terminal_context
-            && !(cfg!(windows) && matches!(name.as_str(), "pwsh" | "powershell"))
+        if !(preferences.listing_icons
+            || preferences.terminal_context
+            || (cfg!(windows) && matches!(name.as_str(), "pwsh" | "powershell")))
         {
             return Ok(startup);
         }

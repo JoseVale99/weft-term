@@ -134,45 +134,38 @@ jobs:
       - name: Release notes
         run: |
           cat > NOTES.md <<'EOF'
-          ## Downloads
+          Weft ${VERSION} ships the full desktop app on every platform: the
+          Svelte interface, the terminal engine, the agent and the block
+          model, packaged by the Tauri bundler with the icons and the
+          desktop entry included.
+
+          ### 📥 Downloads
 
           ### 🐧 Linux
-          - **deb** — Debian/Ubuntu: `sudo apt install ./Weft_VERSION_amd64.deb`
-          - **rpm** — Fedora/RHEL/openSUSE: `sudo dnf install ./Weft-VERSION-1.x86_64.rpm`
-          - **AppImage** — portable, no install: `chmod +x` and run it
+          - **deb** — Debian/Ubuntu and derivatives: `sudo apt install ./Weft_${VERSION}_amd64.deb`
+          - **rpm** — Fedora/RHEL/openSUSE: `sudo dnf install ./Weft-${VERSION}-1.x86_64.rpm`
+          - **AppImage** — portable, nothing to install: `chmod +x Weft_${VERSION}_amd64.AppImage` and run it
 
           ### 🍎 macOS
-          - **dmg** — one build for Intel and Apple silicon
+          - **dmg** — one universal build for Intel and Apple silicon: open it and drag Weft to Applications
 
           ### 🪟 Windows
-          - **`Weft_VERSION_x64-setup.exe`** — NSIS installer
-          - **msi** — MSI installer for managed deployments
+          - **`Weft_${VERSION}_x64-setup.exe`** — the regular installer for most users
+          - **msi** — the MSI installer for managed or silent deployments
 
-          Verify every file against `SHA256SUMS` (`sha256sum -c SHA256SUMS`).
+          ### ✅ Verify
+          Every file is listed with its SHA-256 in `SHA256SUMS`:
+
+          ```
+          sha256sum -c SHA256SUMS
+          ```
+
+          ### 🚀 Getting started
+          Install, launch Weft from your app menu, and type. Commands become
+          blocks with their exit code, directory and duration; F1 opens the
+          command palette.
           EOF
-          sed -i "s/VERSION/${GITHUB_REF_NAME#v}/g" NOTES.md
-      # GitHub keeps assets unique case-insensitively: a renamed bundle
-      # (Weft vs weft) would collide with a leftover from an earlier run.
-      - name: Clear stale assets
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Draft releases do not resolve through /releases/tags, so the
-          # lookup walks the full list instead.
-          id=$(curl -sSf -H "Authorization: Bearer $GITHUB_TOKEN" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            | jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .id // empty' \
-            | head -n1)
-          if [ -n "$id" ]; then
-            curl -sSf -H "Authorization: Bearer $GITHUB_TOKEN" \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" \
-            | jq -r '.[] | "\(.id) \(.name)"' \
-            | while read -r asset_id name; do
-                curl -sSf -X DELETE -H "Authorization: Bearer $GITHUB_TOKEN" \
-                  "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > /dev/null
-                echo "deleted $name"
-              done
-          fi
+          sed -i "s/\\$VERSION/${GITHUB_REF_NAME#v}/g" NOTES.md
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
