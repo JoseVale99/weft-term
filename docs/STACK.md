@@ -11,25 +11,13 @@ La migración está descrita en [ADR-TAURI-UI.md](ADR-TAURI-UI.md). Las seccione
 posteriores documentan decisiones históricas del render nativo y dependencias
 propuestas. Ver Cargo.toml y Cargo.lock para el build efectivo actual.
 
-## Estado del build actual
+## Compilación actual
 
-El binario de hoy no usa ninguna dependencia externa: PTY, intérprete de escape,
-grid y render ANSI están implementados sobre la biblioteca estándar y llamadas
-POSIX. Los crates de esta página entran con la ventana GPU (M1) y con las capas
-de configuración, persistencia y agente.
+La raíz compila el motor y la CLI. El host Tauri tiene su propio workspace y
+archivo de bloqueo en `ui/src-tauri`. Usa `cargo add` para añadir crates y
+`npm ci` en `ui` para reproducir el frontend.
 
-## Política de versiones
-
-No se escriben versiones a mano. `scripts/bootstrap-deps.sh` las resuelve con
-`cargo add`, se revisa la compatibilidad entre crates y se versiona el
-`Cargo.lock`. Las restricciones que sí se fijan explícitamente son:
-
-- `glyphon` debe compartir la versión mayor de `wgpu`.
-- `alacritty_terminal` fija su propia versión de `vte`; no se agrega `vte` por
-  separado si genera dos versiones incompatibles.
-- La versión de `winit` define la API del bucle de eventos (0.30 usa
-  `ApplicationHandler`).
-- MSRV: Rust 1.88, edición 2024.
+## Propuestas históricas
 
 ## Núcleo de terminal
 

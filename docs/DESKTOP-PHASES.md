@@ -64,8 +64,7 @@ en la ventana de Fedora, que pertenece a la revisión de la fase 5.
 
 Cada fase se verifica antes de marcar sus tareas. La app se considera terminada
 al completar las cinco fases. El [plan funcional](UI-ROADMAP.md) mantiene el
-detalle y los presupuestos. El render GPU y TUI existentes permiten comparar
-regresiones durante la migración.
+detalle y los presupuestos. Las pruebas de escritorio se ejecutan sobre Tauri.
 
 ## Comprobaciones locales de esta entrega
 

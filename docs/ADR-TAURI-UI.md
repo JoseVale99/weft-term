@@ -35,9 +35,7 @@ los assets durante desarrollo y empaquetado.
    antes de afirmar mejoras de velocidad.
 8. Adaptar CI y paquetes a los assets frontend y requisitos de Tauri.
 
-La ventana GPU y el TUI siguen disponibles durante la migración como puntos
-de comparación. La migración del modo por defecto ocurre al pasar la prueba
-de sesión real, los recorridos de usuario y las mediciones multiplataforma.
+El escritorio se concentra en Tauri. La CLI de Rust conserva el shell de bloques y las herramientas de línea de comandos.
 
 ## Referencias
 

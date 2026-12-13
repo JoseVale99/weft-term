@@ -107,15 +107,14 @@ build directory for desktop tests from the repository root.
 cargo test --locked --manifest-path ui/src-tauri/Cargo.toml --target-dir target/desktop-tests
 ```
 
-### CLI, GPU window, and TUI
+### Optional CLI
 
-The Rust workspace also provides the `weft` binary.
+Build the CLI separately with Cargo. Desktop installers include the Tauri app.
 
 ```sh
-cargo run -p weft --          # GPU window when a display is available
-cargo run -p weft -- tui      # Full-screen terminal UI on Unix and Windows
-cargo run -p weft -- shell    # Command-block shell
+cargo run -p weft --                  # Block shell
 cargo run -p weft -- run 'git status'
+cargo run -p weft -- help
 ```
 
 See the [user guide](docs/USER_GUIDE.md) for shell integration and CLI usage.
@@ -138,16 +137,21 @@ and agent (`weft-agent`). The recorded PTY corpus provides a reproducible check
 for terminal parsing and rendering data through `cargo xtask parity`.
 [Architecture](docs/ARCHITECTURE.md) · [Stack](docs/STACK.md)
 
-### Package the Rust binary
+### Package the desktop app
 
 ```sh
-cargo xtask package
-cargo xtask package --strict
+npm --prefix ui run desktop -- build
 ```
 
-The release workflow packages the Rust `weft` binary and shell integration.
-Available formats depend on the host’s packaging tools. The screenshots
-above show the Tauri desktop build started from `ui/`.
+Development uses a separate application ID and a `dev` data subdirectory.
+An explicit `WEFT_DATA_DIR` overrides the default. Close older development
+builds before launching the installed app for the first time.
+
+On Fedora, install the RPM with `sudo dnf install ./Weft-*.rpm`.
+If FUSE is unavailable, run the executable AppImage with
+`--appimage-extract-and-run`. The release workflow tests PTY startup
+on Fedora before publishing. Manual runs only build and test the bundles.
+
 [Release workflow](.github/workflows/release.yml)
 
 ## License

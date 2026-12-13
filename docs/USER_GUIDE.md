@@ -1,35 +1,16 @@
 # Weft: guía de usuario
 
-Esta guía describe lo que hace hoy la versión `0.0.0` y cómo hacerlo. Si algo
-no aparece aquí, todavía no existe: la aplicación no simula funciones que no
-tiene.
+## Instalar y arrancar
 
-## Instalar
+Descarga el paquete de [GitHub Releases](https://github.com/JoseVale99/weft-term/releases).
+En Fedora, instala el RPM con `sudo dnf install ./Weft-*.rpm` y abre Weft
+desde el menú o con `weft-desktop`. Para la AppImage, dale permiso de
+ejecución con `chmod +x`. Si falla el montaje FUSE, añade
+`--appimage-extract-and-run` al ejecutarla.
 
-```sh
-cargo build --release
-sudo install -Dm755 target/release/weft /usr/local/bin/weft
-```
-
-O usa el archivo portable de `cargo xtask package`, que trae el binario, esta
-guía y el script de integración junto a su checksum `sha256`.
-
-Requisitos: Rust estable para compilar; en Linux, X11 o Wayland y un driver
-Vulkan/GL si quieres la ventana GPU. El TUI y el block shell no necesitan GPU.
-
-## Arrancar
-
-| Comando | Qué abre |
-| --- | --- |
-| `weft` | La ventana GPU si hay pantalla; si no, el TUI; si la entrada estándar no es un terminal, el block shell |
-| `weft tui` | El TUI de pantalla completa, siempre |
-| `weft gpu` | La ventana GPU, siempre (`--fps` publica la tasa en el título) |
-| `weft shell` | El block shell sin pseudo-terminal |
-| `weft run 'cargo test'` | Un comando y su bloque, sin abrir nada |
-
-Los dos front-ends comparten estado: pestañas, paneles, paleta, selección y
-portapapeles. La ventana GPU añade la barra de título y el arrastre de la
-ventana; todo lo demás responde igual.
+La CLI se instala por separado con `cargo install --path crates/weft`.
+`weft` y `weft shell` abren el shell de bloques. Para ejecutar una sola orden
+usa `weft run 'cargo test'`.
 
 ## Integración con el shell
 
@@ -46,38 +27,10 @@ weft integration fish | source
 
 ## Bloques
 
-Cada prompt, el comando y su salida forman un bloque con código de salida,
-directorio, duración y salida capturada. La barra de estado muestra el estado
-del bloque actual y el código del último; `Ctrl-Shift-L` limpia la pantalla y
-`Reset terminal` de la paleta descarta el estado del emulador cuando un
-programa deja la pantalla a medias.
+Abre los bloques con `Ctrl-Alt-Shift-B` y las sesiones con
+`Ctrl-Alt-Shift-L`. La integración del shell delimita comandos y resultados.
 
-La barra lateral de sesiones (`Toggle sessions`, `Ctrl-Shift-S`) lista los
-comandos ejecutados en orden y estrecha los paneles; las flechas mueven la
-selección y Enter inserta el comando en el editor sin ejecutarlo.
-
-`Pin / unpin tab` en la paleta fija o desfija la pestaña activa. Las fijadas
-aparecen al principio con un indicador, conservan el foco al moverse y recuperan su
-fijación al reiniciar. Se pueden cerrar explícitamente desde la paleta.
-
-`Rename tab` abre el nombre editable. Enter guarda y Esc cancela. Un nombre
-vacío recupera el título automático del shell. El nombre elegido se conserva
-al reiniciar y tiene prioridad sobre los cambios de título del shell.
-`Move tab left` y `Move tab right` reordenan dentro del grupo fijado o sin fijar.
-
-`Save workspace` guarda la distribución actual con un nombre. `Open workspace`
-ofrece los espacios guardados y abre sus pestañas junto a las actuales.
-Recupera sus títulos, fijación y divisiones. Al restaurar se abren shells nuevos.
-
-En la ventana GPU, la barra superior ofrece nueva pestaña, división, historial,
-apariencia y asistente. Haz clic en una pestaña para enfocarla. `Ctrl` con `+`
-o `-` ajusta el zoom y `Ctrl-0` recupera el tamaño configurado.
-`Ctrl-,` abre apariencia: flechas arriba/abajo seleccionan el campo y
-izquierda/derecha cambian el valor. Enter guarda, Esc cancela la vista previa.
-Los controles también responden al ratón. El tamaño de fuente configurado
-se guarda en `[terminal] font_size` y admite de 8 a 48 píxeles lógicos.
-
-## Editor de entrada
+## Editor del shell de bloques de la CLI
 
 - `Enter` ejecuta; con `editor.multiline` activo, un renglón sin cerrar abre
   uno nuevo y `Alt-Enter` o `Ctrl-J` ejecuta igualmente.
@@ -91,75 +44,21 @@ se guarda en `[terminal] font_size` y admite de 8 a 48 píxeles lógicos.
   está leyendo la entrada, el editor no la intercepta. Es comportamiento
   deliberado, no un fallo.
 
-## Ventanas, paneles y pestañas
+## Escritorio y atajos
 
-`F1` abre la paleta de comandos; las flechas mueven la selección y `Enter`,
-`Tab` o clic la aplican. La paleta crea, cierra y cambia pestañas, divide el
-panel enfocado, recorre los paneles, ajusta el reparto (`Grow pane`, `Shrink
-pane`), cambia el tema, hace zoom, abre sesiones, workflows y el asistente, y
-sale.
+Abre Ajustes con `Ctrl-,`. En macOS usa Cmd en lugar de Ctrl.
 
-| Atajo | Acción |
+| Atajo inicial | Acción |
 | --- | --- |
-| `Ctrl-Shift-T` | Nueva pestaña |
-| `Ctrl-Shift-X` | Cerrar pestaña |
-| `Ctrl-Shift-D` | Dividir hacia abajo |
-| `Ctrl-Shift-E` | Dividir a la derecha |
-| `Ctrl-Shift-N` | Siguiente panel |
-| `Ctrl-Shift-W` | Cerrar panel |
-| `Ctrl-Shift-R` | Cambiar de tema |
-| `Ctrl-Shift-L` | Limpiar la pantalla |
-| `Ctrl-Shift-Z` | Zoom del panel |
-| `Ctrl-Shift-S` | Barra lateral de sesiones |
-| `Ctrl-Shift-A` (o `F2`) | Asistente |
-| `Ctrl-Shift-C` / `Ctrl-Shift-V` | Copiar / pegar |
-| `Ctrl-Shift-Q` | Salir |
-
-Los splits se anidan donde está el foco, así que filas y columnas se combinan
-en la misma pestaña. Un split que dejaría un panel con menos de 3 filas o 20
-columnas se rechaza. Al cerrar un panel, su hermano ocupa el hueco.
-
-## Scrollback
-
-El panel sigue la salida en vivo hasta que se sube por el historial. Mientras
-la vista está en el historial, la barra de estado lo dice (`history N/M`), el
-cursor de texto no se dibuja sobre líneas viejas y la salida nueva no mueve la
-vista de lo que se está leyendo.
-
-| Atajo | Acción |
-| --- | --- |
-| `Shift-PageUp` | Subir una pantalla |
-| `Shift-PageDown` | Bajar una pantalla |
-| Rueda del ratón | Subir o bajar (en la ventana GPU) |
-| `End` | Volver a la salida en vivo |
-
-`PageUp` y `PageDown` sin `Shift` pertenecen al shell, para que un programa
-interactivo los reciba. La pantalla alterna (editores, paginadores) no tiene
-historial: ahí las teclas de scroll siguen siendo del programa.
-
-## Buscar en la pantalla
-
-`Ctrl-Shift-F` (o la entrada *Find in scrollback* de la paleta con `F1`) abre
-una búsqueda modal sobre el panel enfocado. Mientras está abierta, todo lo que
-se escribe es la aguja de búsqueda: nada llega al shell, así que una frase con
-espacios o con un `-` delante no se ejecuta por accidente. Cada coincidencia se
-marca con el color de texto del tema sobre el fondo, para que se vea incluso en
-la salida donde el programa ya usaba color.
-
-| Tecla | Acción |
-| --- | --- |
-| `Ctrl-Shift-F` | Abrir la búsqueda |
-| Texto | Buscar por el historial y la pantalla |
-| `Enter` o `Down` | Siguiente coincidencia |
-| `Up` | Coincidencia anterior |
-| `Backspace` | Borrar un carácter de la aguja |
-| `Esc` o `Ctrl-C` | Cerrar la búsqueda |
-| `Ctrl-F` | Abrir la búsqueda (solo en la ventana GPU) |
-
-La búsqueda solo recorre lo que el panel guarda: si la pantalla no ha subido
-todavía por el historial, la barra de estado avisa de que no hay nada que
-buscar. En la ventana GPU, `Ctrl-F` sin `Shift` sigue siendo la tecla del shell
-(`forward-char` en readline) salvo que la búsqueda ya esté abierta.
+| Ctrl-Shift-T / Ctrl-Shift-W | Crear o cerrar pestaña |
+| Ctrl-Shift-→ / Ctrl-Shift-↓ | Dividir a la derecha o abajo |
+| Ctrl-Shift-← | Enfocar el panel siguiente |
+| Ctrl-Alt-Shift-W | Cerrar el panel |
+| Ctrl-Alt-Shift-S | Guardar espacio |
+| Ctrl-Shift-F | Buscar en el espacio |
+| Ctrl-Shift-C / Ctrl-Shift-V | Copiar o pegar |
+| Shift-PageUp / Shift-PageDown | Recorrer el historial |
+| End | Volver a la salida en vivo |
 
 ## Asistente
 
@@ -181,17 +80,15 @@ description = "Sube la rama actual"
 command = "git push origin {{branch}}"
 ```
 
-`Workflows` en la paleta los ofrece con su formulario: Tab recorre los
-parámetros, Enter expande el comando en el editor (no lo ejecuta) y un valor
-que falta se muestra dentro del formulario.
+Usa `weft workflow list` y `weft workflow run deploy branch=main` desde la CLI.
 
 ## Configuración
 
-El archivo vive en la ruta de datos del sistema: `$WEFT_DATA_DIR/config.toml`
-si defines esa variable, si no `$XDG_CONFIG_HOME/weft` o
-`~/.config/weft/config.toml` en Unix y `%APPDATA%\weft` en Windows. Un
-archivo ausente equivale a los valores por defecto; una clave desconocida o un
-valor fuera de rango se rechaza diciendo qué campo falló.
+El escritorio lee `WEFT_CONFIG` si está definido. Por defecto abre
+`config.toml` junto a la base de datos. En Fedora la carpeta es
+`$XDG_DATA_HOME/weft` o `~/.local/share/weft`. En Windows es
+`%LOCALAPPDATA%\Weft`. Desarrollo usa el subdirectorio `dev`.
+`WEFT_DATA_DIR` permite indicar la carpeta exacta en ambos perfiles.
 
 ```toml
 [terminal]
@@ -251,15 +148,11 @@ weft search 'cargo'     # barrido por prefijo sobre historial y sesiones
 weft export             # el log como Markdown
 ```
 
-## Problemas conocidos
+## Si no aparece la ventana
 
-- La ventana GPU no distingue `Ctrl-Z` de `Ctrl-Shift-Z`; el undo/redo solo
-  funciona en el editor del block shell.
-- Windows funciona hoy con el block shell y ConPTY; el TUI de pantalla
-  completa usa el mismo motor y está en el CI de Windows, pero no es el modo
-  por defecto allá todavía.
-- Una base solo puede abrirla un proceso a la vez: si el TUI está abierto y
-  lanzas `weft search` en otro panel, el segundo avisa de que está ocupada.
+Cierra las versiones de desarrollo anteriores que sigan abiertas. El escritorio
+instalado y el desarrollo ahora usan perfiles separados. Si defines
+`WEFT_DATA_DIR`, evita compartirlo entre dos procesos en ejecución.
 
 ## Licencia
 
