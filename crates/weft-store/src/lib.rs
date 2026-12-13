@@ -667,7 +667,9 @@ mod tests {
         let (release, root) = store("profiles");
         let dev = Store::open_under(root.clone(), true).expect("independent dev database");
         dev.append_history("dev").expect("write");
-        assert!(release.load_history(10).expect("read").is_empty());
+        release.append_history("installed").expect("write");
+        assert_eq!(release.load_history(10).expect("read"), ["installed"]);
+        assert_eq!(dev.load_history(10).expect("read"), ["dev"]);
         drop((dev, release));
         let installed = Store::open_under(root.clone(), false).expect("reopen");
         assert_eq!(installed.root(), root);
