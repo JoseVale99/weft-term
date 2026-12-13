@@ -23,6 +23,11 @@ El frontend envía entrada y tamaño con `terminal_input` y `terminal_resize`.
 `terminal_snapshot` espera cambios por revisión y devuelve las celdas y el
 cursor para que el WebView los pinte. `terminal_close` cierra la sesión.
 
+En Unix el host abre ambos extremos de la PTY con `O_NOCTTY`. Un lanzador
+de escritorio puede iniciar Weft como líder de sesión. Si el host adquiere
+la terminal de control, puede recibir `SIGHUP` y cerrarse al iniciar el shell.
+Solo el proceso hijo debe adquirir la terminal de control.
+
 El shell de bloques de la CLI se ejecuta de forma independiente. Sus
 adaptadores de consola y ejecución viven en `crates/weft/src/platform`.
 
@@ -87,7 +92,9 @@ estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
 Tauri compila los assets de Vite y genera los paquetes de Linux, Windows y
 macOS. El flujo de release instala el RPM en Fedora y extrae la AppImage
 sin FUSE. En cada caso, `scripts/smoke-desktop.sh` comprueba que el frontend
-inicia un proceso con entrada y salida conectadas a una PTY. Solo los tags
+inicia un proceso con entrada y salida conectadas a una PTY. La prueba usa
+`setsid` y verifica en los píxeles de la ventana que el WebView pintó el
+marcador de color emitido por el shell. Solo los tags
 `v*` pueden publicar. Una ejecución manual permite ensayar el empaquetado.
 
 ## Calidad

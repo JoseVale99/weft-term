@@ -3,6 +3,8 @@
 //! These run without a window and without a shell, which is what makes the
 //! renderer replaceable and the behavior reviewable.
 
+#[cfg(unix)]
+use libc as _;
 use proptest as _;
 use unicode_segmentation as _;
 use weft_term::grid::{Color, Wide, char_width};
