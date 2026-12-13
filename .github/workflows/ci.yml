@@ -40,9 +40,9 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
       - name: Parity corpus
         # The recorded PTY corpus is the executable spec; it runs once, on
         # Linux, because the bytes do not depend on the host.
@@ -52,7 +52,7 @@ jobs:
         # The debug build already compiles the workspace everywhere; the
         # release link is slow and buys little on macOS and Windows.
         if: matrix.os == 'ubuntu-latest'
-        run: cargo build --workspace --release
+        run: cargo build --locked --workspace --release
 
   desktop:
     name: desktop-${{ matrix.os }}
@@ -76,7 +76,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-x11
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ui/src-tauri -> target
@@ -91,8 +91,11 @@ jobs:
       - name: Desktop format
         run: cargo fmt --manifest-path ui/src-tauri/Cargo.toml --check
       - name: Desktop Clippy
-        run: cargo clippy --manifest-path ui/src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path ui/src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Desktop bridge tests
-        run: cargo test --manifest-path ui/src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path ui/src-tauri/Cargo.toml
       - name: Desktop build
-        run: cargo build --manifest-path ui/src-tauri/Cargo.toml --features custom-protocol
+        run: cargo build --locked --manifest-path ui/src-tauri/Cargo.toml --features custom-protocol
+      - name: Open a terminal from the bundled frontend
+        if: matrix.os == 'ubuntu-latest'
+        run: dbus-run-session -- xvfb-run -a bash scripts/smoke-desktop.sh ui/src-tauri/target/debug/weft-desktop
