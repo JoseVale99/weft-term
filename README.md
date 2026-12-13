@@ -65,6 +65,8 @@ the terminal and editor in Carbon. Below is the theme gallery in Paper.
 
 ## Run Weft
 
+[Download Weft for Linux, macOS, or Windows](https://github.com/JoseVale99/weft-term/releases/latest) · [v0.1.3 release notes](docs/releases/v0.1.3.md)
+
 ### Desktop app
 
 From the repository root, run the Tauri desktop app with Rust stable, Node.js 22,
