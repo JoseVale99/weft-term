@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
@@ -41,8 +44,9 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --locked --workspace
+      - name: Rust workspace tests
+        shell: bash
+        run: bash .github/scripts/test-summary.sh "Rust workspace" cargo test --locked --workspace --color never
       - name: Parity corpus
         # The recorded PTY corpus is the executable spec; it runs once, on
         # Linux, because the bytes do not depend on the host.
@@ -83,17 +87,20 @@ jobs:
           cache-on-failure: true
       - name: Frontend dependencies
         run: npm ci --prefix ui
-      - name: Frontend checks
-        run: |
-          npm --prefix ui run check
-          npm --prefix ui test
-          npm --prefix ui run build
+      - name: Svelte and TypeScript checks
+        run: npm --prefix ui run check
+      - name: Frontend tests
+        shell: bash
+        run: bash .github/scripts/test-summary.sh "Svelte and TypeScript" npm --prefix ui test
+      - name: Frontend build
+        run: npm --prefix ui run build
       - name: Desktop format
         run: cargo fmt --manifest-path ui/src-tauri/Cargo.toml --check
       - name: Desktop Clippy
         run: cargo clippy --locked --manifest-path ui/src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Desktop bridge tests
-        run: cargo test --locked --manifest-path ui/src-tauri/Cargo.toml
+        shell: bash
+        run: bash .github/scripts/test-summary.sh "Tauri" cargo test --locked --manifest-path ui/src-tauri/Cargo.toml --color never
       - name: Desktop build
         run: cargo build --locked --manifest-path ui/src-tauri/Cargo.toml --features custom-protocol
       - name: Open a terminal from the bundled frontend

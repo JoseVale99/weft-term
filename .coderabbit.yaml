@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: chill
+  high_level_summary: true
+  review_status: true
+  commit_status: true
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+  path_instructions:
+    - path: "crates/weft-term/**"
+      instructions: "Check PTY lifecycle, terminal parsing, Unicode, and regressions in the headless corpus. Keep the engine independent of the UI."
+    - path: "ui/src-tauri/**"
+      instructions: "Check session cleanup, IPC boundaries, persistence, and behavior across Linux, macOS, and Windows."
+    - path: "ui/src/**"
+      instructions: "Check terminal rendering, keyboard focus, accessibility, and Svelte state updates. Look for behavior tests."
