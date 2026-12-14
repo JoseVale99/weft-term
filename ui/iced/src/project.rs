@@ -5,6 +5,23 @@ use std::{
     process::{Command, Stdio},
 };
 
+use serde::Serialize;
+use std::{fs, path::Component};
+include!("../../shared/browse.rs");
+pub fn search(root: &Path, query: &str) -> Result<(Vec<PathBuf>, bool), String> {
+    if !root.is_absolute() || root.canonicalize().ok().as_deref() != Some(root) {
+        return Err("Ruta no válida".into());
+    }
+    let listing = browse(root, "", &query.to_lowercase())?;
+    Ok((
+        listing
+            .entries
+            .into_iter()
+            .map(|e| root.join(e.path))
+            .collect(),
+        listing.limited,
+    ))
+}
 pub struct Document {
     pub path: PathBuf,
     original: String,
@@ -124,6 +141,19 @@ pub fn changes(root: &Path) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn searches_nested_paths_without_dependencies() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        for dir in ["app", "node_modules"] {
+            fs::create_dir(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("Server.php"), "").unwrap();
+        }
+        assert_eq!(
+            search(&root, "SERVER").unwrap().0,
+            vec![root.join("app/Server.php")]
+        );
+    }
     #[test]
     fn saves_whole_document_and_preserves_external_changes() {
         let dir = tempfile::tempdir().unwrap();

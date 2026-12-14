@@ -16,7 +16,7 @@ use weft_term::{Session, Terminal};
 pub struct Screen {
     pub term: Terminal,
     session: Option<Session>,
-    input: Option<SyncSender<Vec<u8>>>,
+    pub input: Option<std::sync::Arc<SyncSender<Vec<u8>>>>,
     pub directory: String,
     pub initial_focus: bool,
     pub selection: Option<(usize, usize)>,
@@ -125,7 +125,7 @@ impl Screen {
                 }
                 let _ = block_on(tx.send(Message::Ended(tab, id, "Sesión terminada".into())));
             })?;
-        self.input = Some(input);
+        self.input = Some(std::sync::Arc::new(input));
         self.session = Some(session);
         Ok(Task::stream(output))
     }

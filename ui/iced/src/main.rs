@@ -1,5 +1,23 @@
 #![forbid(unsafe_code)]
 mod chat;
+struct SettingsPath(std::path::PathBuf);
+mod session {
+    use std::sync::{Mutex, mpsc::SyncSender};
+    #[derive(Default)]
+    pub struct DesktopSessions(pub Mutex<Option<std::sync::Weak<SyncSender<Vec<u8>>>>>);
+    impl DesktopSessions {
+        pub fn input(&self, id: u64, command: &str) -> Result<(), String> {
+            let guard = self.0.lock().map_err(|_| "Terminal no disponible")?;
+            let tx = guard
+                .as_ref()
+                .filter(|_| id == 1)
+                .and_then(std::sync::Weak::upgrade)
+                .ok_or("Terminal cerrada")?;
+            tx.try_send(command.as_bytes().to_vec())
+                .map_err(|e| e.to_string())
+        }
+    }
+}
 mod project;
 mod render;
 #[path = "../../src-tauri/src/shell.rs"]
@@ -48,7 +66,8 @@ fn main() -> iced::Result {
                 )
             }
             let s = app.tab().current();
-            if app.focused
+            if app.blinks_left > 0
+                && app.focused
                 && app.panel.is_none()
                 && s.error.is_none()
                 && s.offset == 0
@@ -73,6 +92,7 @@ fn main() -> iced::Result {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Panel {
+    Provider,
     Settings,
     Search,
     History,
@@ -132,12 +152,27 @@ enum Message {
     Context(bool),
     SaveSettings,
     ChatInput(String),
+    Connection(usize, String),
+    SaveConnection,
+    Probe,
+    ProbeResult(String),
+    Title(String),
+    MoveTab(isize),
+    SpaceName(String),
     Send,
-    Delta(String),
-    Reply(Result<Option<weft_agent::TokenUsage>, String>),
+    Agent(chat::AgentEvent),
+    Decide(bool),
+    Retry,
+    ClearUsage,
+    ToggleTools,
     Stop,
     ClearChat,
     File(PathBuf),
+    FileQuery(String),
+    FindFiles,
+    Found(u64, Result<(Vec<PathBuf>, bool), String>),
+    ThemeData(String),
+    ApplyTheme,
     EditFile(iced::widget::text_editor::Action),
     SaveFile,
     DiscardFile,
@@ -153,15 +188,20 @@ struct App {
     themes: Vec<Palette>,
     panel: Option<Panel>,
     query: String,
+    space: String,
+    spaces: Vec<String>,
     notice: String,
     chat: chat::Chat,
     files: Vec<PathBuf>,
     file_root: PathBuf,
+    file_query: String,
+    theme_data: String,
     document: Option<project::Document>,
     generation: u64,
     changes: Vec<String>,
     capture: bool,
     blink: bool,
+    blinks_left: u8,
     focused: bool,
 }
 impl App {
@@ -180,15 +220,20 @@ impl App {
             themes: workspace::catalog(),
             panel: None,
             query: String::new(),
+            space: String::new(),
+            spaces: vec![],
             notice: String::new(),
             chat: Default::default(),
             files: vec![],
             file_root: PathBuf::new(),
+            file_query: String::new(),
+            theme_data: String::new(),
             document: None,
             generation: 0,
             changes: vec![],
             capture: std::env::args().any(|a| a == "--capture"),
             blink: true,
+            blinks_left: 0,
             focused: true,
         }
     }
@@ -348,12 +393,14 @@ impl App {
             Focus(id) if self.tab().panes.get(id).is_some() => {
                 self.active().active = id;
                 self.blink = true;
+                self.blinks_left = 6;
             }
             Select(id, a, b) => {
                 if let Some(s) = self.active().panes.get_mut(id) {
                     s.selection = Some((a, b));
                     self.active().active = id;
                     self.blink = true;
+                    self.blinks_left = 6;
                 }
             }
             Mouse(id, data, focus) => {
@@ -422,10 +469,14 @@ impl App {
                     Win::Resize(dir) => window::drag_resize(id, dir),
                 });
             }
-            Blink => self.blink = !self.blink,
+            Blink => {
+                self.blinks_left = self.blinks_left.saturating_sub(1);
+                self.blink = self.blinks_left.is_multiple_of(2);
+            }
             Focused(f) => {
                 self.focused = f;
                 self.blink = true;
+                self.blinks_left = 0;
             }
             Open(p) => {
                 self.notice.clear();
@@ -434,6 +485,19 @@ impl App {
                     return Task::none();
                 }
                 self.panel = Some(p);
+                self.generation += 1;
+                if p == Panel::Settings {
+                    self.theme_data = self.palette().export()
+                }
+                if p == Panel::Menu {
+                    self.spaces = workspace::names()
+                }
+                if p == Panel::Provider {
+                    self.chat.load_connection()
+                }
+                if p == Panel::Usage {
+                    self.chat.refresh()
+                }
                 if p == Panel::Changes {
                     self.generation += 1;
                     let generation = self.generation;
@@ -455,6 +519,7 @@ impl App {
                 if p == Panel::Files && !self.document.as_ref().is_some_and(|d| d.dirty) {
                     self.document = None;
                     self.files.clear();
+                    self.file_query.clear();
                     let root = PathBuf::from(&self.tab().current().directory);
                     self.file_root = root.canonicalize().unwrap_or_default();
                     if let Err(e) = self.open_file(&root) {
@@ -494,7 +559,48 @@ impl App {
                 self.document = None;
                 self.notice.clear()
             }
+            FileQuery(q) => self.file_query = q,
+            FindFiles => {
+                self.generation += 1;
+                let generation = self.generation;
+                let query = self.file_query.clone();
+                let root = self.file_root.clone();
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(project::search(&root, &query));
+                });
+                return Task::perform(
+                    async move {
+                        rx.await
+                            .unwrap_or_else(|_| Err("Búsqueda interrumpida".into()))
+                    },
+                    move |r| Found(generation, r),
+                );
+            }
+            Found(n, result) if n == self.generation && self.panel == Some(Panel::Files) => {
+                match result {
+                    Ok((files, limited)) => {
+                        self.files = files;
+                        self.notice = if limited {
+                            "Resultados parciales".into()
+                        } else {
+                            String::new()
+                        }
+                    }
+                    Err(e) => self.notice = e,
+                }
+            }
+            ThemeData(s) => self.theme_data = s,
+            ApplyTheme => match workspace::apply_custom(&mut self.themes, &self.theme_data) {
+                Ok(()) => {
+                    self.prefs.theme = "user-custom".into();
+                    self.notice = "Vista previa".into();
+                    self.invalidate()
+                }
+                Err(e) => self.notice = e,
+            },
             File(path) => {
+                self.generation += 1;
                 self.notice.clear();
                 if let Err(e) = self.open_file(&path) {
                     self.notice = e.to_string()
@@ -529,9 +635,18 @@ impl App {
             Cursor => self.prefs.cursor = (self.prefs.cursor + 1) % 3,
             Palette(name) => {
                 self.prefs.theme = name;
+                self.theme_data = self.palette().export();
                 self.invalidate()
             }
             SaveSettings => {
+                if self.prefs.theme == "user-custom" {
+                    let value: serde_json::Value =
+                        serde_json::from_str(&self.palette().export()).expect("serialized theme");
+                    if let Err(e) = workspace::save(&profile().join("custom.json"), &value) {
+                        self.notice = e.to_string();
+                        return Task::none();
+                    }
+                }
                 self.notice = match workspace::save(&profile().join("settings.json"), &self.prefs) {
                     Ok(()) => "Ajustes guardados".into(),
                     Err(e) => e.to_string(),
@@ -540,58 +655,67 @@ impl App {
             SaveLayout => {
                 let ws = Workspace {
                     active: self.index,
+                    titles: self.tabs.iter().map(|t| t.title.clone()).collect(),
                     tabs: self.tabs.iter().map(Tab::layout).collect(),
                 };
                 self.notice = if ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
                     "Máximo 32 paneles guardados".into()
                 } else {
-                    match workspace::save(&profile().join("workspace.json"), &ws) {
-                        Ok(()) => "Espacio guardado".into(),
+                    match workspace::save(&workspace::workspace_file(&self.space), &ws) {
+                        Ok(()) => {
+                            self.spaces = workspace::names();
+                            "Espacio guardado".into()
+                        }
                         Err(e) => e.to_string(),
                     }
                 };
             }
-            Restore => match Workspace::read(&profile().join("workspace.json")) {
+            Restore => match Workspace::read(&workspace::workspace_file(&self.space)) {
                 Ok(ws) => {
                     let first = self.tabs.len();
                     let tasks = Task::batch(ws.tabs.iter().map(|l| self.add(l)));
+                    for (tab, title) in self.tabs[first..].iter_mut().zip(ws.titles) {
+                        tab.title = title;
+                    }
                     self.choose(first + ws.active);
                     return tasks;
                 }
                 Err(e) => self.notice = e.to_string(),
             },
+            Title(t) => self.active().title = t.chars().take(32).collect(),
+            MoveTab(direction) => {
+                let next = self
+                    .index
+                    .saturating_add_signed(direction)
+                    .min(self.tabs.len() - 1);
+                self.tabs.swap(self.index, next);
+                self.index = next;
+            }
+            SpaceName(n) if n.len() <= 100 => self.space = n,
+            Connection(i, v) => self.chat.connection[i] = v,
+            SaveConnection => {
+                self.notice = self
+                    .chat
+                    .save_connection()
+                    .map_or_else(|e| e, |_| "Proveedor guardado".into())
+            }
+            Probe => {
+                self.notice = "Probando…".into();
+                return self.chat.probe();
+            }
+            ProbeResult(s) if self.panel == Some(Panel::Provider) => self.notice = s,
             ChatInput(s) => self.chat.input = s,
-            Send => return self.chat.send(),
-            Delta(s) => {
-                if let Some((_, reply)) = self.chat.turns.last_mut() {
-                    reply.push_str(&s)
-                }
+            Send => {
+                let screen = self.tabs[self.index].current();
+                return self.chat.send(screen);
             }
-            Reply(result) => {
-                self.chat.cancel = None;
-                match result {
-                    Ok(Some(usage)) => {
-                        if let Some(n) = usage
-                            .total_tokens
-                            .or_else(|| Some(usage.input_tokens? + usage.output_tokens?))
-                        {
-                            self.chat.tokens = self.chat.tokens.saturating_add(n);
-                            self.chat.measured += 1
-                        }
-                    }
-                    Err(e) => self.chat.error = Some(e),
-                    _ => {}
-                }
-            }
-            Stop => {
-                if let Some(flag) = &self.chat.cancel {
-                    flag.store(true, std::sync::atomic::Ordering::Relaxed)
-                }
-            }
-            ClearChat if self.chat.cancel.is_none() => {
-                self.chat.turns.clear();
-                self.chat.error = None
-            }
+            Agent(event) => self.chat.event(event),
+            Decide(ok) => return self.chat.decide(ok),
+            Retry => return self.chat.retry(),
+            Stop => self.chat.stop(),
+            ToggleTools if !self.chat.busy => self.chat.reset(!self.chat.tools),
+            ClearChat if !self.chat.busy => self.chat.reset(self.chat.tools),
+            ClearUsage => self.chat.clear_usage(),
             Keyboard(keyboard::Event::KeyPressed {
                 key,
                 modifiers,
@@ -629,6 +753,7 @@ impl App {
                 }
                 let bytes = terminal::encode(key.as_ref(), modifiers, text.as_deref());
                 self.blink = true;
+                self.blinks_left = 6;
                 if !bytes.is_empty()
                     && let Some(s) = self.active().panes.get_mut(id)
                 {
@@ -655,6 +780,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_tabs_move_with_their_terminals() {
+        let mut app = App::empty();
+        app.tabs = (1..=2)
+            .map(|id| Tab::new(id, &Layout::initial(true)))
+            .collect();
+        let _ = app.update(Message::Title("Artisan".into()));
+        let _ = app.update(Message::MoveTab(1));
+        assert_eq!(app.tab().id, 1);
+        assert_eq!(app.index, 1);
+        assert_eq!(app.tab().name(), "Artisan");
+        assert_eq!(
+            workspace::workspace_file("../../secret").parent(),
+            Some(profile().join("spaces").as_path())
+        );
+    }
     #[test]
     fn late_output_cannot_leak_into_a_sibling_tab() {
         let mut app = App::empty();
@@ -684,4 +825,16 @@ mod tests {
         assert_eq!(app.panel, Some(Panel::Files));
         assert_eq!(app.document.unwrap().content.text(), "z");
     }
+}
+#[test]
+fn cursor_parks_visible_until_the_next_input() {
+    let mut app = App::empty();
+    app.blinks_left = 6;
+    for tick in 1..=6 {
+        let _ = app.update(Message::Blink);
+        assert_eq!(app.blink, tick % 2 == 0);
+    }
+    assert_eq!(app.blinks_left, 0);
+    let _ = app.update(Message::Blink);
+    assert!(app.blink);
 }

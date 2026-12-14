@@ -1,4 +1,4 @@
-# Weft nativo 0.2.0-alpha.1
+# Weft nativo 0.2.0-alpha.2
 
 Aplicación experimental en Rust, Iced y WGPU con el motor de terminal de Weft.
 Se ejecuta en paralelo al escritorio Tauri. No sustituye el paquete instalado
@@ -41,7 +41,11 @@ tamaño, cursor, densidad y opacidad. La versión nativa guarda sus preferencias
 y una distribución en `iced/settings.json` e `iced/workspace.json` dentro de
 `WEFT_DATA_DIR` o del directorio de datos habitual de Weft. Al restaurar,
 se añaden pestañas con procesos nuevos, directorios, divisiones y foco.
-El historial y los procesos anteriores no se recuperan.
+El historial y los procesos anteriores no se recuperan. El menú de tres puntos
+permite nombrar y mover pestañas, además de guardar varios espacios con
+nombre en `iced/spaces`. Ajustes permite copiar, editar e importar la paleta
+en JSON. Guarda una paleta personalizada en `iced/custom.json`.
+El cursor deja de parpadear después de seis intervalos sin interacción.
 
 Cambios locales consulta Git al abrirse y muestra hasta 300 entradas.
 Panel derecho permite copiar comandos de los bloques del shell y explorar
@@ -51,12 +55,30 @@ contenido en disco y reemplaza el archivo mediante un temporal. Conserva
 permisos básicos. Evitar archivos con enlaces físicos o metadatos especiales.
 Ocultar el panel conserva el borrador. Descartar lo elimina.
 
-El asistente admite conversación con proveedores compatibles con OpenAI
-configurados en `agent`, con modelo definido. El envío transmite la conversación
-al proveedor elegido. Se puede usar `WEFT_API_KEY` con HTTPS u
-`OPENAI_API_KEY` para la API de OpenAI. No ejecuta herramientas. El contador
-muestra los tokens informados durante la sesión. Faltan el historial de costes
-y el flujo de aprobación de herramientas del escritorio principal.
+La búsqueda de archivos recorre hasta 20.000 entradas y presenta hasta
+100 resultados. Se inicia al pulsar Intro en el panel de archivos.
+
+## Asistente
+
+En Ajustes se puede guardar el proveedor de IA y comprobar la conexión.
+Guardar actualiza la configuración compartida con el escritorio principal.
+La clave del formulario se mantiene en memoria durante la sesión. También
+se admiten las variables de entorno del proveedor configurado.
+
+Por defecto se envían al proveedor los mensajes de chat. Activar herramientas
+inicia otra conversación y permite que el proveedor solicite archivos del
+proyecto, estado de Git, comandos recientes y texto de la terminal. Habilitar
+esta opción solo con proyectos y proveedores de confianza. Las órdenes
+propuestas requieren aprobación y se envían al panel de origen. El historial
+local registra uso, estado, latencia y estimación de coste cuando hay tarifa.
+No comparte la base de datos con Tauri.
+
+## Diferencias con el escritorio principal
+
+Esta versión de Linux conserva su propio perfil de espacios y abre procesos
+nuevos al restaurarlos. La interfaz está en español. Los controles de
+personalización, el orden de las pestañas y los informes de consumo difieren
+de los de Tauri. Para los demás sistemas se distribuye el escritorio Tauri.
 
 ## Comprobaciones
 
@@ -72,15 +94,10 @@ python3 measure.py
 La medición requiere un escritorio Linux y usa un perfil temporal con tres
 PTY. Lee la memoria proporcional del proceso nativo en /proc. Cada fase
 muestra la mediana de 30 muestras separadas por 200 ms y el tiempo de CPU
-en reposo durante ese intervalo. Una ejecución local en Wayland dio estos
-resultados.
-
-| Fase | PSS mediana | CPU en reposo |
-| --- | ---: | ---: |
-| Tres paneles al inicio | 120,0 MiB | 2,43 % |
-| Tras 20.000 líneas por panel | 142,2 MiB | 0,65 % |
-
-La medición excluye los procesos hijos y no cuantifica la memoria de vídeo
-dedicada. Es una carga sintética y no establece un máximo para proyectos
-reales. La captura de ejemplo usa salida simulada. Falta validar otros
-sistemas operativos y comparar ambas interfaces con el mismo proyecto real.
+en reposo durante ese intervalo. Para medir un proyecto local con dependencias instaladas se puede ejecutar
+`python3 measure_project.py /ruta/al/proyecto`. Requiere PHP, npm, Python con
+pidfd y espacio para copiar el proyecto. Ejecuta Artisan y el script dev de
+npm en una copia temporal sin .env, en puertos de bucle local. Usar solo
+proyectos de confianza. La copia conserva enlaces simbólicos. La prueba
+comprueba ambos puertos, mide PSS durante diez segundos y cierra los procesos
+de prueba. No hace peticiones de negocio ni mide el uso de la GPU.

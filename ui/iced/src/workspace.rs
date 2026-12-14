@@ -135,38 +135,82 @@ impl PartialEq for Palette {
         self.name == other.name
     }
 }
-pub fn catalog() -> Vec<Palette> {
-    #[derive(Deserialize)]
-    struct Raw {
-        name: String,
-        label: String,
-        surface: String,
-        panel: String,
-        text: String,
-        muted: String,
-        accent: String,
-        ansi: [String; 16],
-    }
-    let color = |s: &str| {
-        let [_, r, g, b] = u32::from_str_radix(s.trim_start_matches('#'), 16)
-            .expect("valid shared theme color")
-            .to_be_bytes();
-        Color::from_rgb8(r, g, b)
-    };
-    serde_json::from_str::<Vec<Raw>>(include_str!("../../src/lib/themes.json"))
-        .expect("shared theme catalog")
-        .into_iter()
-        .map(|t| Palette {
-            name: t.name,
-            label: t.label,
-            base: color(&t.surface),
-            panel: color(&t.panel),
-            fg: color(&t.text),
-            muted: color(&t.muted),
-            accent: color(&t.accent),
-            ansi: t.ansi.map(|v| color(&v)),
+
+#[derive(Serialize, Deserialize)]
+pub struct Custom {
+    name: String,
+    label: String,
+    surface: String,
+    panel: String,
+    text: String,
+    muted: String,
+    accent: String,
+    ansi: [String; 16],
+}
+impl Custom {
+    fn palette(self) -> Result<Palette, String> {
+        let raw = self;
+        let color = |v: &str| {
+            weft_config::Theme::rgb(v)
+                .map(|(r, g, b)| Color::from_rgb8(r, g, b))
+                .ok_or_else(|| format!("Color no válido: {v}"))
+        };
+        let mut ansi = [Color::BLACK; 16];
+        for (out, v) in ansi.iter_mut().zip(raw.ansi) {
+            *out = color(&v)?;
+        }
+        Ok(Palette {
+            name: raw.name,
+            label: raw.label,
+            base: color(&raw.surface)?,
+            panel: color(&raw.panel)?,
+            fg: color(&raw.text)?,
+            muted: color(&raw.muted)?,
+            accent: color(&raw.accent)?,
+            ansi,
         })
-        .collect()
+    }
+}
+impl Palette {
+    pub fn export(&self) -> String {
+        let hex = |c: Color| {
+            let [r, g, b, _] = c.into_rgba8();
+            format!("#{r:02x}{g:02x}{b:02x}")
+        };
+        serde_json::to_string(&Custom {
+            name: self.name.clone(),
+            label: self.label.clone(),
+            surface: hex(self.base),
+            panel: hex(self.panel),
+            text: hex(self.fg),
+            muted: hex(self.muted),
+            accent: hex(self.accent),
+            ansi: self.ansi.map(hex),
+        })
+        .expect("serializable theme")
+    }
+}
+pub fn apply_custom(themes: &mut Vec<Palette>, value: &str) -> Result<(), String> {
+    let mut custom = serde_json::from_str::<Custom>(value)
+        .map_err(|e| e.to_string())?
+        .palette()?;
+    custom.name = "user-custom".into();
+    custom.label = "Personalizado".into();
+    themes.retain(|p| p.name != "user-custom");
+    themes.push(custom);
+    Ok(())
+}
+pub fn catalog() -> Vec<Palette> {
+    let mut themes: Vec<_> =
+        serde_json::from_str::<Vec<Custom>>(include_str!("../../src/lib/themes.json"))
+            .expect("shared theme catalog")
+            .into_iter()
+            .map(|v| v.palette().expect("shared palette"))
+            .collect();
+    if let Ok(value) = fs::read_to_string(profile().join("custom.json")) {
+        let _ = apply_custom(&mut themes, &value);
+    }
+    themes
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -247,6 +291,7 @@ impl Layout {
     }
 }
 pub struct Tab {
+    pub title: String,
     pub id: u64,
     pub panes: pane_grid::State<Screen>,
     pub active: Pane,
@@ -260,7 +305,12 @@ impl Tab {
             .or_else(|| panes.iter().next())
             .expect("a layout has a pane")
             .0;
-        Self { id, panes, active }
+        Self {
+            id,
+            panes,
+            active,
+            title: String::new(),
+        }
     }
     pub fn current(&self) -> &Screen {
         self.panes
@@ -268,6 +318,9 @@ impl Tab {
             .expect("focus tracks an open pane")
     }
     pub fn name(&self) -> String {
+        if !self.title.is_empty() {
+            return self.title.clone();
+        }
         Path::new(&self.current().directory)
             .file_name()
             .and_then(|v| v.to_str())
@@ -298,6 +351,8 @@ impl Tab {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default)]
+    pub titles: Vec<String>,
     pub tabs: Vec<Layout>,
     pub active: usize,
 }
@@ -311,9 +366,53 @@ impl Workspace {
         Ok(ws)
     }
 }
+pub fn workspace_file(name: &str) -> PathBuf {
+    let name = name.trim();
+    if name.is_empty() {
+        return profile().join("workspace.json");
+    }
+    let file: String = name.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    profile().join("spaces").join(format!("{file}.json"))
+}
+pub fn names() -> Vec<String> {
+    let mut names = vec![];
+    if let Ok(entries) = profile().join("spaces").read_dir() {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|v| v != "json") {
+                continue;
+            }
+            if let Some(stem) = path.file_stem().and_then(|v| v.to_str())
+                && stem.is_ascii()
+                && stem.len() <= 200
+                && stem.len() % 2 == 0
+            {
+                let bytes = (0..stem.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&stem[i..i + 2], 16))
+                    .collect::<Result<Vec<_>, _>>();
+                if let Ok(bytes) = bytes
+                    && let Ok(name) = String::from_utf8(bytes)
+                {
+                    names.push(name)
+                }
+            }
+        }
+    }
+    names.sort();
+    names
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_theme_preserves_ansi_and_rejects_invalid_edits() {
+        let mut themes = catalog();
+        let first = themes[0].export();
+        apply_custom(&mut themes, &first).unwrap();
+        assert_eq!(themes.last().unwrap().ansi, themes[0].ansi);
+        assert!(apply_custom(&mut themes, &first.replace("#", "invalid")).is_err());
+    }
     #[test]
     fn palettes_match_indigo() {
         let list = catalog();

@@ -1,170 +1,319 @@
-use crate::{Message, workspace};
-use iced::{
-    Task,
-    futures::{SinkExt, channel::mpsc},
-};
-use std::{
-    io::{BufRead, BufReader, Read},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
-use weft_agent::{Conversation, Event, Provider, Request, Role, StreamParser, TokenUsage};
+use crate::{Message as Ui, terminal::Screen, workspace};
+use iced::{Task, futures::channel::mpsc};
+fn spawn_worker(work: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(work);
+}
+include!("../../shared/agent.rs");
+
 #[derive(Default)]
 pub struct Chat {
     pub input: String,
+    pub connection: [String; 4],
     pub turns: Vec<(String, String)>,
-    pub cancel: Option<Arc<AtomicBool>>,
     pub error: Option<String>,
-    pub requests: usize,
-    pub tokens: u64,
-    pub measured: usize,
+    pub busy: bool,
+    pub confirm_clear: bool,
+    pub tools: bool,
+    pub pending: Option<(String, String)>,
+    pub records: Vec<UsageRecord>,
+    pub monthly: u64,
+    agent: Option<DesktopAgent>,
+    id: Option<u64>,
 }
 impl Chat {
     pub fn provider() -> Result<Provider, String> {
-        let cfg = weft_config::Config::load(workspace::config())
-            .map_err(|e| e.to_string())?
-            .agent;
-        let name = cfg.provider.as_deref().unwrap_or("openai");
-        let model = cfg
-            .model
-            .filter(|v| !v.is_empty())
-            .ok_or("Configura agent.model en config.toml")?;
-        if !weft_agent::ProviderKind::from_name(name).speaks_openai() {
-            return Err("Se necesita un proveedor compatible con OpenAI".into());
-        }
-        Ok(Provider::for_name(name, model, cfg.base_url))
+        turn_provider(
+            &Config::load(workspace::config())
+                .map_err(|e| e.to_string())?
+                .agent,
+        )
     }
-    pub fn send(&mut self) -> Task<Message> {
-        if self.input.trim().is_empty() || self.cancel.is_some() {
+    fn init(&mut self) -> Result<&DesktopAgent, String> {
+        if self.agent.is_none() {
+            let store = Arc::new(Mutex::new(
+                weft_store::Store::open(workspace::profile()).map_err(|e| e.to_string())?,
+            ));
+            prune_usage(&store, &workspace::config());
+            self.agent = Some(DesktopAgent::new(
+                store,
+                Arc::new(SettingsPath(workspace::config())),
+                Arc::default(),
+            ));
+        }
+        self.agent.as_ref().ok_or("Agente no disponible".into())
+    }
+    pub fn refresh(&mut self) {
+        self.confirm_clear = false;
+        match self.init().and_then(DesktopAgent::usage) {
+            Ok(rows) => {
+                let month = month_start(&today_date()).unwrap_or_default();
+                self.monthly = rows
+                    .iter()
+                    .filter(|r| r.at >= month)
+                    .filter_map(|r| r.cost_micro_usd)
+                    .fold(0, u64::saturating_add);
+                self.records = rows;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+    pub fn clear_usage(&mut self) {
+        if !self.confirm_clear {
+            self.confirm_clear = true;
+            return;
+        }
+        self.confirm_clear = false;
+        if let Err(e) = self.init().and_then(DesktopAgent::clear_usage) {
+            self.error = Some(e)
+        }
+        self.refresh()
+    }
+    pub fn reset(&mut self, tools: bool) {
+        self.tools = tools;
+        self.turns.clear();
+        self.pending = None;
+        self.id = None;
+        self.error = None;
+        if let Some(a) = &self.agent
+            && let Ok(mut turns) = a.turns.lock()
+        {
+            turns.clear()
+        }
+    }
+    fn start(&mut self, op: impl FnOnce(&DesktopAgent, Emitter) -> Result<(), String>) -> Task<Ui> {
+        if self.busy {
             return Task::none();
         }
-        let provider = match Self::provider() {
-            Ok(p) => p,
+        let (tx, rx) = mpsc::channel(32);
+        let emitter: Emitter = Arc::new(move |_, e| {
+            use iced::futures::SinkExt;
+            let _ = pollster::block_on(tx.clone().send(Ui::Agent(e)));
+        });
+        match self.init().and_then(|a| op(a, emitter)) {
             Err(e) => {
                 self.error = Some(e);
-                return Task::none();
+                Task::none()
             }
-        };
-        if self.input.len() > 32768 {
-            self.error = Some("El mensaje supera los 32 KiB".into());
+            Ok(()) => {
+                self.busy = true;
+                self.error = None;
+                self.pending = None;
+                Task::stream(rx)
+            }
+        }
+    }
+    pub fn send(&mut self, screen: &Screen) -> Task<Ui> {
+        if self.busy || self.pending.is_some() || self.input.trim().is_empty() {
             return Task::none();
         }
-        let mut history = Conversation::new(
-            "You are Weft's terminal assistant. Provide explanations only. You cannot run commands.",
-            25,
-        );
-        for (question, reply) in self.turns.iter().filter(|(_, r)| !r.is_empty()) {
-            history.push(Role::User, question);
-            history.push(Role::Assistant, reply);
-        }
-        history.push(Role::User, &self.input);
-        let req = match Request::new(provider, history) {
-            Ok(req) => req,
-            Err(e) => {
-                self.error = Some(e.to_string());
-                return Task::none();
-            }
-        };
-        let (mut sender, rx) = mpsc::channel(32);
-        let stop = Arc::new(AtomicBool::new(false));
-        self.cancel = Some(stop.clone());
-        self.error = None;
-        self.turns
-            .push((std::mem::take(&mut self.input), String::new()));
-        self.requests += 1;
-        std::thread::spawn(move || {
-            let result = stream(req, &stop, |s| {
-                pollster::block_on(sender.send(Message::Delta(s))).is_ok()
-            });
-            let _ = pollster::block_on(sender.send(Message::Reply(result)));
+        let prompt = self.input.clone();
+        let tools = self.tools;
+        let id = self.id;
+        let result = self.init().and_then(|a| {
+            let project = tools.then(|| screen.directory.clone());
+            let recent = if tools {
+                screen
+                    .term
+                    .blocks
+                    .iter()
+                    .rev()
+                    .take(100)
+                    .map(|b| b.command.clone())
+                    .collect()
+            } else {
+                vec![]
+            };
+            let view = if tools {
+                screen.copy_text()
+            } else {
+                String::new()
+            };
+            let id = a.prompt(id, prompt.clone(), project, Some(1), recent, view)?;
+            a.turn(id)?
+                .context
+                .lock()
+                .map_err(|_| "Contexto no disponible")?
+                .tools_disabled = !tools;
+            *a.sessions.0.lock().map_err(|_| "Terminal no disponible")? =
+                screen.input.as_ref().map(Arc::downgrade);
+            Ok(id)
         });
-        Task::stream(rx)
-    }
-}
-fn stream(
-    request: Request,
-    stop: &AtomicBool,
-    send: impl FnMut(String) -> bool,
-) -> Result<Option<TokenUsage>, String> {
-    let url = request.endpoint();
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(90)))
-            .max_redirects(0)
-            .build(),
-    );
-    let mut http = agent
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .header("Accept", "text/event-stream");
-    let key = std::env::var("WEFT_API_KEY").ok().or_else(|| {
-        url.starts_with("https://api.openai.com/")
-            .then(|| std::env::var("OPENAI_API_KEY").ok())
-            .flatten()
-    });
-    if let Some(key) = key.filter(|v| !v.is_empty()) {
-        if !url.starts_with("https://") {
-            return Err("Se requiere HTTPS para enviar una clave".into());
-        }
-        http = http.header("Authorization", format!("Bearer {key}"));
-    }
-    let mut body: serde_json::Value =
-        serde_json::from_str(&request.body_with_usage()).map_err(|e| e.to_string())?;
-    if let Some(object) = body.as_object_mut() {
-        object.remove("tools");
-    }
-    let mut response = http.send(body.to_string()).map_err(|e| e.to_string())?;
-    parse(response.body_mut().as_reader(), stop, send)
-}
-fn parse(
-    reader: impl Read,
-    stop: &AtomicBool,
-    mut send: impl FnMut(String) -> bool,
-) -> Result<Option<TokenUsage>, String> {
-    let mut parser = StreamParser::new();
-    let mut data = BufReader::new(reader.take(4 * 1024 * 1024));
-    let mut line = String::new();
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            return Err("Respuesta cancelada".into());
-        }
-        line.clear();
-        if data.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-            return Err("El proveedor cerró la respuesta antes de terminar".into());
-        }
-        for event in parser.push(&line).map_err(|e| e.to_string())? {
-            match event {
-                Event::Text(s) => {
-                    if !send(s) {
-                        return Err("Sesión cerrada".into());
-                    }
-                }
-                Event::Done => return Ok(parser.usage()),
-                Event::ToolCall(_) => {
-                    return Err("Las herramientas están desactivadas en el chat nativo".into());
-                }
+        match result {
+            Err(e) => {
+                self.error = Some(e);
+                Task::none()
+            }
+            Ok(id) => {
+                self.id = Some(id);
+                self.input.clear();
+                self.turns.push((prompt, String::new()));
+                self.start(|a, e| a.spawn(e).map(|_| ()))
             }
         }
+    }
+    pub fn decide(&mut self, ok: bool) -> Task<Ui> {
+        let Some(id) = self.id else {
+            return Task::none();
+        };
+        let Some((command, _)) = &self.pending else {
+            return Task::none();
+        };
+        if ok && (!self.tools || command.chars().any(char::is_control)) {
+            self.error = Some("Orden con caracteres de control o herramientas desactivadas".into());
+            return Task::none();
+        }
+        self.start(move |a, e| a.decide(e, id, ok))
+    }
+    pub fn retry(&mut self) -> Task<Ui> {
+        if let Some(id) = self.id
+            && self.pending.is_none()
+        {
+            self.start(move |a, e| a.retry(e, id))
+        } else {
+            Task::none()
+        }
+    }
+    pub fn stop(&mut self) {
+        if let (Some(a), Some(id)) = (&self.agent, self.id) {
+            let _ = a.cancel(id);
+        }
+    }
+    pub fn event(&mut self, event: AgentEvent) {
+        match event {
+            AgentEvent::Text { text } => {
+                if let Some((_, r)) = self.turns.last_mut() {
+                    r.push_str(&text)
+                }
+            }
+            AgentEvent::Tool { name, output } => {
+                if let Some((_, r)) = self.turns.last_mut() {
+                    r.push_str(&format!("\n{name}\n{output}\n"))
+                }
+            }
+            AgentEvent::Proposal { command, reason } => {
+                self.busy = false;
+                self.pending = Some((command, reason))
+            }
+            AgentEvent::Failed { message } => {
+                self.busy = false;
+                self.error = Some(message)
+            }
+            AgentEvent::Done => self.busy = false,
+            _ => {}
+        }
+    }
+}
+impl Chat {
+    pub fn load_connection(&mut self) {
+        if let Ok(cfg) = Config::load(workspace::config()) {
+            self.connection = [
+                cfg.agent.provider.unwrap_or_else(|| "openai".into()),
+                cfg.agent.model.unwrap_or_default(),
+                cfg.agent.base_url.unwrap_or_default(),
+                String::new(),
+            ];
+        }
+    }
+    pub fn save_connection(&mut self) -> Result<(), String> {
+        if self.busy || self.pending.is_some() {
+            return Err("Termina el turno antes de cambiar de proveedor".into());
+        }
+        let [provider, model, base_url, key] = self.connection.clone();
+        if !key.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("Clave no válida".into());
+        }
+        let path = workspace::config();
+        let mut cfg = Config::load(&path).map_err(|e| e.to_string())?;
+        let server = AgentConnection {
+            provider,
+            model,
+            base_url,
+        }
+        .apply(&mut cfg.agent)?;
+        let agent = self.init()?;
+        {
+            let mut keys = agent.keys.lock().map_err(|_| "Claves no disponibles")?;
+            cfg.save(&path).map_err(|e| e.to_string())?;
+            if !key.is_empty() {
+                keys.insert(server.base_url, key);
+            } else {
+                keys.remove(&server.base_url);
+            }
+        }
+        self.connection[3].clear();
+        self.reset(false);
+        Ok(())
+    }
+    pub fn probe(&mut self) -> Task<Ui> {
+        let result = self.init().and_then(|agent| {
+            let config = agent.load_config()?;
+            let provider = turn_provider(&config.agent)?;
+            let key = api_key(&agent.keys, &provider);
+            Ok((provider, key, config.agent.ca_file))
+        });
+        let (tx, rx) = iced::futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(
+                result
+                    .and_then(|(p, k, ca)| probe_models(&p, k.as_deref(), ca.as_deref()))
+                    .unwrap_or_else(|e| e),
+            );
+        });
+        Task::perform(
+            async move { rx.await.unwrap_or_else(|_| "Prueba interrumpida".into()) },
+            Ui::ProbeResult,
+        )
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn stream_tracks_text_usage_and_cancellation() {
-        let input=b"data: {\"choices\":[{\"delta\":{\"content\":\"hola\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":7}}\n\ndata: [DONE]\n\n";
-        let mut reply = String::new();
-        let usage = parse(&input[..], &AtomicBool::new(false), |s| {
-            reply.push_str(&s);
-            true
-        })
-        .unwrap()
-        .unwrap();
-        assert_eq!(reply, "hola");
-        assert_eq!(usage.total_tokens, Some(7));
-        assert!(parse(&input[..], &AtomicBool::new(true), |_| true).is_err());
+    fn chat_only_cannot_read_or_propose() {
+        let turn = Arc::new(Turn {
+            id: 1,
+            messages: Mutex::default(),
+            cancel: false.into(),
+            active: true.into(),
+            context: Mutex::new(TurnContext {
+                tools_disabled: true,
+                scrollback: "private".into(),
+                ..Default::default()
+            }),
+        });
+        let emit: Emitter = Arc::new(|_, _| panic!("unexpected event"));
+        for name in ["scrollback", "propose_command", "read_file"] {
+            let call = ToolCall {
+                id: "1".into(),
+                name: name.into(),
+                arguments: "{}".into(),
+            };
+            assert_eq!(
+                panel_call(&turn, &call, &emit).unwrap().as_deref(),
+                Some("Tools disabled")
+            );
+        }
+    }
+    #[test]
+    fn proposals_stop_before_execution_and_closed_panes_are_not_retained() {
+        let mut chat = Chat {
+            busy: true,
+            tools: true,
+            ..Default::default()
+        };
+        chat.event(AgentEvent::Proposal {
+            command: "pwd".into(),
+            reason: "location".into(),
+        });
+        assert!(chat.pending.is_some() && !chat.busy);
+        let sessions = DesktopSessions::default();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let owner = Arc::new(tx);
+        *sessions.0.lock().unwrap() = Some(Arc::downgrade(&owner));
+        assert!(rx.try_recv().is_err());
+        sessions.input(1, "pwd\r").unwrap();
+        assert_eq!(rx.recv().unwrap(), b"pwd\r");
+        drop(owner);
+        assert!(sessions.input(1, "pwd\r").is_err());
     }
 }

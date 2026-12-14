@@ -344,6 +344,7 @@ impl App {
         let muted = p.muted;
         let accent = p.accent;
         let title = match panel {
+            Panel::Provider => "Proveedor de IA",
             Panel::Settings => "Ajustes",
             Panel::History => "Bloques",
             Panel::Assistant => "Asistente",
@@ -380,6 +381,26 @@ impl App {
                     ));
             }
             Panel::Menu => {
+                list = list
+                    .push(
+                        text_input("Nombre de pestaña", &self.tab().title)
+                            .on_input(Title)
+                            .padding(7),
+                    )
+                    .push(row![
+                        control(icon!("panel-left"), "Anterior", fg, MoveTab(-1)),
+                        control(icon!("panel-right"), "Siguiente", fg, MoveTab(1))
+                    ])
+                    .push(
+                        text_input("Espacio predeterminado", &self.space)
+                            .on_input(SpaceName)
+                            .padding(7),
+                    );
+                if !self.spaces.is_empty() {
+                    list = list.push(
+                        pick_list(self.spaces.as_slice(), Some(&self.space), SpaceName).width(Fill),
+                    );
+                }
                 for (ic, name, msg) in [
                     (icon!("plus"), "Nueva pestaña", New),
                     (icon!("rotate-ccw"), "Reabrir pestaña", Reopen),
@@ -396,7 +417,32 @@ impl App {
                 }
                 list=list.push(label("Se guardan directorios, pestañas y divisiones. Al abrir se crean shells nuevos.",muted,12));
             }
+            Panel::Provider => {
+                for (index, label_text) in [
+                    "Proveedor",
+                    "Modelo",
+                    "URL base opcional",
+                    "Clave de sesión",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    list = list.push(label(*label_text, muted, 12)).push(
+                        text_input("", &self.chat.connection[index])
+                            .secure(index == 3)
+                            .padding(7)
+                            .on_input(move |v| Connection(index, v)),
+                    );
+                }
+                list=list.push(label("Guardar cambia la configuración compartida y reinicia el chat. Una clave vacía quita la clave de sesión para esa URL.",muted,12)).push(control(icon!("check"),"Guardar proveedor",accent,SaveConnection)).push(control(icon!("hexagon"),"Probar configuración guardada",fg,Probe));
+            }
             Panel::Settings => {
+                list = list.push(control(
+                    icon!("sparkles"),
+                    "Proveedor de IA",
+                    accent,
+                    Open(Panel::Provider),
+                ));
                 list = list
                     .push(label("Tipografía", muted, 13))
                     .push(
@@ -422,6 +468,21 @@ impl App {
                         Density,
                     ))
                     .push(label("Tema de terminal", muted, 13))
+                    .push(
+                        text_input("Tema JSON", &self.theme_data)
+                            .on_input(ThemeData)
+                            .padding(6)
+                            .size(12),
+                    )
+                    .push(row![
+                        control(
+                            icon!("clipboard"),
+                            "Copiar tema",
+                            fg,
+                            CopyString(p.export())
+                        ),
+                        control(icon!("check"), "Aplicar JSON", accent, ApplyTheme)
+                    ])
                     .push(
                         pick_list(self.themes.as_slice(), Some(p), |t: Colors| Palette(t.name))
                             .width(Fill)
@@ -560,8 +621,17 @@ impl App {
                                 .on_action(EditFile),
                         )
                 } else {
+                    list = list.push(
+                        text_input("Buscar archivos y pulsar Intro", &self.file_query)
+                            .padding(8)
+                            .on_input(FileQuery)
+                            .on_submit(FindFiles),
+                    );
                     for path in &self.files {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                        let name = path
+                            .strip_prefix(&self.file_root)
+                            .unwrap_or(path)
+                            .to_string_lossy();
                         list = list.push(control(
                             if path.is_dir() {
                                 icon!("folder")
@@ -616,6 +686,12 @@ impl App {
                 }
             }
             Panel::Assistant => {
+                list = list.push(control(
+                    icon!("settings"),
+                    "Proveedor de IA",
+                    accent,
+                    Open(Panel::Provider),
+                ));
                 let ready = crate::chat::Chat::provider();
                 match ready {
                     Ok(provider) => {
@@ -633,11 +709,8 @@ impl App {
                         ))
                     }
                 };
-                list = list.push(label(
-                    "Solo se envían los mensajes del chat. Sin acceso al shell ni a tus archivos.",
-                    muted,
-                    12,
-                ));
+                list=list.push(control(icon!("folder"),if self.chat.tools{"Desactivar herramientas"}else{"Activar herramientas"},accent,ToggleTools))
+.push(label(if self.chat.tools{"Las herramientas pueden compartir archivos, comandos y salida con el proveedor. Cada orden requiere aprobación."}else{"Solo chat. Cambiar de modo inicia otra conversación."},muted,12));
                 for (q, a) in &self.chat.turns {
                     list = list
                         .push(label(q, accent, 14))
@@ -655,9 +728,20 @@ impl App {
                         .on_input(ChatInput)
                         .on_submit(Send),
                 );
-                if self.chat.cancel.is_some() {
+                if let Some((command, reason)) = &self.chat.pending {
+                    foot = foot
+                        .push(label(reason, muted, 12))
+                        .push(label(command, fg, 14).font(Font::MONOSPACE))
+                        .push(row![
+                            control(icon!("x"), "Rechazar", fg, Decide(false)),
+                            control(icon!("check"), "Ejecutar", accent, Decide(true))
+                        ])
+                } else if self.chat.busy {
                     foot = foot.push(control(icon!("x"), "Cancelar", fg, Stop))
                 } else {
+                    if self.chat.error.is_some() && !self.chat.turns.is_empty() {
+                        foot = foot.push(control(icon!("rotate-ccw"), "Reintentar", accent, Retry))
+                    }
                     foot = foot.push(row![
                         control(icon!("plus"), "Nuevo chat", muted, ClearChat),
                         space().width(Fill),
@@ -667,17 +751,57 @@ impl App {
             }
             Panel::Usage => {
                 list = list
-                    .push(label("En esta ejecución", muted, 12))
-                    .push(label(format!("{} solicitudes", self.chat.requests), fg, 19))
-                    .push(label(format!("{} tokens", self.chat.tokens), accent, 24))
                     .push(label(
-                        format!(
-                            "{} respuestas con uso informado por el proveedor.",
-                            self.chat.measured
-                        ),
-                        muted,
-                        13,
+                        format!("{} solicitudes registradas", self.chat.records.len()),
+                        fg,
+                        15,
                     ))
+                    .push(label(
+                        format!("Este mes · USD {:.5}", self.chat.monthly as f64 / 1e6),
+                        accent,
+                        21,
+                    ))
+                    .push(label(
+                        "Estimación solo para modelos con tarifa. Hasta 5.000 registros.",
+                        muted,
+                        12,
+                    ));
+                if let Some(e) = &self.chat.error {
+                    list = list.push(label(e, accent, 12))
+                }
+                for record in self.chat.records.iter().take(100) {
+                    list = list
+                        .push(line(fg))
+                        .push(label(
+                            format!("{} · {}", record.model, record.status),
+                            fg,
+                            14,
+                        ))
+                        .push(label(
+                            format!(
+                                "{} entrada · {} salida · {} ms",
+                                record
+                                    .input_tokens
+                                    .map_or("—".to_owned(), |x| x.to_string()),
+                                record
+                                    .output_tokens
+                                    .map_or("—".to_owned(), |x| x.to_string()),
+                                record.latency_ms
+                            ),
+                            muted,
+                            12,
+                        ));
+                }
+                foot = foot.push(control(
+                    icon!("x"),
+                    if self.chat.confirm_clear {
+                        "Confirmar borrado"
+                    } else {
+                        "Borrar historial de consumo"
+                    },
+                    muted,
+                    ClearUsage,
+                ));
             }
         }
         if !self.notice.is_empty() {
