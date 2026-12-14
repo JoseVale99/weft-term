@@ -361,7 +361,9 @@ impl App {
                     write!(file, "P6\n{} {}\n255\n", shot.size.width, shot.size.height)?;
                     let rgb: Vec<_> = shot
                         .rgba
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .flat_map(|p| p[..3].iter().copied())
                         .collect();
                     file.write_all(&rgb)

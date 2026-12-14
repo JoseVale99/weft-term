@@ -421,6 +421,34 @@ mod platform {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn software_rendering(renderer: Option<&str>) -> bool {
+    renderer == Some("software")
+}
+
+#[cfg(target_os = "linux")]
+pub fn configure_rendering(window: &WebviewWindow) -> tauri::Result<()> {
+    use webkit2gtk::{
+        CacheModel, HardwareAccelerationPolicy, SettingsExt, WebContextExt, WebViewExt,
+    };
+    let software = software_rendering(std::env::var("WEFT_RENDERER").ok().as_deref());
+    window.with_webview(move |view| {
+        let webview = view.inner();
+        // The desktop contains a single local document, with no back/forward cache.
+        if let Some(context) = webview.context() {
+            context.set_cache_model(CacheModel::DocumentViewer);
+        }
+        if software && let Some(settings) = webview.settings() {
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        }
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn configure_rendering(_: &WebviewWindow) -> tauri::Result<()> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,34 +511,6 @@ mod tests {
             (10.0, 20.0, 1440.0, 900.0)
         );
     }
-}
-
-#[cfg(target_os = "linux")]
-fn software_rendering(renderer: Option<&str>) -> bool {
-    renderer == Some("software")
-}
-
-#[cfg(target_os = "linux")]
-pub fn configure_rendering(window: &WebviewWindow) -> tauri::Result<()> {
-    use webkit2gtk::{
-        CacheModel, HardwareAccelerationPolicy, SettingsExt, WebContextExt, WebViewExt,
-    };
-    let software = software_rendering(std::env::var("WEFT_RENDERER").ok().as_deref());
-    window.with_webview(move |view| {
-        let webview = view.inner();
-        // The desktop contains a single local document, with no back/forward cache.
-        if let Some(context) = webview.context() {
-            context.set_cache_model(CacheModel::DocumentViewer);
-        }
-        if software && let Some(settings) = webview.settings() {
-            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-        }
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn configure_rendering(_: &WebviewWindow) -> tauri::Result<()> {
-    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux"))]
