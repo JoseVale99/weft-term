@@ -1,8 +1,8 @@
 # Weft nativo 0.2.0-alpha.3
 
 Aplicación experimental en Rust, Iced y WGPU con el motor de terminal de Weft.
-Se ejecuta en paralelo al escritorio Tauri. No sustituye el paquete instalado
-ni abre la base de datos de sesiones de Tauri.
+Es el único escritorio de esta rama. Se puede ejecutar junto a la versión 0.1.5
+sin sustituir el paquete instalado ni abrir su base de datos de sesiones.
 
 ## Ejecución
 
@@ -36,16 +36,18 @@ Usarla solo en sesiones sin datos privados.
 | Acción | Control |
 | --- | --- |
 | Cambiar el foco o ajustar paneles | Clic en el panel o arrastrar el separador |
-| Dividir a la derecha o abajo | Ctrl Mayús D o Ctrl Mayús E |
+| Dividir a la derecha o abajo | Ctrl Mayús → o Ctrl Mayús ↓ |
 | Nueva pestaña o pestaña siguiente | Ctrl Mayús T o Ctrl Tab |
-| Mostrar u ocultar sesiones | Ctrl Mayús B |
+| Mostrar u ocultar sesiones | Ctrl Alt Mayús L |
 | Buscar en las terminales | Ctrl Mayús F |
-| Guardar la distribución | Ctrl Mayús S |
+| Guardar la distribución | Ctrl Alt Mayús S |
 | Abrir la distribución guardada | Menú de tres puntos |
 | Consultar el historial | Rueda del ratón |
 | Copiar la selección o la vista | Ctrl Mayús C |
 | Pegar | Ctrl Mayús V |
-| Cerrar el panel y su proceso sin confirmación | Ctrl Mayús W o × |
+| Cerrar el panel y su proceso sin confirmación | Ctrl Alt Mayús W o × |
+| Cerrar la pestaña completa | Ctrl Mayús W |
+| Abrir ajustes | Ctrl , |
 | Abrir el asistente | Ctrl Mayús A |
 | Ocultar el panel derecho | Esc |
 
@@ -98,12 +100,12 @@ propuestas requieren aprobación y se envían al panel de origen. El historial
 local registra uso, estado, latencia y estimación de coste cuando hay tarifa.
 No comparte la base de datos con Tauri.
 
-## Diferencias con el escritorio principal
+## Diferencias con 0.1.5
 
-Esta versión de Linux conserva su propio perfil de espacios y abre procesos
-nuevos al restaurarlos. La interfaz está en español. Los controles de
-personalización, el orden de las pestañas y los informes de consumo difieren
-de los de Tauri. Para los demás sistemas se distribuye el escritorio Tauri.
+El escritorio nativo mantiene su propio perfil de espacios y abre procesos
+nuevos al restaurarlos. El editor de paletas, el orden de las pestañas y los
+informes de consumo difieren de la versión anterior. Los binarios de Windows
+y macOS Intel son experimentales.
 
 ## Comprobaciones
 

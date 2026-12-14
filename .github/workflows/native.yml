@@ -32,7 +32,7 @@ jobs:
         working-directory: ui/iced
         run: |
           cargo fmt --check
-          rustfmt --edition 2024 --check ../shared/agent.rs ../shared/browse.rs
+          rustfmt --edition 2024 --check ../shared/agent.rs ../shared/browse.rs ../shared/shell.rs
           cargo clippy --release --locked --all-targets -- -D warnings
           cargo test --release --locked
           cargo build --release --locked
