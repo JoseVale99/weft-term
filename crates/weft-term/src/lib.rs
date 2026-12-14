@@ -14,7 +14,7 @@
 //! - [`conpty`]: the same session API over Windows ConPTY.
 //!
 //! This crate is renderer-independent. If a change needs a
-//! window to be tested, it belongs in the Tauri desktop app.
+//! window to be tested, it belongs in the native desktop app.
 
 #![deny(unsafe_code)]
 #![warn(missing_debug_implementations)]
