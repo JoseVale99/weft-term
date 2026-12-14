@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from statistics import median
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -31,13 +32,15 @@ def sample(pid):
     return pss / 1024, cpu
 
 
-def measure():
+def measure(binary=BINARY):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         probe = root / "probe"
         probe.write_text(PROBE)
         probe.chmod(0o700)
-        app = subprocess.Popen([BINARY], cwd=root, env=dict(os.environ, SHELL=str(probe), WEFT_DATA_DIR=directory, WEFT_CONFIG=str(root / "config.toml")))
+        env = dict(os.environ, SHELL=str(probe), WEFT_DATA_DIR=directory,
+                   WEFT_CONFIG=str(root / "config.toml"))
+        app = subprocess.Popen([binary], cwd=root, env=env)
         try:
             for phase in ("ready", "done"):
                 deadline = time.monotonic() + 20
@@ -65,4 +68,4 @@ def measure():
 
 
 if __name__ == "__main__":
-    measure()
+    measure(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else BINARY)

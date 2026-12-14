@@ -29,13 +29,14 @@ jobs:
           cargo clippy --release --locked --all-targets -- -D warnings
           cargo test --release --locked
           cargo build --release --locked
-      - name: Exercise three PTYs on a virtual display
+      - name: Package portable Linux desktop
+        run: bash scripts/package-native.sh
+      - name: Exercise the packaged launcher with three PTYs
         working-directory: ui/iced
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"
-          xvfb-run -a python3 measure.py
-      - name: Package portable Linux desktop
-        run: bash scripts/package-native.sh
+          tar -xzf target/Weft-Native-*.tar.gz -C "$RUNNER_TEMP"
+          xvfb-run -a python3 measure.py "$RUNNER_TEMP"/Weft-Native-*/weft-iced
       - uses: actions/upload-artifact@v4
         with:
           name: weft-native-linux

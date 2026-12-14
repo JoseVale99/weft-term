@@ -8,7 +8,9 @@ name="Weft-Native-$version-linux-$(uname -m)"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/$name/licenses"
-cp target/release/weft-iced README.md ../../LICENSE "$stage/$name/"
+install -m 755 target/release/weft-iced "$stage/$name/weft-iced-bin"
+install -m 755 weft-iced "$stage/$name/weft-iced"
+cp README.md ../../LICENSE "$stage/$name/"
 cp icons/LICENSE "$stage/$name/licenses/lucide.txt"
 cp ../public/heritage-themes-license.txt "$stage/$name/licenses/"
 tar -czf "target/$name.tar.gz" -C "$stage" "$name"

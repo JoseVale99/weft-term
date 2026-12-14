@@ -1,0 +1,10 @@
+#!/bin/sh
+# Prefer integrated graphics on hybrid laptops. Honor explicit WGPU overrides.
+set -eu
+dir=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
+export WGPU_POWER_PREF="${WGPU_POWER_PREF:-low}"
+if [ "${1:-}" = "--opengl" ]; then
+    shift
+    export WGPU_BACKEND=gl
+fi
+exec "$dir/weft-iced-bin" "$@"

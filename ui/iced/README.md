@@ -10,11 +10,22 @@ Desde la raíz del repositorio se puede compilar y abrir con estos comandos.
 
 ```sh
 cargo build --release --locked --manifest-path ui/iced/Cargo.toml
-./ui/iced/target/release/weft-iced
+WGPU_POWER_PREF=low ./ui/iced/target/release/weft-iced
 ```
 
 En el paquete portátil para Linux, ejecutar `./weft-iced` desde el directorio
-extraído. Arranca con tres paneles y el shell del usuario. Usar `--single`
+extraído. Conserva el lanzador y el binario juntos. El lanzador solicita
+la GPU de bajo consumo cuando está disponible. Para preferir la GPU
+de alto rendimiento se puede ejecutar `WGPU_POWER_PREF=high ./weft-iced`.
+La selección real depende de los controladores disponibles.
+En equipos con OpenGL compatible se puede probar `./weft-iced --opengl`.
+Para deshacer el cambio, abrir de nuevo sin esa opción. La prueba en Fedora
+con tres paneles, Artisan y Vite dio 52,1 MiB de PSS para Weft con OpenGL
+y 86,9 MiB con la preferencia de bajo consumo sin forzar OpenGL. El total
+de cada árbol de procesos fue de 906,5 y 930,2 MiB respectivamente.
+Son mediciones de una carga concreta, sin contar la memoria dedicada de GPU.
+
+Arranca con tres paneles y el shell del usuario. Usar `--single`
 para abrir uno. La opción `--capture` guarda el contenido visible de la
 ventana tras cuatro segundos en `weft-preview.ppm` sin sobrescribirlo.
 Usarla solo en sesiones sin datos privados.
@@ -88,7 +99,7 @@ cargo fmt --check
 cargo clippy --release --locked --all-targets -- -D warnings
 cargo test --release --locked
 cargo build --release --locked
-python3 measure.py
+WGPU_POWER_PREF=low python3 measure.py
 ```
 
 La medición requiere un escritorio Linux y usa un perfil temporal con tres
