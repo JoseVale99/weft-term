@@ -200,6 +200,9 @@ enum Message {
     FindFiles,
     Found(u64, Result<(Vec<PathBuf>, bool), String>),
     ThemeData(String),
+    ThemeName(String),
+    Swatch(usize),
+    Channel(usize, u8),
     ApplyTheme,
     EditFile(iced::widget::text_editor::Action),
     SaveFile,
@@ -226,6 +229,7 @@ struct App {
     file_root: PathBuf,
     file_query: String,
     theme_data: String,
+    swatch: usize,
     theme_search: String,
     filter: usize,
     section: usize,
@@ -270,6 +274,7 @@ impl App {
             file_root: PathBuf::new(),
             file_query: String::new(),
             theme_data: String::new(),
+            swatch: 0,
             theme_search: String::new(),
             filter: 0,
             section: 0,
@@ -640,9 +645,23 @@ impl App {
                 }
             }
             ThemeData(s) => self.theme_data = s,
+            Swatch(i) if i < 21 => self.swatch = i,
+            ThemeName(name) => {
+                if let Ok(mut draft) = workspace::Palette::parse(&self.theme_data) {
+                    draft.label = name.chars().take(64).collect();
+                    self.theme_data = draft.export();
+                }
+            }
+            Channel(channel, value) => {
+                if let Ok(mut draft) = workspace::Palette::parse(&self.theme_data) {
+                    draft.set_channel(self.swatch, channel, value);
+                    self.theme_data = draft.export();
+                }
+            }
             ApplyTheme => match workspace::apply_custom(&mut self.themes, &self.theme_data) {
                 Ok(()) => {
                     self.prefs.theme = "user-custom".into();
+                    self.theme_data = self.palette().export();
                     self.notice = "Vista previa".into();
                     self.invalidate()
                 }

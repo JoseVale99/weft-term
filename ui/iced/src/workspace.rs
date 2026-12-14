@@ -167,6 +167,34 @@ impl Custom {
     }
 }
 impl Palette {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        serde_json::from_str::<Custom>(value)
+            .map_err(|e| e.to_string())?
+            .palette()
+    }
+    pub fn colors(&self) -> [Color; 21] {
+        let mut colors = [Color::BLACK; 21];
+        colors[..5].copy_from_slice(&[self.base, self.fg, self.accent, self.panel, self.muted]);
+        colors[5..].copy_from_slice(&self.ansi);
+        colors
+    }
+    pub fn set_channel(&mut self, index: usize, channel: usize, value: u8) {
+        let color = match index {
+            0 => &mut self.base,
+            1 => &mut self.fg,
+            2 => &mut self.accent,
+            3 => &mut self.panel,
+            4 => &mut self.muted,
+            5..=20 => &mut self.ansi[index - 5],
+            _ => return,
+        };
+        let mut rgb = color.into_rgba8();
+        if channel < 3 {
+            rgb[channel] = value;
+            *color = Color::from_rgb8(rgb[0], rgb[1], rgb[2]);
+        }
+    }
+
     pub fn export(&self) -> String {
         let hex = |c: Color| {
             let [r, g, b, _] = c.into_rgba8();
@@ -186,11 +214,14 @@ impl Palette {
     }
 }
 pub fn apply_custom(themes: &mut Vec<Palette>, value: &str) -> Result<(), String> {
-    let mut custom = serde_json::from_str::<Custom>(value)
-        .map_err(|e| e.to_string())?
-        .palette()?;
+    let mut custom = Palette::parse(value)?;
+    if custom.label.trim().is_empty() || custom.label.chars().count() > 64 {
+        return Err("El nombre debe tener entre 1 y 64 caracteres".into());
+    }
+    if custom.name != "user-custom" && themes.iter().any(|t| t.label == custom.label) {
+        custom.label = "Personalizado".into();
+    }
     custom.name = "user-custom".into();
-    custom.label = "Personalizado".into();
     themes.retain(|p| p.name != "user-custom");
     themes.push(custom);
     Ok(())
@@ -509,6 +540,21 @@ mod tests {
         apply_custom(&mut themes, &first).unwrap();
         assert_eq!(themes.last().unwrap().ansi, themes[0].ansi);
         assert!(apply_custom(&mut themes, &first.replace("#", "invalid")).is_err());
+    }
+    #[test]
+    fn visual_editor_round_trips_name_and_color_channels() {
+        let mut themes = catalog();
+        let mut draft = themes[0].clone();
+        draft.label = "Mi noche".into();
+        draft.set_channel(0, 0, 157);
+        draft.set_channel(20, 2, 45);
+        apply_custom(&mut themes, &draft.export()).unwrap();
+        let edited = themes.last().unwrap();
+        assert_eq!(edited.label, "Mi noche");
+        assert_eq!(edited.base.into_rgba8()[0], 157);
+        assert_eq!(edited.ansi[15].into_rgba8()[2], 45);
+        assert_eq!(edited.ansi[0], themes[0].ansi[0]);
+        assert_eq!(edited.name, "user-custom");
     }
     #[test]
     fn palettes_match_indigo() {

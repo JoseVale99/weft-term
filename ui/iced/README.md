@@ -59,8 +59,9 @@ y una distribución en `iced/settings.json` e `iced/workspace.json` dentro de
 se añaden pestañas con procesos nuevos, directorios, divisiones y foco.
 El historial y los procesos anteriores no se recuperan. El menú de tres puntos
 permite nombrar y mover pestañas, además de guardar varios espacios con
-nombre en `iced/spaces`. Ajustes permite copiar, editar e importar la paleta
-en JSON. Guarda una paleta personalizada en `iced/custom.json`.
+nombre en `iced/spaces`. Crear tema permite cambiar el nombre, elegir una muestra de color,
+ajustar sus canales RGB y revisar la vista previa. Pulsa Aplicar tema y
+luego Guardar cambios. También puedes editar o copiar el JSON. Guarda una paleta personalizada en `iced/custom.json`.
 El cursor deja de parpadear después de seis intervalos sin interacción.
 
 Cambios locales consulta Git al abrirse y muestra hasta 300 entradas.

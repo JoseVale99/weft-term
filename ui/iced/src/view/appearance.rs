@@ -505,6 +505,77 @@ impl App {
                 }
             }
             _ => {
+                if let Ok(draft) = Colors::parse(&self.theme_data) {
+                    let colors = draft.colors();
+                    let names = [
+                        tr("Fondo", "Background"),
+                        tr("Texto", "Text"),
+                        tr("Acento", "Accent"),
+                        "Panel",
+                        tr("Secundario", "Muted"),
+                    ];
+                    content = content.push(
+                        row![
+                            label(tr("Nombre", "Name"), fg, 14),
+                            text_input("", &draft.label).on_input(ThemeName)
+                        ]
+                        .spacing(14)
+                        .align_y(Center),
+                    );
+                    for (title, range) in [
+                        ("", 0..5),
+                        ("ANSI normal", 5..13),
+                        (tr("ANSI brillante", "Bright ANSI"), 13..21),
+                    ] {
+                        let mut line = row![label(title, muted, 12).width(105)]
+                            .spacing(6)
+                            .align_y(Center);
+                        for i in range {
+                            let color = colors[i];
+                            let active = self.swatch == i;
+                            let fill = container(space().width(Fill).height(25))
+                                .style(surface(color, edge, 5.));
+                            let mut item = column![fill].spacing(4);
+                            if let Some(name) = names.get(i) {
+                                item = item.push(label(*name, fg, 12));
+                            }
+                            line = line.push(
+                                button(item)
+                                    .width(Fill)
+                                    .padding(4)
+                                    .on_press(Swatch(i))
+                                    .style(move |_, _| button::Style {
+                                        border: iced::border::rounded(8)
+                                            .width(1)
+                                            .color(if active { accent } else { edge }),
+                                        ..Default::default()
+                                    }),
+                            );
+                        }
+                        content = content.push(line);
+                    }
+                    let [r, g, b, _] = colors[self.swatch].into_rgba8();
+                    let mut channels = row![mono(format!("#{r:02X}{g:02X}{b:02X}"), fg)]
+                        .spacing(10)
+                        .align_y(Center);
+                    for (i, v) in [r, g, b].into_iter().enumerate() {
+                        channels = channels
+                            .push(label(["R", "G", "B"][i], muted, 12))
+                            .push(slider(0..=255, v, move |n| Channel(i, n)));
+                    }
+                    content = content.push(channels).push(
+                        container(column![
+                            row![
+                                mono("~/weft ", draft.accent),
+                                mono("$ git status", draft.fg)
+                            ],
+                            mono("working tree clean", draft.ansi[2])
+                        ])
+                        .width(Fill)
+                        .padding(12)
+                        .style(surface(draft.base, edge, 8.)),
+                    );
+                }
                 content = content
                     .push(text_input("JSON", &self.theme_data).on_input(ThemeData))
                     .push(row![
@@ -512,11 +583,11 @@ impl App {
                             icon!("clipboard"),
                             tr("Copiar tema", "Copy theme"),
                             fg,
-                            CopyString(p.export())
+                            CopyString(self.theme_data.clone())
                         ),
                         control(
                             icon!("check"),
-                            tr("Aplicar JSON", "Apply JSON"),
+                            tr("Aplicar tema", "Apply theme"),
                             accent,
                             ApplyTheme
                         )
