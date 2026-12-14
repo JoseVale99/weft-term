@@ -1,6 +1,10 @@
 name: Native Linux
 on:
   workflow_call:
+    inputs:
+      source_ref:
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -11,6 +15,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
