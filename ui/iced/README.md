@@ -13,6 +13,9 @@ cargo build --release --locked --manifest-path ui/iced/Cargo.toml
 WGPU_POWER_PREF=low ./ui/iced/target/release/weft-iced
 ```
 
+En sesiones X11 se requiere la biblioteca de teclado XKB para X11
+(`libxkbcommon-x11-0` en Debian y Ubuntu, `libxkbcommon-x11` en Fedora).
+
 En el paquete portátil para Linux, ejecutar `./weft-iced` desde el directorio
 extraído. Conserva el lanzador y el binario juntos. El lanzador solicita
 la GPU de bajo consumo cuando está disponible. Para preferir la GPU

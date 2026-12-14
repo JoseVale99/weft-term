@@ -17,10 +17,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ui/iced -> target
+          cache-on-failure: true
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers xvfb xauth
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb1 libxi6 libxrandr2 libxcursor1 libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers xvfb xauth
       - name: Validate and build native Linux desktop
         working-directory: ui/iced
         run: |
