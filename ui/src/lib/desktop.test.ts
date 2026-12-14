@@ -244,7 +244,7 @@ test('editor alerts follow the app language and retain native error details', ()
   assert.equal(translate('en', 'permission denied'), 'permission denied')
 })
 
-import { repaintBand } from './repaint.ts'
+import { repaintBand, terminalPollDelay } from './repaint.ts'
 
 test('cursor-only frames skip painting and changed rows include overhang', () => {
   const rows = Array.from({ length: 8 }, () => [])
@@ -264,4 +264,11 @@ test('compact frames restore columns, clear rows and reuse unchanged rows', () =
   assert.equal(next[1].length, 80)
   assert.equal(next[1][79].text, ' ')
   assert.equal(next[1][79], next[0][0])
+})
+
+test('hidden terminals throttle updates without delaying wake or shortening error retries', () => {
+  assert.equal(terminalPollDelay(true, false, 8), 500)
+  assert.equal(terminalPollDelay(true, false, 1000), 1000)
+  assert.equal(terminalPollDelay(false, false, 8), 8)
+  assert.equal(terminalPollDelay(false, true, 500), 0)
 })

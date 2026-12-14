@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { repaintBand } from './repaint'
+  import { repaintBand, terminalPollDelay } from './repaint'
   import PromptMenus from './PromptMenus.svelte'
   import { t } from './i18n.svelte'
   import { shortcutAction, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './appearance'
@@ -306,6 +306,7 @@
 
     function draw(incremental = false) {
       if (!active || !context) return
+      if (document.hidden) return
       updateCaret()
       const view = frozen ?? snapshot
       const dpr = window.devicePixelRatio || 1
@@ -494,7 +495,7 @@
       polling = false
       if (active) {
         if (timer) clearTimeout(timer)
-        timer = setTimeout(poll, wakeRequested ? 0 : delay)
+        timer = setTimeout(poll, terminalPollDelay(document.hidden, wakeRequested, delay))
         wakeRequested = false
       }
     }
@@ -631,6 +632,17 @@
     canvas.addEventListener('pointerup', pointerup)
     canvas.addEventListener('pointercancel', pointerup)
     canvas.addEventListener('wheel', wheel, { passive: false })
+    function visibilityChanged() {
+      if (document.hidden) {
+        // Drop the backing store, keeping the latest snapshot and selection.
+        canvas.width = 0
+        renderedFor = null
+      } else {
+        draw()
+        wake()
+      }
+    }
+    document.addEventListener('visibilitychange', visibilityChanged)
     const observer = new ResizeObserver(measure)
     observer.observe(container)
     window.addEventListener('resize', measure)
@@ -655,6 +667,7 @@
       if (timer) clearTimeout(timer)
       clearTimeout(resizeTimer)
       observer.disconnect()
+      document.removeEventListener('visibilitychange', visibilityChanged)
       window.removeEventListener('resize', measure)
       field?.removeEventListener('focus', updateCaret)
       field?.removeEventListener('blur', updateCaret)
