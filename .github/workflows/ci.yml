@@ -18,6 +18,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 1
 
 jobs:
+  native-linux:
+    uses: ./.github/workflows/native.yml
   test:
     name: ${{ matrix.os }}
     # Keep the check name while using the Intel pool during ARM64 capacity issues.

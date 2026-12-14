@@ -1,0 +1,43 @@
+name: Native Linux
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui/iced -> target
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers xvfb xauth
+      - name: Validate and build native Linux desktop
+        working-directory: ui/iced
+        run: |
+          cargo fmt --check
+          rustfmt --edition 2024 --check ../shared/agent.rs ../shared/browse.rs
+          cargo clippy --release --locked --all-targets -- -D warnings
+          cargo test --release --locked
+          cargo build --release --locked
+      - name: Exercise three PTYs on a virtual display
+        working-directory: ui/iced
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a python3 measure.py
+      - name: Package portable Linux desktop
+        run: bash scripts/package-native.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weft-native-linux
+          path: ui/iced/target/Weft-Native-*.tar.gz
+          if-no-files-found: error

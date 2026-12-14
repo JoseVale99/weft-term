@@ -14,6 +14,8 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  native-linux:
+    uses: ./.github/workflows/native.yml
   # Linux builds inside a Debian 12 container: the AppImage bundles the
   # webkit it links, so the oldest supported base dictates what the bundle
   # demands from the host (glibc 2.36, GLIBCXX_3.4.31) — new enough for
@@ -152,7 +154,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push'
-    needs: [linux, desktop, fedora]
+    needs: [linux, desktop, fedora, native-linux]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -171,6 +173,7 @@ jobs:
           for extension in deb rpm AppImage dmg exe msi; do
             test "$(find dist -type f -name "*.$extension" | wc -l)" -eq 1
           done
+          test "$(find dist -name 'Weft-Native-*.tar.gz' | wc -l)" -eq 1
           ls dist
       - name: The tag matches the version
         run: |
