@@ -388,3 +388,36 @@ fn the_alternate_screen_has_no_history_to_scroll() {
     assert_eq!(terminal.grid.history_len(), 0);
     assert_eq!(view_text(&terminal, 0, 3), "");
 }
+
+#[test]
+fn history_omits_only_default_padding() {
+    let mut terminal = term(160, 2);
+    terminal.feed(b"ok\x1b[41m \x1b[0m\r\n\r\n");
+    let grid = &terminal.grid;
+    assert_eq!(grid.view_row(0, 1).len(), 3);
+    assert_ne!(grid.view_cell(2, 0, 1).bg, Color::Default);
+    assert_eq!(grid.view_cell(159, 0, 1), Default::default());
+    terminal.grid.resize(80, 2);
+    assert_eq!(terminal.grid.view_line(0, 1), "ok");
+}
+
+#[test]
+#[ignore = "manual memory benchmark"]
+fn three_full_histories() {
+    let mut panes = [term(160, 40), term(160, 40), term(160, 40)];
+    for pane in &mut panes {
+        for _ in 0..10_040 {
+            pane.feed(b"GET /api/items 200 OK\r\n");
+        }
+    }
+    let cells: usize = panes
+        .iter()
+        .flat_map(|pane| pane.grid.scrollback())
+        .map(<[_]>::len)
+        .sum();
+    eprintln!(
+        "History cell bytes: {}",
+        cells * std::mem::size_of::<weft_term::grid::Cell>()
+    );
+    assert!(panes.iter().all(|pane| pane.grid.history_len() == 10_000));
+}

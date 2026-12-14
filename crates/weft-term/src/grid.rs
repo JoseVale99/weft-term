@@ -715,7 +715,16 @@ impl Grid {
         let bottom = self.scroll_bottom;
         let full = top == 0 && bottom + 1 == self.rows && !self.alt_active;
         if full {
-            let line = self.screen().cells[0..cols].to_vec();
+            // As in reflow, keep wrapped runs intact and pad short rows on read.
+            let row = &self.screen().cells[..cols];
+            let used = if self.screen().wraps[0] != 0 {
+                cols
+            } else {
+                row.iter()
+                    .rposition(|cell| *cell != Cell::default())
+                    .map_or(0, |x| x + 1)
+            };
+            let line = row[..used].to_vec();
             self.scrollback.push_back(HistoryRow {
                 cells: line,
                 wrap: self.screen().wraps[0],
