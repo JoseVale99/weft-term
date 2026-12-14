@@ -202,7 +202,7 @@ impl App {
         ]
         .spacing(12)
         .align_y(Center);
-        let edge = alpha(fg, 0.032);
+        let edge = alpha(fg, 0.095);
         let language = container(
             row![
                 label(tr("Idioma", "Language"), fg, 14),
@@ -213,13 +213,8 @@ impl App {
                     Language
                 )
                 .width(160)
-                .style(move |_, _| pick_list::Style {
-                    text_color: fg,
-                    placeholder_color: muted,
-                    handle_color: muted,
-                    background: p.base.into(),
-                    border: iced::border::rounded(10).width(1).color(edge)
-                })
+                .style(selector(p))
+                .menu_style(choices(p))
                 .text_size(14)
                 .padding([8, 12])
             ]
@@ -341,10 +336,15 @@ impl App {
                             Some(&self.prefs.family),
                             Family,
                         )
+                        .style(selector(p))
+                        .menu_style(choices(p))
+                        .text_size(14)
+                        .padding([9, 12])
+                        .menu_height(290)
                         .width(Fill),
                     )
                     .push(label(format!("{} px", self.prefs.font), fg, 14))
-                    .push(slider(9..=32, self.prefs.font, Font))
+                    .push(slider(9..=32, self.prefs.font, Font).style(range_style(p)))
                     .push(control(
                         icon!("square-terminal"),
                         &format!(
@@ -392,6 +392,11 @@ impl App {
                             label(tr("Símbolo de entrada", "Prompt symbol"), fg, 14),
                             space().width(Fill),
                             pick_list([">", "$", ":"], Some(d.prompt_symbol.text()), Marker)
+                                .style(selector(p))
+                                .menu_style(choices(p))
+                                .text_size(14)
+                                .padding([9, 12])
+                                .menu_height(290)
                         ]
                         .align_y(Center),
                     )
@@ -452,11 +457,14 @@ impl App {
                         accent,
                         Density,
                     ))
-                    .push(slider(
-                        10..=100,
-                        (self.prefs.opacity * 100.).round() as u16,
-                        Opacity,
-                    ))
+                    .push(
+                        slider(
+                            10..=100,
+                            (self.prefs.opacity * 100.).round() as u16,
+                            Opacity,
+                        )
+                        .style(range_style(p)),
+                    )
             }
             5 => {
                 content = content.push(
@@ -496,6 +504,11 @@ impl App {
                             space().width(Fill),
                             mono(b.group, muted),
                             pick_list(options.clone(), Some(value.clone()), move |v| Bind(i, v))
+                                .style(selector(p))
+                                .menu_style(choices(p))
+                                .text_size(14)
+                                .padding([9, 12])
+                                .menu_height(290)
                                 .width(146)
                                 .text_size(13)
                         ]
@@ -517,7 +530,10 @@ impl App {
                     content = content.push(
                         row![
                             label(tr("Nombre", "Name"), fg, 14),
-                            text_input("", &draft.label).on_input(ThemeName)
+                            text_input("", &draft.label)
+                                .style(field(p))
+                                .padding(9)
+                                .on_input(ThemeName)
                         ]
                         .spacing(14)
                         .align_y(Center),
@@ -561,7 +577,7 @@ impl App {
                     for (i, v) in [r, g, b].into_iter().enumerate() {
                         channels = channels
                             .push(label(["R", "G", "B"][i], muted, 12))
-                            .push(slider(0..=255, v, move |n| Channel(i, n)));
+                            .push(slider(0..=255, v, move |n| Channel(i, n)).style(range_style(p)));
                     }
                     content = content.push(channels).push(
                         container(column![
@@ -577,7 +593,12 @@ impl App {
                     );
                 }
                 content = content
-                    .push(text_input("JSON", &self.theme_data).on_input(ThemeData))
+                    .push(
+                        text_input("JSON", &self.theme_data)
+                            .style(field(p))
+                            .padding(9)
+                            .on_input(ThemeData),
+                    )
                     .push(row![
                         control(
                             icon!("clipboard"),
@@ -635,6 +656,56 @@ impl App {
         .into()
     }
 }
+pub(super) fn selector(
+    p: &Colors,
+) -> impl Fn(&iced::Theme, pick_list::Status) -> pick_list::Style + '_ {
+    move |_, state| pick_list::Style {
+        text_color: p.fg,
+        placeholder_color: p.muted,
+        handle_color: p.muted,
+        background: p.base.into(),
+        border: iced::border::rounded(9).width(1).color(match state {
+            pick_list::Status::Active => alpha(p.fg, 0.14),
+            pick_list::Status::Hovered => alpha(p.accent, 0.55),
+            pick_list::Status::Opened { .. } => p.accent,
+        }),
+    }
+}
+pub(super) fn choices(
+    p: &Colors,
+) -> impl Fn(&iced::Theme) -> iced::widget::overlay::menu::Style + '_ {
+    move |_| iced::widget::overlay::menu::Style {
+        background: p.panel.into(),
+        border: iced::border::rounded(9).width(1).color(alpha(p.fg, 0.14)),
+        text_color: p.fg,
+        selected_text_color: p.base,
+        selected_background: p.accent.into(),
+        shadow: iced::Shadow {
+            color: alpha(Color::BLACK, 0.23),
+            offset: iced::Vector::new(0., 6.),
+            blur_radius: 16.,
+        },
+    }
+}
+fn range_style(p: &Colors) -> impl Fn(&iced::Theme, slider::Status) -> slider::Style + '_ {
+    move |theme, state| {
+        let mut look = slider::default(theme, state).with_circular_handle(
+            if state == slider::Status::Active {
+                6.
+            } else {
+                7.
+            },
+        );
+        look.rail.backgrounds = (p.accent.into(), alpha(p.fg, 0.15).into());
+        look.rail.width = 4.;
+        look.rail.border = iced::border::rounded(3);
+        look.handle.background = p.accent.into();
+        look.handle.border_width = 1.;
+        look.handle.border_color = p.panel;
+        look
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

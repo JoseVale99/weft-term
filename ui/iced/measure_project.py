@@ -60,7 +60,7 @@ fi
         probe.chmod(0o700)
         env = dict(os.environ, SHELL=str(probe), WEFT_DATA_DIR=tmp,
                    WEFT_CONFIG=str(root / "config.toml"), APP_ENV="local")
-        process = subprocess.Popen([app], cwd=work, env=env)
+        process = subprocess.Popen([app, "--three"], cwd=work, env=env)
         try:
             for _ in range(160):
                 if (root / "third").exists() and all(map(ready, ports)):

@@ -225,7 +225,7 @@ impl App {
             "paste" if self.panel.is_none() => Clipboard(id),
             "reopen_tab" => Reopen,
             "close_pane" => Close(id),
-            "rename_tab" => Open(Panel::Menu),
+            "rename_tab" => Rename(self.index),
             "toggle_explorer" => Open(Panel::Files),
             "toggle_blocks" => Open(Panel::History),
             "toggle_sessions" => Sidebar,

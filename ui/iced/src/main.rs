@@ -20,6 +20,7 @@ mod session {
     }
 }
 mod project;
+mod prompt;
 mod render;
 #[path = "../../shared/shell.rs"]
 mod shell;
@@ -79,6 +80,18 @@ fn main() -> iced::Result {
                         .map(|_| Message::Blink),
                 )
             }
+            if app.dragging_files {
+                subs.push(iced::event::listen_with(|event, _, _| match event {
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                        Some(Message::FileWidth(position.x))
+                    }
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(_))
+                    | iced::Event::Window(window::Event::Unfocused) => {
+                        Some(Message::FileDrag(false))
+                    }
+                    _ => None,
+                }));
+            }
             subs.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Window(window::Event::CloseRequested) => {
                     Some(Message::Window(Win::Exit))
@@ -106,6 +119,8 @@ enum Panel {
     Files,
     Changes,
     Split,
+    Prompt(prompt::Kind),
+    Rename,
 }
 #[derive(Clone, Copy, Debug)]
 enum Win {
@@ -179,12 +194,23 @@ enum Message {
     ImportToml,
     Imported(Option<String>),
     ExportToml,
-    ChatInput(String),
+    ChatInput(iced::widget::text_editor::Action),
     Connection(usize, String),
     SaveConnection,
     Probe,
     ProbeResult(String),
     Title(String),
+    Rename(usize),
+    DraftTitle(String),
+    AcceptTitle,
+    Choices(u64, Result<Vec<prompt::Choice>, String>),
+    RunChoice(usize),
+    PromptQuery(String),
+    FileDrag(bool),
+    FileWidth(f32),
+    BackToFiles,
+    CopyFile,
+    LoadSpace(String),
     MoveTab(isize),
     SpaceName(String),
     Send,
@@ -214,7 +240,16 @@ struct App {
     tabs: Vec<Tab>,
     index: usize,
     next: u64,
-    closed: Vec<Layout>,
+    closed: Vec<(String, Layout)>,
+    title_draft: String,
+    choices: Vec<prompt::Choice>,
+    prompt_query: String,
+    target: Option<(u64, Pane, u64, String)>,
+    drafts: std::collections::BTreeMap<PathBuf, project::Document>,
+    folder: PathBuf,
+    file_width: Option<f32>,
+    dragging_files: bool,
+    idle: std::cell::OnceCell<Tab>,
     prefs: Preferences,
     saved: Preferences,
     width: f32,
@@ -225,7 +260,7 @@ struct App {
     spaces: Vec<String>,
     notice: String,
     chat: chat::Chat,
-    files: Vec<PathBuf>,
+    files: Vec<(PathBuf, bool)>,
     file_root: PathBuf,
     file_query: String,
     theme_data: String,
@@ -241,10 +276,13 @@ struct App {
     blinks_left: u8,
     focused: bool,
 }
+fn startup_layout(mut args: impl Iterator<Item = impl AsRef<str>>) -> Layout {
+    Layout::initial(!args.any(|arg| arg.as_ref() == "--three"))
+}
 impl App {
     fn new() -> (Self, Task<Message>) {
         let mut app = Self::empty();
-        let task = app.add(&Layout::initial(std::env::args().any(|a| a == "--single")));
+        let task = app.add(&startup_layout(std::env::args()));
         if std::env::args().any(|v| v == "--settings") {
             let _ = app.update(Message::Open(Panel::Settings));
         }
@@ -260,6 +298,15 @@ impl App {
             index: 0,
             next: 0,
             closed: vec![],
+            title_draft: String::new(),
+            choices: vec![],
+            prompt_query: String::new(),
+            target: None,
+            drafts: Default::default(),
+            folder: PathBuf::new(),
+            file_width: None,
+            dragging_files: false,
+            idle: Default::default(),
             saved: prefs.clone(),
             prefs,
             width: 1440.,
@@ -267,7 +314,7 @@ impl App {
             panel: None,
             query: String::new(),
             space: String::new(),
-            spaces: vec![],
+            spaces: workspace::names(),
             notice: String::new(),
             chat: Default::default(),
             files: vec![],
@@ -294,10 +341,19 @@ impl App {
             .unwrap_or(&self.themes[0])
     }
     fn tab(&self) -> &Tab {
-        &self.tabs[self.index]
+        self.tabs.get(self.index).unwrap_or_else(|| {
+            self.idle
+                .get_or_init(|| Tab::new(0, &Layout::initial(true)))
+        })
     }
     fn active(&mut self) -> &mut Tab {
-        &mut self.tabs[self.index]
+        if self.tabs.is_empty() {
+            self.idle
+                .get_or_init(|| Tab::new(0, &Layout::initial(true)));
+            self.idle.get_mut().expect("placeholder initialized above")
+        } else {
+            &mut self.tabs[self.index]
+        }
     }
     fn add(&mut self, layout: &Layout) -> Task<Message> {
         self.next += 1;
@@ -346,12 +402,16 @@ impl App {
         if index >= self.tabs.len() {
             return Task::none();
         }
-        if self.tabs.len() == 1 {
-            return self.update(Message::Window(Win::Exit));
-        }
-        self.closed.push(self.tabs.remove(index).layout());
+        let tab = self.tabs.remove(index);
+        self.closed.push((tab.title.clone(), tab.layout()));
         if self.closed.len() > 12 {
             self.closed.remove(0);
+        }
+        if self.tabs.is_empty() {
+            self.index = 0;
+            self.panel = None;
+            self.blinks_left = 0;
+            return Task::none();
         }
         self.choose(if self.index > index {
             self.index - 1
@@ -359,6 +419,22 @@ impl App {
             self.index.min(self.tabs.len() - 1)
         });
         Task::none()
+    }
+    fn set_entries(&mut self, files: Vec<PathBuf>) {
+        self.files = files
+            .into_iter()
+            .map(|path| {
+                let dir = path.is_dir();
+                (path, dir)
+            })
+            .collect()
+    }
+    fn stash(&mut self) {
+        if let Some(doc) = self.document.take()
+            && doc.dirty
+        {
+            self.drafts.insert(doc.path.clone(), doc);
+        }
     }
     fn open_file(&mut self, path: &Path) -> std::io::Result<()> {
         if path.is_symlink() || !self.file_root.is_absolute() {
@@ -382,21 +458,45 @@ impl App {
                 })
                 .take(500)
                 .collect();
-            files.sort();
+            files.sort_by_cached_key(|p| (!p.is_dir(), p.clone()));
             if path != self.file_root
                 && let Some(parent) = path.parent()
             {
                 files.insert(0, parent.to_path_buf());
             }
-            self.files = files;
-            self.document = None;
+            self.set_entries(files);
+            self.file_query.clear();
+            self.folder = path;
+            self.stash();
         } else if path.is_file() {
-            self.document = Some(project::Document::open(&self.file_root, path)?);
+            if self.document.as_ref().is_some_and(|d| d.path == path) {
+                return Ok(());
+            }
+            let next = match self.drafts.remove(&path) {
+                Some(doc) => doc,
+                None => project::Document::open(&self.file_root, path)?,
+            };
+            self.stash();
+            self.document = Some(next);
         }
         Ok(())
     }
     fn update(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
+        if self.tabs.is_empty()
+            && matches!(
+                msg,
+                MoveTab(_)
+                    | Split(_)
+                    | Close(_)
+                    | Drag(_)
+                    | Title(_)
+                    | SaveLayout
+                    | Open(Panel::Menu | Panel::Split | Panel::Prompt(_))
+            )
+        {
+            return Task::none();
+        }
         match msg {
             Message::Capture => {
                 self.capture = false;
@@ -443,6 +543,9 @@ impl App {
                 }
             }
             Focus(id) if self.tab().panes.get(id).is_some() => {
+                if matches!(self.panel, Some(Panel::Prompt(_))) && self.tab().active != id {
+                    self.panel = None;
+                }
                 self.active().active = id;
                 self.blink = true;
                 self.blinks_left = 6;
@@ -480,8 +583,10 @@ impl App {
             Switch(i) => self.choose(i),
             New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
             Reopen => {
-                if let Some(layout) = self.closed.pop() {
-                    return self.add(&layout);
+                if let Some((title, layout)) = self.closed.pop() {
+                    let task = self.add(&layout);
+                    self.active().title = title;
+                    return task;
                 }
             }
             Sidebar => self.prefs.sidebar = !self.prefs.sidebar,
@@ -497,6 +602,7 @@ impl App {
             }
             Paste(tab, id, Some(value)) => {
                 if let Some(s) = self.screen(tab, id) {
+                    s.prompt_ready = false;
                     let clean = value
                         .replace('\x1b', "")
                         .replace("\r\n", "\n")
@@ -508,7 +614,9 @@ impl App {
                     }
                 }
             }
-            Window(Win::Exit) if self.document.as_ref().is_some_and(|d| d.dirty) => {
+            Window(Win::Exit)
+                if !self.drafts.is_empty() || self.document.as_ref().is_some_and(|d| d.dirty) =>
+            {
                 self.panel = Some(Panel::Files);
                 self.notice = "Guarda o descarta el borrador antes de salir".into();
             }
@@ -531,6 +639,41 @@ impl App {
                 self.blink = true;
                 self.blinks_left = 0;
             }
+            Choices(g, result)
+                if g == self.generation && matches!(self.panel, Some(Panel::Prompt(_))) =>
+            {
+                self.notice = match result {
+                    Ok(items) if items.is_empty() => "Sin opciones disponibles".into(),
+                    Ok(items) => {
+                        self.choices = items;
+                        String::new()
+                    }
+                    Err(e) => e,
+                }
+            }
+            PromptQuery(q) => self.prompt_query = q,
+            RunChoice(i) if matches!(self.panel, Some(Panel::Prompt(_))) => {
+                let Some(choice) = self.choices.get(i) else {
+                    return Task::none();
+                };
+                let t = self.tab();
+                let s = t.current();
+                if !s.prompt_ready
+                    || self.target.as_ref()
+                        != Some(&(t.id, t.active, s.prompt_epoch, s.directory.clone()))
+                {
+                    self.notice = "Vuelve a abrir el menú con el prompt vacío".into();
+                    return Task::none();
+                }
+                let bytes = format!("{}\r", choice.command).into_bytes();
+                let id = t.active;
+                if let Some(s) = self.active().panes.get_mut(id) {
+                    s.prompt_ready = false;
+                    s.write(bytes)
+                }
+                self.panel = None;
+                self.choices.clear();
+            }
             Open(p) => {
                 self.notice.clear();
                 if self.panel == Some(p) {
@@ -539,12 +682,44 @@ impl App {
                 }
                 self.panel = Some(p);
                 self.generation += 1;
+                if let Panel::Prompt(kind) = p {
+                    self.choices.clear();
+                    self.prompt_query.clear();
+                    let t = self.tab();
+                    let s = t.current();
+                    if !s.prompt_ready {
+                        self.notice = "Espera a que el prompt esté vacío".into();
+                        return Task::none();
+                    }
+                    let cwd = s.directory.clone();
+                    let shell = s.shell.clone();
+                    self.target = Some((t.id, t.active, s.prompt_epoch, cwd.clone()));
+                    self.notice = "Buscando…".into();
+                    let g = self.generation;
+                    let (tx, rx) = iced::futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(prompt::choices(kind, Path::new(&cwd), &shell));
+                    });
+                    return Task::batch([
+                        iced::widget::operation::focus("prompt"),
+                        Task::perform(
+                            async move {
+                                rx.await
+                                    .unwrap_or_else(|_| Err("Consulta interrumpida".into()))
+                            },
+                            move |r| Choices(g, r),
+                        ),
+                    ]);
+                }
                 if p == Panel::Settings {
                     self.section = 0;
                     self.theme_data = self.palette().export()
                 }
                 if p == Panel::Menu {
                     self.spaces = workspace::names()
+                }
+                if p == Panel::Assistant {
+                    self.chat.model = chat::Chat::provider().ok().map(|v| v.model);
                 }
                 if p == Panel::Provider {
                     self.chat.load_connection()
@@ -570,7 +745,7 @@ impl App {
                         move |r| ChangesReady(generation, r),
                     );
                 }
-                if p == Panel::Files && !self.document.as_ref().is_some_and(|d| d.dirty) {
+                if p == Panel::Files && self.document.is_none() && self.drafts.is_empty() {
                     self.document = None;
                     self.files.clear();
                     self.file_query.clear();
@@ -609,6 +784,14 @@ impl App {
                     }
                 }
             }
+            FileDrag(v) => self.dragging_files = v,
+            FileWidth(x) if self.dragging_files && self.panel == Some(Panel::Files) => {
+                self.file_width = Some(self.width - x)
+            }
+            BackToFiles => {
+                self.stash();
+                self.notice.clear()
+            }
             DiscardFile => {
                 self.document = None;
                 self.notice.clear()
@@ -634,7 +817,7 @@ impl App {
             Found(n, result) if n == self.generation && self.panel == Some(Panel::Files) => {
                 match result {
                     Ok((files, limited)) => {
-                        self.files = files;
+                        self.set_entries(files);
                         self.notice = if limited {
                             "Resultados parciales".into()
                         } else {
@@ -667,6 +850,11 @@ impl App {
                 }
                 Err(e) => self.notice = e,
             },
+            CopyFile => {
+                if let Some(d) = &self.document {
+                    return iced::clipboard::write(d.content.text());
+                }
+            }
             File(path) => {
                 self.generation += 1;
                 self.notice.clear();
@@ -797,6 +985,11 @@ impl App {
                     }
                 };
             }
+            LoadSpace(name) => {
+                self.space = name;
+                self.panel = Some(Panel::Menu);
+                return self.update(Restore);
+            }
             Restore => match Workspace::read(&workspace::workspace_file(&self.space)) {
                 Ok(ws) => {
                     let first = self.tabs.len();
@@ -809,6 +1002,18 @@ impl App {
                 }
                 Err(e) => self.notice = e.to_string(),
             },
+            Rename(index) if index < self.tabs.len() => {
+                self.choose(index);
+                self.title_draft = self.tab().name();
+                self.panel = Some(Panel::Rename);
+                return iced::widget::operation::focus("rename")
+                    .chain(iced::widget::operation::select_all("rename"));
+            }
+            DraftTitle(t) => self.title_draft = t.chars().take(64).collect(),
+            AcceptTitle if self.panel == Some(Panel::Rename) => {
+                self.active().title = self.title_draft.trim().to_owned();
+                self.panel = None;
+            }
             Title(t) => self.active().title = t.chars().take(32).collect(),
             MoveTab(direction) => {
                 let next = self
@@ -830,10 +1035,16 @@ impl App {
                 self.notice = "Probando…".into();
                 return self.chat.probe();
             }
-            ProbeResult(s) if self.panel == Some(Panel::Provider) => self.notice = s,
-            ChatInput(s) => self.chat.input = s,
+            ProbeResult(s) if matches!(self.panel, Some(Panel::Provider | Panel::Assistant)) => {
+                self.notice = s
+            }
+            ChatInput(action) => self.chat.input.perform(action),
             Send => {
-                let screen = self.tabs[self.index].current();
+                let Some(tab) = self.tabs.get(self.index) else {
+                    self.notice = "Abre una terminal para iniciar el chat".into();
+                    return Task::none();
+                };
+                let screen = tab.current();
                 return self.chat.send(screen);
             }
             Agent(event) => self.chat.event(event),
@@ -870,10 +1081,13 @@ impl App {
                 {
                     return self.update(Dismiss);
                 }
-                if modifiers.control() && key == keyboard::Key::Named(keyboard::key::Named::Tab) {
+                if !self.tabs.is_empty()
+                    && modifiers.control()
+                    && key == keyboard::Key::Named(keyboard::key::Named::Tab)
+                {
                     return self.update(Switch((self.index + 1) % self.tabs.len()));
                 }
-                if self.panel.is_some() {
+                if self.tabs.is_empty() || self.panel.is_some() {
                     return Task::none();
                 }
                 let bytes = terminal::encode(key.as_ref(), modifiers, text.as_deref());
@@ -887,6 +1101,7 @@ impl App {
                         s.offset = 0;
                         s.cache.clear()
                     }
+                    s.prompt_ready = false;
                     s.write(bytes)
                 }
             }
@@ -962,4 +1177,109 @@ fn cursor_parks_visible_until_the_next_input() {
     assert_eq!(app.blinks_left, 0);
     let _ = app.update(Message::Blink);
     assert!(app.blink);
+}
+
+#[cfg(test)]
+mod desktop_regressions {
+    use super::*;
+    use Message::*;
+    fn fixture() -> App {
+        let mut app = App::empty();
+        app.tabs.push(Tab::new(1, &Layout::initial(true)));
+        app.next = 1;
+        app
+    }
+    #[test]
+    fn last_tab_closes_without_exiting_and_retains_name() {
+        let mut app = fixture();
+        let _ = app.update(Title("Servidor".into()));
+        let _ = app.update(CloseTab(0));
+        assert!(app.tabs.is_empty());
+        assert_eq!(app.closed[0].0, "Servidor");
+        let _ = app.view();
+    }
+    #[test]
+    fn renaming_can_be_cancelled() {
+        let mut app = fixture();
+        let _ = app.update(Rename(0));
+        let _ = app.update(DraftTitle("API".into()));
+        let _ = app.update(Dismiss);
+        assert_eq!(app.tab().title, "");
+        let _ = app.update(Rename(0));
+        let _ = app.update(DraftTitle("API".into()));
+        let _ = app.update(AcceptTitle);
+        assert_eq!(app.tab().title, "API");
+    }
+    #[test]
+    fn prompt_state_follows_shell_markers() {
+        let mut s = terminal::Screen::new();
+        s.feed(b"\x1b]133;A\x07");
+        assert!(s.prompt_ready);
+        s.feed(b"\x1b]133;C\x07");
+        assert!(!s.prompt_ready);
+    }
+    #[test]
+    fn navigating_keeps_unsaved_files() {
+        let mut app = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        app.file_root = dir.path().canonicalize().unwrap();
+        let a = app.file_root.join("one");
+        let b = app.file_root.join("two");
+        std::fs::write(&a, "").unwrap();
+        std::fs::write(&b, "").unwrap();
+        app.open_file(&a).unwrap();
+        use iced::widget::text_editor::{Action, Edit};
+        let _ = app.update(EditFile(Action::Edit(Edit::Insert('x'))));
+        app.open_file(&b).unwrap();
+        app.open_file(&a).unwrap();
+        assert_eq!(app.document.as_ref().unwrap().content.text(), "x");
+        let _ = app.update(SaveFile);
+        assert_eq!(std::fs::read_to_string(a).unwrap(), "x");
+    }
+}
+#[test]
+fn desktop_opens_one_shell_unless_the_three_pane_demo_is_requested() {
+    assert_eq!(startup_layout(["weft-iced"].into_iter()).count(), 1);
+    assert_eq!(
+        startup_layout(["weft-iced", "--three"].into_iter()).count(),
+        3
+    );
+}
+#[test]
+fn chat_draft_survives_navigation() {
+    use iced::widget::text_editor::{Action, Edit};
+    let mut app = App::empty();
+    let _ = app.update(Message::Open(Panel::Assistant));
+    for edit in [Edit::Insert('a'), Edit::Enter, Edit::Insert('b')] {
+        let _ = app.update(Message::ChatInput(Action::Edit(edit)));
+    }
+    let _ = app.update(Message::Open(Panel::Provider));
+    let _ = app.update(Message::Open(Panel::Assistant));
+    assert_eq!(app.chat.input.text(), "a\nb");
+}
+#[test]
+fn a_stale_choice_never_runs_in_a_new_prompt() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    let pane = app.tab().active;
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let s = app.active().panes.get_mut(pane).unwrap();
+    s.input = Some(std::sync::Arc::new(tx));
+    s.feed(b"\x1b]133;A\x07");
+    app.panel = Some(Panel::Prompt(prompt::Kind::Branch));
+    app.choices = vec![prompt::Choice {
+        label: "other".into(),
+        command: "git switch other".into(),
+    }];
+    app.target = Some((1, pane, 1, app.tab().current().directory.clone()));
+    let _ = app.update(Message::Output(
+        1,
+        pane,
+        b"\x1b]133;C\x07\x1b]133;A\x07".to_vec(),
+    ));
+    let _ = app.update(Message::RunChoice(0));
+    assert!(rx.try_recv().is_err());
+    app.target = Some((1, pane, 2, app.tab().current().directory.clone()));
+    let _ = app.update(Message::RunChoice(0));
+    assert_eq!(rx.try_recv().unwrap(), b"git switch other\r");
 }

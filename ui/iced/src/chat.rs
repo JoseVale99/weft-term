@@ -7,7 +7,8 @@ include!("../../shared/agent.rs");
 
 #[derive(Default)]
 pub struct Chat {
-    pub input: String,
+    pub input: iced::widget::text_editor::Content,
+    pub model: Option<String>,
     pub connection: [String; 4],
     pub turns: Vec<(String, String)>,
     pub error: Option<String>,
@@ -103,10 +104,10 @@ impl Chat {
         }
     }
     pub fn send(&mut self, screen: &Screen) -> Task<Ui> {
-        if self.busy || self.pending.is_some() || self.input.trim().is_empty() {
+        if self.busy || self.pending.is_some() || self.input.text().trim().is_empty() {
             return Task::none();
         }
-        let prompt = self.input.clone();
+        let prompt = self.input.text();
         let tools = self.tools;
         let id = self.id;
         let result = self.init().and_then(|a| {
@@ -145,7 +146,7 @@ impl Chat {
             }
             Ok(id) => {
                 self.id = Some(id);
-                self.input.clear();
+                self.input = Default::default();
                 self.turns.push((prompt, String::new()));
                 self.start(|a, e| a.spawn(e).map(|_| ()))
             }
