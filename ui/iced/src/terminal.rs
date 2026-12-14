@@ -18,6 +18,10 @@ pub struct Screen {
     session: Option<Session>,
     input: Option<SyncSender<Vec<u8>>>,
     pub directory: String,
+    pub initial_focus: bool,
+    pub selection: Option<(usize, usize)>,
+    pub branch: String,
+    pub node: String,
     pub offset: usize,
     pub cache: canvas::Cache,
     pub error: Option<String>,
@@ -30,13 +34,17 @@ impl Screen {
             session: None,
             input: None,
             directory: String::new(),
+            initial_focus: false,
+            selection: None,
+            branch: String::new(),
+            node: String::new(),
             offset: 0,
             cache: canvas::Cache::default(),
             error: None,
         }
     }
-    pub fn start(&mut self, id: Pane) -> Task<Message> {
-        match self.spawn(id) {
+    pub fn start(&mut self, tab: u64, id: Pane, context: bool) -> Task<Message> {
+        match self.spawn(tab, id, context) {
             Ok(task) => task,
             Err(e) => {
                 self.error = Some(e.to_string());
@@ -44,19 +52,44 @@ impl Screen {
             }
         }
     }
-    fn spawn(&mut self, id: Pane) -> io::Result<Task<Message>> {
-        let shell = std::env::var("SHELL")
-            .unwrap_or_else(|_| if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
-        let session = Session::spawn_stamped(
+    fn spawn(&mut self, tab: u64, id: Pane, context: bool) -> io::Result<Task<Message>> {
+        static HOOKS: std::sync::OnceLock<crate::shell::ShellIntegration> =
+            std::sync::OnceLock::new();
+        let hooks = HOOKS.get_or_init(|| {
+            crate::shell::ShellIntegration::new(crate::workspace::profile().join("config.toml"))
+        });
+        let cfg = weft_config::Config::load(crate::workspace::config()).unwrap_or_default();
+        let shell = cfg
+            .terminal
+            .shell
+            .or_else(|| std::env::var("SHELL").ok())
+            .unwrap_or_else(|| if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
+        let mut settings = if crate::workspace::config().is_file() {
+            cfg.desktop
+        } else {
+            hooks.preferences().unwrap_or_default()
+        };
+        settings.terminal_context = context;
+        if !crate::workspace::config().is_file() {
+            settings.prompt_user = true;
+            settings.prompt_node = true;
+        }
+        let mut init = hooks.startup(&shell, &settings).map_err(io::Error::other)?;
+        init.env.extend([
+            ("TERM", "xterm-256color".into()),
+            ("COLORTERM", "truecolor".into()),
+        ]);
+        let args = init.args.iter().map(String::as_str).collect::<Vec<_>>();
+        let dir = std::path::Path::new(&self.directory);
+        let session = Session::spawn_stamped_in(
             &shell,
-            &[],
+            &args,
             80,
             24,
-            &[
-                ("TERM", "xterm-256color".into()),
-                ("COLORTERM", "truecolor".into()),
-            ],
+            &init.env,
+            dir.is_absolute().then_some(dir),
         )?;
+        self.branch = branch(&self.directory);
         let mut reader = session.try_clone_master()?;
         let mut writer = session.try_clone_writer()?;
         let (input, rx) = sync_channel::<Vec<u8>>(128);
@@ -67,7 +100,7 @@ impl Screen {
             .spawn(move || {
                 for bytes in rx {
                     if let Err(e) = writer.write_all(&bytes) {
-                        let _ = block_on(errors.send(Message::Ended(id, e.to_string())));
+                        let _ = block_on(errors.send(Message::Ended(tab, id, e.to_string())));
                         break;
                     }
                 }
@@ -80,7 +113,9 @@ impl Screen {
                     match reader.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            if block_on(tx.send(Message::Output(id, buf[..n].to_vec()))).is_err() {
+                            if block_on(tx.send(Message::Output(tab, id, buf[..n].to_vec())))
+                                .is_err()
+                            {
                                 return;
                             }
                         }
@@ -88,7 +123,7 @@ impl Screen {
                         Err(_) => break,
                     }
                 }
-                let _ = block_on(tx.send(Message::Ended(id, "Sesión terminada".into())));
+                let _ = block_on(tx.send(Message::Ended(tab, id, "Sesión terminada".into())));
             })?;
         self.input = Some(input);
         self.session = Some(session);
@@ -114,7 +149,26 @@ impl Screen {
         let reply = self.term.feed(data);
         for event in self.term.take_events() {
             if let weft_term::Event::Cwd(uri) = event {
-                self.directory = weft_term::osc::cwd_from_uri(&uri);
+                let directory = weft_term::osc::cwd_from_uri(&uri);
+                if std::path::Path::new(&directory).is_absolute() {
+                    self.directory = directory;
+                }
+                self.branch = branch(&self.directory);
+            }
+        }
+        self.selection = None;
+        if self.term.grid.cursor().y < self.term.grid.rows() {
+            let y = self.term.grid.cursor().y;
+            for i in (y.saturating_sub(2)..=y).rev() {
+                let line = self.term.grid.view_line(i, 0);
+                if let Some((_, version)) = line.rsplit_once("Node v")
+                    && let Some(v) = version.split_whitespace().next()
+                    && v.len() < 24
+                    && v.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
+                {
+                    self.node = format!("v{v}");
+                    break;
+                }
             }
         }
         self.write(reply);
@@ -131,11 +185,13 @@ impl Screen {
             self.error = Some(e.to_string());
             return;
         }
+        self.selection = None;
         self.term.resize(cols, rows);
         self.offset = self.offset.min(self.term.grid.history_len());
         self.cache.clear();
     }
     pub fn scroll(&mut self, n: isize) {
+        self.selection = None;
         self.offset = self
             .offset
             .saturating_add_signed(n)
@@ -144,6 +200,64 @@ impl Screen {
     }
 }
 
+fn branch(directory: &str) -> String {
+    for ancestor in std::path::Path::new(directory).ancestors() {
+        let head = ancestor.join(".git/HEAD");
+        if let Ok(meta) = head.symlink_metadata()
+            && meta.is_file()
+            && meta.len() < 4096
+            && let Ok(value) = std::fs::read_to_string(head)
+        {
+            return value
+                .trim()
+                .strip_prefix("ref: refs/heads/")
+                .unwrap_or("")
+                .chars()
+                .take(40)
+                .collect();
+        }
+    }
+    String::new()
+}
+impl Screen {
+    pub fn copy_text(&self) -> String {
+        let g = &self.term.grid;
+        let (a, b) = self
+            .selection
+            .filter(|(a, b)| a != b)
+            .unwrap_or((0, g.rows() * g.cols()));
+        let (start, end) = (a.min(b), a.max(b));
+        let mut result = String::new();
+        for y in 0..g.rows() {
+            let row = y * g.cols();
+            if row >= end || row + g.cols() <= start {
+                continue;
+            }
+            let mut line = String::new();
+            for (x, c) in g.view_row(y, self.offset).iter().enumerate() {
+                let i = row + x;
+                if i + if c.wide == weft_term::Wide::Leading {
+                    2
+                } else {
+                    1
+                } > start
+                    && i < end
+                    && c.wide != weft_term::Wide::Trailing
+                    && !c.attrs.hidden
+                {
+                    line.push(c.ch)
+                }
+            }
+            if g.view_row_wrap(y, self.offset) == 0 {
+                result.push_str(line.trim_end());
+                result.push('\n')
+            } else {
+                result.push_str(&line)
+            }
+        }
+        result.trim_end_matches('\n').to_owned()
+    }
+}
 pub fn encode(key: Key<&str>, mods: Modifiers, text: Option<&str>) -> Vec<u8> {
     let value = match key {
         Key::Named(n) => match n {

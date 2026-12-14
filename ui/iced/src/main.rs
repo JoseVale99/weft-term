@@ -1,102 +1,307 @@
 #![forbid(unsafe_code)]
+mod chat;
+mod project;
 mod render;
+#[path = "../../src-tauri/src/shell.rs"]
+mod shell;
 mod terminal;
-
+mod typography;
+mod view;
+mod workspace;
 use iced::{
-    Center, Color, Element, Fill, Task, Theme, keyboard,
-    widget::{
-        button, canvas, column, container,
-        pane_grid::{self, Axis, Pane, PaneGrid},
-        row, space, text,
-    },
+    Color, Task, Theme, keyboard,
+    widget::pane_grid::{self, Axis, Pane},
     window,
 };
-use render::{BASE, FG, GOLD, MUTED, PANEL, Surface};
-use terminal::Screen;
-
+use std::path::{Path, PathBuf};
+use workspace::{Layout, Palette, Preferences, Tab, Workspace, profile};
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
-        .title("Weft · Iced")
-        .window_size((1440., 860.))
-        .transparent(true)
-        .theme(Theme::Dark)
+        .title("Weft")
+        .window(window::Settings {
+            size: iced::Size::new(1440., 860.),
+            min_size: Some(iced::Size::new(780., 470.)),
+            decorations: false,
+            exit_on_close_request: false,
+            transparent: true,
+            ..Default::default()
+        })
+        .theme(|app: &App| {
+            if app.palette().base.r > 0.55 {
+                Theme::Light
+            } else {
+                Theme::Dark
+            }
+        })
         .style(|app, _| iced::theme::Style {
             background_color: Color {
-                a: app.opacity,
-                ..BASE
+                a: app.prefs.opacity,
+                ..app.palette().base
             },
-            text_color: FG,
+            text_color: app.palette().fg,
         })
         .subscription(|app: &App| {
-            let keyboard = keyboard::listen().map(Message::Keyboard);
+            let mut subs = vec![keyboard::listen().map(Message::Keyboard)];
             if app.capture {
-                iced::Subscription::batch([
-                    keyboard,
+                subs.push(
                     iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::Capture),
-                ])
-            } else {
-                keyboard
+                )
             }
+            let s = app.tab().current();
+            if app.focused
+                && app.panel.is_none()
+                && s.error.is_none()
+                && s.offset == 0
+                && s.term.grid.cursor_visible
+            {
+                subs.push(
+                    iced::time::every(std::time::Duration::from_millis(530))
+                        .map(|_| Message::Blink),
+                )
+            }
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::CloseRequested) => {
+                    Some(Message::Window(Win::Exit))
+                }
+                iced::Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
+                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
+                _ => None,
+            }));
+            iced::Subscription::batch(subs)
         })
         .run()
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Panel {
+    Settings,
+    Search,
+    History,
+    Assistant,
+    Usage,
+    Menu,
+    Files,
+    Changes,
+    Split,
+}
+#[derive(Clone, Copy, Debug)]
+enum Win {
+    Exit,
+    Min,
+    Max,
+    Move,
+    Resize(window::Direction),
+}
 #[derive(Debug, Clone)]
 enum Message {
-    Output(Pane, Vec<u8>),
-    Ended(Pane, String),
+    Output(u64, Pane, Vec<u8>),
+    Ended(u64, Pane, String),
     Focus(Pane),
     Resize(Pane, usize, usize),
     Scroll(Pane, isize),
+    Select(Pane, usize, usize),
+    Mouse(Pane, Vec<u8>, bool),
     Split(Axis),
     Drag(pane_grid::ResizeEvent),
     Close(Pane),
     Keyboard(keyboard::Event),
-    Paste(Pane, Option<String>),
+    Paste(u64, Pane, Option<String>),
     Sidebar,
-    Opacity,
     Copy(Pane),
+    Clipboard(Pane),
     Capture,
     Save(window::Screenshot),
+    Blink,
+    Focused(bool),
+    Window(Win),
+    Open(Panel),
+    Dismiss,
+    New,
+    Switch(usize),
+    CloseTab(usize),
+    Reopen,
+    SaveLayout,
+    Restore,
+    Query(String),
+    Jump(usize, Pane, usize),
+    Font(u16),
+    Family(String),
+    Density,
+    Opacity(u16),
+    Cursor,
+    Palette(String),
+    Context(bool),
+    SaveSettings,
+    ChatInput(String),
+    Send,
+    Delta(String),
+    Reply(Result<Option<weft_agent::TokenUsage>, String>),
+    Stop,
+    ClearChat,
+    File(PathBuf),
+    EditFile(iced::widget::text_editor::Action),
+    SaveFile,
+    DiscardFile,
+    ChangesReady(u64, Result<Vec<String>, String>),
+    CopyString(String),
 }
 struct App {
-    panes: pane_grid::State<Screen>,
-    active: Pane,
-    sidebar: bool,
-    opacity: f32,
+    tabs: Vec<Tab>,
+    index: usize,
+    next: u64,
+    closed: Vec<Layout>,
+    prefs: Preferences,
+    themes: Vec<Palette>,
+    panel: Option<Panel>,
+    query: String,
+    notice: String,
+    chat: chat::Chat,
+    files: Vec<PathBuf>,
+    file_root: PathBuf,
+    document: Option<project::Document>,
+    generation: u64,
+    changes: Vec<String>,
     capture: bool,
+    blink: bool,
+    focused: bool,
 }
 impl App {
     fn new() -> (Self, Task<Message>) {
-        let (panes, active) = pane_grid::State::new(Screen::new());
-        let mut app = Self {
-            panes,
-            active,
-            sidebar: true,
-            opacity: 0.94,
+        let mut app = Self::empty();
+        let task = app.add(&Layout::initial(std::env::args().any(|a| a == "--single")));
+        (app, task)
+    }
+    fn empty() -> Self {
+        Self {
+            tabs: vec![],
+            index: 0,
+            next: 0,
+            closed: vec![],
+            prefs: Preferences::load(),
+            themes: workspace::catalog(),
+            panel: None,
+            query: String::new(),
+            notice: String::new(),
+            chat: Default::default(),
+            files: vec![],
+            file_root: PathBuf::new(),
+            document: None,
+            generation: 0,
+            changes: vec![],
             capture: std::env::args().any(|a| a == "--capture"),
-        };
-        let mut tasks = vec![
-            app.panes
-                .get_mut(active)
-                .expect("initial pane exists")
-                .start(active),
-        ];
-        if !std::env::args().any(|a| a == "--single") {
-            tasks.push(app.split(Axis::Vertical));
-            app.active = active;
-            tasks.push(app.split(Axis::Horizontal));
-            app.active = active;
+            blink: true,
+            focused: true,
         }
-        (app, Task::batch(tasks))
+    }
+    fn palette(&self) -> &Palette {
+        self.themes
+            .iter()
+            .find(|p| p.name == self.prefs.theme)
+            .unwrap_or(&self.themes[0])
+    }
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.index]
+    }
+    fn active(&mut self) -> &mut Tab {
+        &mut self.tabs[self.index]
+    }
+    fn add(&mut self, layout: &Layout) -> Task<Message> {
+        self.next += 1;
+        let mut tab = Tab::new(self.next, layout);
+        let task = Task::batch(
+            tab.panes
+                .iter_mut()
+                .map(|(&id, s)| s.start(self.next, id, self.prefs.context)),
+        );
+        self.index = self.tabs.len();
+        self.tabs.push(tab);
+        self.panel = None;
+        task
+    }
+    fn screen(&mut self, tab: u64, id: Pane) -> Option<&mut terminal::Screen> {
+        self.tabs
+            .iter_mut()
+            .find(|t| t.id == tab)?
+            .panes
+            .get_mut(id)
     }
     fn split(&mut self, axis: Axis) -> Task<Message> {
-        if let Some((id, _)) = self.panes.split(axis, self.active, Screen::new()) {
-            self.active = id;
-            return self.panes.get_mut(id).expect("new pane exists").start(id);
+        self.panel = None;
+        let mut screen = terminal::Screen::new();
+        screen.directory = self.tab().current().directory.clone();
+        let context = self.prefs.context;
+        let tab = self.active();
+        if let Some((id, _)) = tab.panes.split(axis, tab.active, screen) {
+            tab.active = id;
+            return tab
+                .panes
+                .get_mut(id)
+                .expect("new pane exists")
+                .start(tab.id, id, context);
         }
         Task::none()
     }
+    fn choose(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.index = index;
+            self.panel = None;
+            self.blink = true
+        }
+    }
+    fn close(&mut self, index: usize) -> Task<Message> {
+        if index >= self.tabs.len() {
+            return Task::none();
+        }
+        if self.tabs.len() == 1 {
+            return self.update(Message::Window(Win::Exit));
+        }
+        self.closed.push(self.tabs.remove(index).layout());
+        if self.closed.len() > 12 {
+            self.closed.remove(0);
+        }
+        self.choose(if self.index > index {
+            self.index - 1
+        } else {
+            self.index.min(self.tabs.len() - 1)
+        });
+        Task::none()
+    }
+    fn open_file(&mut self, path: &Path) -> std::io::Result<()> {
+        if path.is_symlink() || !self.file_root.is_absolute() {
+            return Err(std::io::Error::other("Ruta no válida"));
+        }
+        let path = path.canonicalize()?;
+        if !path.starts_with(&self.file_root) {
+            return Err(std::io::Error::other("Ruta fuera del proyecto"));
+        }
+        if path.is_dir() {
+            let mut files: Vec<_> = path
+                .read_dir()?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    !p.is_symlink()
+                        && !matches!(
+                            p.file_name().and_then(|v| v.to_str()),
+                            Some(".git" | "node_modules" | "target")
+                        )
+                })
+                .take(500)
+                .collect();
+            files.sort();
+            if path != self.file_root
+                && let Some(parent) = path.parent()
+            {
+                files.insert(0, parent.to_path_buf());
+            }
+            self.files = files;
+            self.document = None;
+        } else if path.is_file() {
+            self.document = Some(project::Document::open(&self.file_root, path)?);
+        }
+        Ok(())
+    }
     fn update(&mut self, msg: Message) -> Task<Message> {
+        use Message::*;
         match msg {
             Message::Capture => {
                 self.capture = false;
@@ -120,64 +325,79 @@ impl App {
                     eprintln!("Capture: {e}")
                 }
             }
-            Message::Output(id, bytes) => {
-                if let Some(s) = self.panes.get_mut(id) {
+            Output(tab, id, bytes) => {
+                if let Some(s) = self.screen(tab, id) {
                     s.feed(&bytes)
                 }
             }
-            Message::Ended(id, error) => {
-                if let Some(s) = self.panes.get_mut(id) {
-                    s.end(error)
+            Ended(tab, id, err) => {
+                if let Some(s) = self.screen(tab, id) {
+                    s.end(err)
                 }
             }
-            Message::Resize(id, c, r) => {
-                if let Some(s) = self.panes.get_mut(id) {
+            Resize(id, c, r) => {
+                if let Some(s) = self.active().panes.get_mut(id) {
                     s.resize(c, r)
                 }
             }
-            Message::Scroll(id, n) => {
-                if let Some(s) = self.panes.get_mut(id) {
+            Scroll(id, n) => {
+                if let Some(s) = self.active().panes.get_mut(id) {
                     s.scroll(n)
                 }
             }
-            Message::Focus(id) if self.panes.get(id).is_some() => self.active = id,
-            Message::Drag(ev) => self.panes.resize(ev.split, ev.ratio),
-            Message::Split(axis) => return self.split(axis),
-            Message::Close(id) => {
-                if self.panes.len() == 1 {
-                    return iced::exit();
+            Focus(id) if self.tab().panes.get(id).is_some() => {
+                self.active().active = id;
+                self.blink = true;
+            }
+            Select(id, a, b) => {
+                if let Some(s) = self.active().panes.get_mut(id) {
+                    s.selection = Some((a, b));
+                    self.active().active = id;
+                    self.blink = true;
                 }
-                if let Some((_, next)) = self.panes.close(id)
-                    && id == self.active
+            }
+            Mouse(id, data, focus) => {
+                if let Some(s) = self.active().panes.get_mut(id) {
+                    s.write(data);
+                    if focus {
+                        self.active().active = id
+                    }
+                }
+            }
+            Drag(e) => self.active().panes.resize(e.split, e.ratio),
+            Split(axis) => return self.split(axis),
+            Close(id) => {
+                if self.tab().panes.len() == 1 {
+                    return self.close(self.index);
+                }
+                let t = self.active();
+                if let Some((_, next)) = t.panes.close(id)
+                    && t.active == id
                 {
-                    self.active = next
+                    t.active = next
                 }
             }
-            Message::Sidebar => self.sidebar = !self.sidebar,
-            Message::Opacity => {
-                self.opacity = if self.opacity > 0.96 {
-                    0.86
-                } else if self.opacity < 0.9 {
-                    0.94
-                } else {
-                    1.
+            CloseTab(i) => return self.close(i),
+            Switch(i) => self.choose(i),
+            New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
+            Reopen => {
+                if let Some(layout) = self.closed.pop() {
+                    return self.add(&layout);
                 }
             }
-            Message::Copy(id) => {
-                if let Some(s) = self.panes.get(id) {
-                    let g = &s.term.grid;
-                    return iced::clipboard::write(
-                        (0..g.rows())
-                            .map(|i| g.view_line(i, s.offset))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                            .trim_end()
-                            .to_owned(),
-                    );
+            Sidebar => self.prefs.sidebar = !self.prefs.sidebar,
+            Copy(id) => {
+                if let Some(s) = self.tab().panes.get(id) {
+                    return iced::clipboard::write(s.copy_text());
                 }
             }
-            Message::Paste(id, Some(value)) => {
-                if let Some(s) = self.panes.get_mut(id) {
+            CopyString(v) => return iced::clipboard::write(v),
+            Clipboard(id) => {
+                let tab = self.tab().id;
+                return iced::clipboard::read().map(move |v| Paste(tab, id, v));
+            }
+            Paste(tab, id, Some(value)) => {
+                if let Some(s) = self.screen(tab, id) {
                     let clean = value
                         .replace('\x1b', "")
                         .replace("\r\n", "\n")
@@ -189,30 +409,230 @@ impl App {
                     }
                 }
             }
-            Message::Keyboard(keyboard::Event::KeyPressed {
+            Window(Win::Exit) if self.document.as_ref().is_some_and(|d| d.dirty) => {
+                self.panel = Some(Panel::Files);
+                self.notice = "Guarda o descarta el borrador antes de salir".into();
+            }
+            Window(w) => {
+                return window::latest().and_then(move |id| match w {
+                    Win::Min => window::minimize(id, true),
+                    Win::Max => window::toggle_maximize(id),
+                    Win::Move => window::drag(id),
+                    Win::Exit => iced::exit(),
+                    Win::Resize(dir) => window::drag_resize(id, dir),
+                });
+            }
+            Blink => self.blink = !self.blink,
+            Focused(f) => {
+                self.focused = f;
+                self.blink = true;
+            }
+            Open(p) => {
+                self.notice.clear();
+                if self.panel == Some(p) {
+                    self.panel = None;
+                    return Task::none();
+                }
+                self.panel = Some(p);
+                if p == Panel::Changes {
+                    self.generation += 1;
+                    let generation = self.generation;
+                    self.changes.clear();
+                    self.notice = "Consultando Git…".into();
+                    let root = PathBuf::from(&self.tab().current().directory);
+                    let (tx, rx) = iced::futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(project::changes(&root).map_err(|e| e.to_string()));
+                    });
+                    return Task::perform(
+                        async move {
+                            rx.await
+                                .unwrap_or_else(|_| Err("Consulta interrumpida".into()))
+                        },
+                        move |r| ChangesReady(generation, r),
+                    );
+                }
+                if p == Panel::Files && !self.document.as_ref().is_some_and(|d| d.dirty) {
+                    self.document = None;
+                    self.files.clear();
+                    let root = PathBuf::from(&self.tab().current().directory);
+                    self.file_root = root.canonicalize().unwrap_or_default();
+                    if let Err(e) = self.open_file(&root) {
+                        self.notice = e.to_string()
+                    }
+                }
+                if matches!(p, Panel::Search | Panel::Assistant) {
+                    return iced::widget::operation::focus("entry");
+                }
+            }
+            ChangesReady(n, r) if self.panel == Some(Panel::Changes) && n == self.generation => {
+                self.notice = match r {
+                    Ok(rows) if rows.is_empty() => "Sin cambios".into(),
+                    Ok(rows) => {
+                        self.changes = rows;
+                        String::new()
+                    }
+                    Err(e) => e,
+                }
+            }
+            ChangesReady(..) => {}
+            EditFile(action) => {
+                if let Some(d) = &mut self.document {
+                    d.edit(action);
+                    self.notice.clear()
+                }
+            }
+            SaveFile => {
+                if let Some(d) = &mut self.document {
+                    self.notice = match d.save(&self.file_root) {
+                        Ok(()) => "Guardado".into(),
+                        Err(e) => e.to_string(),
+                    }
+                }
+            }
+            DiscardFile => {
+                self.document = None;
+                self.notice.clear()
+            }
+            File(path) => {
+                self.notice.clear();
+                if let Err(e) = self.open_file(&path) {
+                    self.notice = e.to_string()
+                }
+            }
+            Dismiss => self.panel = None,
+            Query(q) => self.query = q,
+            Jump(tab, id, offset) => {
+                self.choose(tab);
+                if let Some(s) = self.active().panes.get_mut(id) {
+                    s.scroll(-(s.offset as isize));
+                    s.scroll(offset as isize);
+                    self.active().active = id
+                }
+            }
+            Density => {
+                self.prefs.density = (self.prefs.density + 1) % 3;
+                self.invalidate();
+            }
+            Family(name) => {
+                self.prefs.family = name;
+                self.prefs.advance = typography::advance(&self.prefs.family, self.prefs.font);
+                self.invalidate();
+            }
+            Font(n) => {
+                self.prefs.advance = typography::advance(&self.prefs.family, n);
+                self.prefs.font = n;
+                self.invalidate()
+            }
+            Opacity(n) => self.prefs.opacity = f32::from(n) / 100.,
+            Context(on) => self.prefs.context = on,
+            Cursor => self.prefs.cursor = (self.prefs.cursor + 1) % 3,
+            Palette(name) => {
+                self.prefs.theme = name;
+                self.invalidate()
+            }
+            SaveSettings => {
+                self.notice = match workspace::save(&profile().join("settings.json"), &self.prefs) {
+                    Ok(()) => "Ajustes guardados".into(),
+                    Err(e) => e.to_string(),
+                }
+            }
+            SaveLayout => {
+                let ws = Workspace {
+                    active: self.index,
+                    tabs: self.tabs.iter().map(Tab::layout).collect(),
+                };
+                self.notice = if ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
+                    "Máximo 32 paneles guardados".into()
+                } else {
+                    match workspace::save(&profile().join("workspace.json"), &ws) {
+                        Ok(()) => "Espacio guardado".into(),
+                        Err(e) => e.to_string(),
+                    }
+                };
+            }
+            Restore => match Workspace::read(&profile().join("workspace.json")) {
+                Ok(ws) => {
+                    let first = self.tabs.len();
+                    let tasks = Task::batch(ws.tabs.iter().map(|l| self.add(l)));
+                    self.choose(first + ws.active);
+                    return tasks;
+                }
+                Err(e) => self.notice = e.to_string(),
+            },
+            ChatInput(s) => self.chat.input = s,
+            Send => return self.chat.send(),
+            Delta(s) => {
+                if let Some((_, reply)) = self.chat.turns.last_mut() {
+                    reply.push_str(&s)
+                }
+            }
+            Reply(result) => {
+                self.chat.cancel = None;
+                match result {
+                    Ok(Some(usage)) => {
+                        if let Some(n) = usage
+                            .total_tokens
+                            .or_else(|| Some(usage.input_tokens? + usage.output_tokens?))
+                        {
+                            self.chat.tokens = self.chat.tokens.saturating_add(n);
+                            self.chat.measured += 1
+                        }
+                    }
+                    Err(e) => self.chat.error = Some(e),
+                    _ => {}
+                }
+            }
+            Stop => {
+                if let Some(flag) = &self.chat.cancel {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed)
+                }
+            }
+            ClearChat if self.chat.cancel.is_none() => {
+                self.chat.turns.clear();
+                self.chat.error = None
+            }
+            Keyboard(keyboard::Event::KeyPressed {
                 key,
                 modifiers,
                 text,
                 ..
             }) => {
-                let id = self.active;
-                if modifiers.control()
+                let id = self.tab().active;
+                if modifiers.command()
                     && modifiers.shift()
                     && let keyboard::Key::Character(ch) = key.as_ref()
                 {
                     match ch.to_ascii_lowercase().as_str() {
-                        "v" => return iced::clipboard::read().map(move |v| Message::Paste(id, v)),
-                        "c" => return self.update(Message::Copy(id)),
+                        "v" if self.panel.is_none() => return self.update(Clipboard(id)),
+                        "c" if self.panel.is_none() => return self.update(Copy(id)),
                         "d" => return self.split(Axis::Vertical),
                         "e" => return self.split(Axis::Horizontal),
-                        "w" => return self.update(Message::Close(id)),
+                        "w" => return self.update(Close(id)),
+                        "t" => return self.update(New),
+                        "f" => return self.update(Open(Panel::Search)),
+                        "b" => return self.update(Sidebar),
+                        "s" => return self.update(SaveLayout),
+                        "a" => return self.update(Open(Panel::Assistant)),
                         _ => {}
                     }
                 }
-                let bytes = terminal::encode(key.as_ref(), modifiers, text.as_deref());
-                if !bytes.is_empty()
-                    && let Some(s) = self.panes.get_mut(id)
+                if key == keyboard::Key::Named(keyboard::key::Named::Escape) && self.panel.is_some()
                 {
+                    return self.update(Dismiss);
+                }
+                if modifiers.control() && key == keyboard::Key::Named(keyboard::key::Named::Tab) {
+                    return self.update(Switch((self.index + 1) % self.tabs.len()));
+                }
+                if self.panel.is_some() {
+                    return Task::none();
+                }
+                let bytes = terminal::encode(key.as_ref(), modifiers, text.as_deref());
+                self.blink = true;
+                if !bytes.is_empty()
+                    && let Some(s) = self.active().panes.get_mut(id)
+                {
+                    s.selection = None;
                     if s.offset != 0 {
                         s.offset = 0;
                         s.cache.clear()
@@ -224,168 +644,44 @@ impl App {
         }
         Task::none()
     }
-    fn view(&self) -> Element<'_, Message> {
-        let current = self
-            .panes
-            .get(self.active)
-            .expect("focus tracks an open pane");
-        let title = current.term.grid.title.trim();
-        let title = if title.is_empty() {
-            current.directory.as_str()
-        } else {
-            title
-        };
-        let caption = title
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(56)
-            .collect::<String>();
-        let bar = container(
-            row![
-                action("☰", Message::Sidebar),
-                container(text(">_").size(15).color(BASE))
-                    .padding([3, 6])
-                    .style(|_| container::background(GOLD).border(iced::border::rounded(6))),
-                text("Weft").size(16).color(FG),
-                text(caption).size(12).color(MUTED),
-                space().width(Fill),
-                action("Dividir  →", Message::Split(Axis::Vertical)),
-                action("Dividir  ↓", Message::Split(Axis::Horizontal)),
-                action(
-                    &format!("Opacidad  {:.0}%", self.opacity * 100.),
-                    Message::Opacity
-                )
-            ]
-            .align_y(Center)
-            .spacing(12),
-        )
-        .padding([8, 14])
-        .style(|_| container::background(PANEL));
-        let mut ids: Vec<_> = self.panes.iter().map(|(p, _)| *p).collect();
-        ids.sort();
-        let mut list =
-            column![text("SESIONES").color(MUTED).size(11), space().height(8)].spacing(6);
-        for (n, &id) in ids.iter().enumerate() {
-            let active = id == self.active;
-            list = list.push(
-                button(
-                    text(format!("  >_    Terminal  {}", n + 1))
-                        .size(13)
-                        .color(if active { GOLD } else { FG }),
-                )
-                .width(Fill)
-                .padding(10)
-                .on_press(Message::Focus(id))
-                .style(move |_, status| {
-                    let bg = if active {
-                        iced::color!(0x33374a)
-                    } else if status == button::Status::Hovered {
-                        PANEL
-                    } else {
-                        Color::TRANSPARENT
-                    };
-                    button::Style {
-                        background: Some(bg.into()),
-                        border: iced::border::rounded(6),
-                        ..Default::default()
-                    }
-                }),
-            );
+    fn invalidate(&mut self) {
+        for t in &self.tabs {
+            for (_, s) in t.panes.iter() {
+                s.cache.clear()
+            }
         }
-        let sidebar = container(
-            list.push(space().height(Fill))
-                .push(text("Ctrl Shift D    Dividir  →").size(12).color(MUTED))
-                .push(text("Ctrl Shift E     Dividir  ↓").size(12).color(MUTED)),
-        )
-        .width(190)
-        .padding([20, 12])
-        .style(|_| container::background(Color { a: 0.65, ..PANEL }));
-        let grid = PaneGrid::new(&self.panes, |id, s, _| {
-            let active = id == self.active;
-            let name = ids.iter().position(|p| *p == id).unwrap_or_default() + 1;
-            let label = if let Some(reason) = &s.error {
-                reason.clone()
-            } else if s.offset > 0 {
-                format!("Historial   +{}", s.offset)
-            } else if active {
-                "●  En foco".into()
-            } else {
-                String::new()
-            };
-            let head = container(
-                row![
-                    text(format!("Terminal  {name}")).size(13).color(MUTED),
-                    space().width(Fill),
-                    text(label).color(GOLD).size(12),
-                    action("Copiar", Message::Copy(id)),
-                    action("×", Message::Close(id))
-                ]
-                .align_y(Center)
-                .spacing(8),
-            )
-            .padding([3, 10])
-            .style(|_| container::background(PANEL));
-            let line = container(space().height(2).width(Fill))
-                .style(move |_| container::background(if active { GOLD } else { PANEL }));
-            let surface = canvas(Surface {
-                screen: s,
-                id,
-                active,
-            })
-            .width(Fill)
-            .height(Fill);
-            pane_grid::Content::new(column![line, head, surface]).style(move |_| container::Style {
-                border: iced::Border {
-                    width: 1.,
-                    color: Color {
-                        a: if active { 0.28 } else { 0.15 },
-                        ..MUTED
-                    },
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
-        })
-        .on_click(Message::Focus)
-        .on_resize(6, Message::Drag)
-        .spacing(5)
-        .min_size(105.);
-        let mut body = row![];
-        if self.sidebar {
-            body = body.push(sidebar);
-        }
-        let footer = container(row![
-            text("Terminal    /    Kalamkari Indigo (Dark)")
-                .size(12)
-                .color(MUTED),
-            space().width(Fill),
-            text(format!(
-                "{} × {}     ·     {} {}",
-                current.term.grid.cols(),
-                current.term.grid.rows(),
-                ids.len(),
-                if ids.len() == 1 { "panel" } else { "paneles" }
-            ))
-            .size(12)
-            .color(MUTED)
-        ])
-        .padding([6, 14])
-        .style(|_| container::background(PANEL));
-        column![bar, body.push(grid).height(Fill), footer].into()
     }
 }
-fn action(label: &str, msg: Message) -> Element<'static, Message> {
-    button(text(label.to_owned()).size(13).color(FG))
-        .padding([5, 8])
-        .on_press(msg)
-        .style(|_, status| button::Style {
-            background: match status {
-                button::Status::Hovered => Some(iced::color!(0x323e5c).into()),
-                button::Status::Pressed => Some(BASE.into()),
-                _ => None,
-            },
-            border: iced::border::rounded(6),
-            ..Default::default()
-        })
-        .into()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn late_output_cannot_leak_into_a_sibling_tab() {
+        let mut app = App::empty();
+        app.tabs = (1..=2)
+            .map(|n| Tab::new(n, &Layout::initial(true)))
+            .collect();
+        let pane = app.tabs[1].active;
+        let _ = app.update(Message::Output(2, pane, b"background".to_vec()));
+        assert!(app.tabs[1].current().copy_text().contains("background"));
+        assert!(!app.tab().current().copy_text().contains("background"));
+        let _ = app.update(Message::CloseTab(1));
+        let _ = app.update(Message::Ended(2, pane, "late".into()));
+        assert!(app.tab().current().error.is_none());
+    }
+    #[test]
+    fn closed_drawer_keeps_edits_and_blocks_exit() {
+        let mut app = App::empty();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("empty");
+        std::fs::write(&path, "").unwrap();
+        app.document = Some(project::Document::open(&root, path).unwrap());
+        use iced::widget::text_editor::{Action, Edit};
+        let _ = app.update(Message::EditFile(Action::Edit(Edit::Insert('z'))));
+        let _ = app.update(Message::Dismiss);
+        let _ = app.update(Message::Window(Win::Exit));
+        assert_eq!(app.panel, Some(Panel::Files));
+        assert_eq!(app.document.unwrap().content.text(), "z");
+    }
 }

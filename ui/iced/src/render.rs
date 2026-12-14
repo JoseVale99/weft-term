@@ -8,27 +8,20 @@ use iced::{
 };
 use weft_term::{Color as Ink, Wide};
 
-pub const FG: Color = iced::color!(0xede3cf);
-pub const MUTED: Color = iced::color!(0x9ba4bb);
-pub const GOLD: Color = iced::color!(0xeab84a);
-pub const BASE: Color = iced::color!(0x141c34);
-pub const PANEL: Color = iced::color!(0x1b243f);
-const WIDTH: f32 = 8.4;
-const HEIGHT: f32 = 20.;
-const PAD: f32 = 10.;
-
-fn color(ink: Ink, fallback: Color) -> Color {
+use crate::workspace::{Palette, Preferences};
+fn metrics(p: &Preferences) -> (f32, f32, f32) {
+    let (padding, scale) = match p.density {
+        0 => (8., 1.25),
+        2 => (16., 1.7),
+        _ => (12., 1.45),
+    };
+    (p.advance, (f32::from(p.font) * scale).ceil(), padding)
+}
+fn color(ink: Ink, fallback: Color, p: &Palette) -> Color {
     match ink {
         Ink::Default => fallback,
         Ink::Rgb(r, g, b) => Color::from_rgb8(r, g, b),
-        Ink::Indexed(i @ 0..=15) => {
-            let v: [u32; 16] = [
-                0x131a30, 0xf9846c, 0xa9c47f, 0xeac46a, 0x93aaeb, 0xde8fb0, 0x6ec6b6, 0xadaaa6,
-                0x8d93a8, 0xf9846c, 0xa9c47f, 0xeac46a, 0x93aaeb, 0xde8fb0, 0x6ec6b6, 0xede3cf,
-            ];
-            let [_, r, g, b] = v[i as usize].to_be_bytes();
-            Color::from_rgb8(r, g, b)
-        }
+        Ink::Indexed(i @ 0..=15) => p.ansi[i as usize],
         Ink::Indexed(i @ 16..=231) => {
             let n = i - 16;
             let l = [0, 95, 135, 175, 215, 255];
@@ -41,28 +34,116 @@ fn color(ink: Ink, fallback: Color) -> Color {
         }
     }
 }
-fn dimensions(size: Size) -> (usize, usize) {
+fn dimensions(size: Size, font: &Preferences) -> (usize, usize) {
+    let (width, height, padding) = metrics(font);
     (
-        ((size.width - PAD * 2.) / WIDTH) as usize,
-        ((size.height - PAD * 2.) / HEIGHT) as usize,
+        ((size.width - padding * 2.) / width + 0.0001) as usize,
+        ((size.height - padding * 2.) / height) as usize,
     )
 }
 pub struct Surface<'a> {
     pub screen: &'a Screen,
     pub id: Pane,
     pub active: bool,
+    pub palette: &'a Palette,
+    pub prefs: &'a Preferences,
+    pub blink: bool,
 }
 impl canvas::Program<Message> for Surface<'_> {
-    type State = ();
+    type State = Option<usize>;
     fn update(
         &self,
-        _: &mut (),
+        drag: &mut Self::State,
         event: &iced::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         let grid = &self.screen.term.grid;
-        let (cols, rows) = dimensions(bounds.size());
+        let (width, height, padding) = metrics(self.prefs);
+        let (cols, rows) = dimensions(bounds.size(), self.prefs);
+        if let iced::Event::Mouse(event) = event {
+            if let Some(pos) = cursor.position_from(bounds.position()) {
+                let y = (((pos.y - padding) / height) as usize).min(grid.rows() - 1);
+                let x = (((pos.x - padding) / width).round() as usize).min(grid.cols());
+                let cell = y * grid.cols() + x;
+                let inside = cursor.is_over(bounds);
+                let mode = self.screen.term.mouse();
+                if mode.active() && inside {
+                    let (code, release) = match event {
+                        mouse::Event::ButtonPressed(mouse::Button::Left) => {
+                            *drag = Some(cell);
+                            (0, false)
+                        }
+                        mouse::Event::ButtonReleased(mouse::Button::Left) => {
+                            *drag = None;
+                            (0, true)
+                        }
+                        mouse::Event::ButtonPressed(mouse::Button::Right) => (2, false),
+                        mouse::Event::ButtonReleased(mouse::Button::Right) => (2, true),
+                        mouse::Event::CursorMoved { .. }
+                            if mode.any || (mode.drag && drag.is_some()) =>
+                        {
+                            (if drag.is_some() { 32 } else { 35 }, false)
+                        }
+                        mouse::Event::WheelScrolled { delta } => {
+                            let dy = match delta {
+                                mouse::ScrollDelta::Lines { y, .. }
+                                | mouse::ScrollDelta::Pixels { y, .. } => *y,
+                            };
+                            (if dy > 0. { 64 } else { 65 }, false)
+                        }
+                        _ => return None,
+                    };
+                    let col = (((pos.x - padding) / width) as usize).min(grid.cols() - 1) + 1;
+                    let data = if mode.sgr {
+                        format!(
+                            "\x1b[<{code};{col};{}{}",
+                            y + 1,
+                            if release { 'm' } else { 'M' }
+                        )
+                        .into_bytes()
+                    } else {
+                        vec![
+                            27,
+                            91,
+                            77,
+                            if release { 35 } else { code + 32 },
+                            (col + 32).min(255) as u8,
+                            (y + 33).min(255) as u8,
+                        ]
+                    };
+                    return Some(canvas::Action::publish(Message::Mouse(
+                        self.id,
+                        data,
+                        !matches!(event, mouse::Event::CursorMoved { .. }),
+                    )));
+                }
+                let msg = match event {
+                    mouse::Event::ButtonPressed(mouse::Button::Left) if inside => {
+                        *drag = Some(cell);
+                        Some(Message::Select(self.id, cell, cell))
+                    }
+                    mouse::Event::CursorMoved { .. } if drag.is_some() && !mode.active() => {
+                        drag.map(|a| Message::Select(self.id, a, cell))
+                    }
+                    mouse::Event::ButtonReleased(mouse::Button::Left) => {
+                        *drag = None;
+                        None
+                    }
+                    mouse::Event::ButtonPressed(mouse::Button::Right) if inside => {
+                        Some(Message::Clipboard(self.id))
+                    }
+                    _ => None,
+                };
+                if let Some(msg) = msg {
+                    return Some(canvas::Action::publish(msg));
+                }
+            }
+            if matches!(event, mouse::Event::ButtonReleased(_)) {
+                *drag = None;
+            }
+        }
+
         let msg = match event {
             iced::Event::Window(iced::window::Event::RedrawRequested(_))
                 if cols >= 2 && rows >= 1 && (cols, rows) != (grid.cols(), grid.rows()) =>
@@ -72,7 +153,7 @@ impl canvas::Program<Message> for Surface<'_> {
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
                 let lines = match delta {
                     mouse::ScrollDelta::Lines { y, .. } => y * 3.,
-                    mouse::ScrollDelta::Pixels { y, .. } => y / HEIGHT,
+                    mouse::ScrollDelta::Pixels { y, .. } => y / height,
                 };
                 Message::Scroll(self.id, (lines.abs().ceil() * lines.signum()) as isize)
             }
@@ -82,17 +163,20 @@ impl canvas::Program<Message> for Surface<'_> {
     }
     fn draw(
         &self,
-        _: &(),
+        _: &Self::State,
         renderer: &Renderer,
         _: &Theme,
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let grid = &self.screen.term.grid;
+        let (width, height, padding) = metrics(self.prefs);
+        let p = self.palette;
+        let family = crate::typography::font(&self.prefs.family);
         let mut layers = vec![self.screen.cache.draw(renderer, bounds.size(), |frame| {
             for y in 0..grid.rows() {
                 let row = grid.view_row(y, self.screen.offset);
-                let top = PAD + y as f32 * HEIGHT;
+                let top = padding + y as f32 * height;
                 let mut x = 0;
                 while x < row.len() {
                     let cell = row[x];
@@ -107,16 +191,16 @@ impl canvas::Program<Message> for Surface<'_> {
                             end += 1
                         }
                     }
-                    let left = PAD + x as f32 * WIDTH;
-                    let mut fg = color(cell.fg, FG);
-                    let mut bg = color(cell.bg, BASE);
+                    let left = padding + x as f32 * width;
+                    let mut fg = color(cell.fg, p.fg, p);
+                    let mut bg = color(cell.bg, p.base, p);
                     if cell.attrs.reverse {
                         std::mem::swap(&mut fg, &mut bg);
                     }
                     if cell.bg != Ink::Default || cell.attrs.reverse {
                         frame.fill_rectangle(
                             Point::new(left, top),
-                            Size::new((end - x) as f32 * WIDTH, HEIGHT),
+                            Size::new((end - x) as f32 * width, height),
                             bg,
                         )
                     }
@@ -137,21 +221,21 @@ impl canvas::Program<Message> for Surface<'_> {
                                 } else {
                                     iced::font::Style::Normal
                                 },
-                                ..Font::MONOSPACE
+                                ..family
                             };
                             frame.fill_text(canvas::Text {
                                 content: cells[..=last].iter().map(|c| c.ch).collect(),
                                 position: Point::new(left, top),
                                 color: fg,
                                 font,
-                                size: 14.into(),
+                                size: f32::from(self.prefs.font).into(),
                                 ..Default::default()
                             });
                         }
                         if cell.attrs.underline {
                             frame.fill_rectangle(
-                                Point::new(left, top + 18.),
-                                Size::new((end - x) as f32 * WIDTH, 1.),
+                                Point::new(left, top + height - 2.),
+                                Size::new((end - x) as f32 * width, 1.),
                                 fg,
                             )
                         }
@@ -160,17 +244,49 @@ impl canvas::Program<Message> for Surface<'_> {
                 }
             }
         })];
+        if let Some((a, b)) = self.screen.selection
+            && a != b
+        {
+            let mut frame = Frame::new(renderer, bounds.size());
+            for y in 0..grid.rows() {
+                let start = a.min(b).saturating_sub(y * grid.cols()).min(grid.cols());
+                let end = a.max(b).saturating_sub(y * grid.cols()).min(grid.cols());
+                if end > start {
+                    frame.fill_rectangle(
+                        Point::new(padding + start as f32 * width, padding + y as f32 * height),
+                        Size::new((end - start) as f32 * width, height),
+                        Color {
+                            a: 0.28,
+                            ..p.accent
+                        },
+                    );
+                }
+            }
+            layers.push(frame.into_geometry());
+        }
         if self.active
+            && self.blink
             && grid.cursor_visible
             && self.screen.offset == 0
             && self.screen.error.is_none()
         {
             let mut frame = Frame::new(renderer, bounds.size());
             let c = grid.cursor();
+            let (w, h) = match self.prefs.cursor {
+                1 => (2., height),
+                2 => (width, height),
+                _ => (width, 2.),
+            };
             frame.fill_rectangle(
-                Point::new(PAD + c.x as f32 * WIDTH, PAD + c.y as f32 * HEIGHT + 18.),
-                Size::new(WIDTH, 2.),
-                GOLD,
+                Point::new(
+                    padding + c.x as f32 * width,
+                    padding + (c.y + 1) as f32 * height - h,
+                ),
+                Size::new(w, h),
+                Color {
+                    a: if self.prefs.cursor == 2 { 0.5 } else { 1. },
+                    ..p.accent
+                },
             );
             layers.push(frame.into_geometry());
         }
@@ -182,11 +298,18 @@ mod tests {
     use super::*;
     #[test]
     fn ansi_colors_and_viewport() {
-        assert_eq!(color(Ink::Indexed(196), FG), Color::from_rgb8(255, 0, 0));
+        let p = &crate::workspace::catalog()[0];
         assert_eq!(
-            color(Ink::Indexed(255), FG),
+            color(Ink::Indexed(196), p.fg, p),
+            Color::from_rgb8(255, 0, 0)
+        );
+        assert_eq!(
+            color(Ink::Indexed(255), p.fg, p),
             Color::from_rgb8(238, 238, 238)
         );
-        assert_eq!(dimensions(Size::new(692., 500.)), (80, 24));
+        assert_eq!(
+            dimensions(Size::new(696., 528.), &Preferences::default()),
+            (80, 24)
+        );
     }
 }
