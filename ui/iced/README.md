@@ -1,4 +1,4 @@
-# Weft nativo 0.2.0-alpha.2
+# Weft nativo 0.2.0-alpha.3
 
 Aplicación experimental en Rust, Iced y WGPU con el motor de terminal de Weft.
 Se ejecuta en paralelo al escritorio Tauri. No sustituye el paquete instalado
@@ -71,6 +71,17 @@ Ocultar el panel conserva el borrador. Descartar lo elimina.
 
 La búsqueda de archivos recorre hasta 20.000 entradas y presenta hasta
 100 resultados. Se inicia al pulsar Intro en el panel de archivos.
+
+## Apariencia
+
+Desde Ajustes o con `./weft-iced --opengl --settings` se abre la página
+central de Apariencia. Es posible buscar por nombre o identificador, filtrar
+las paletas y previsualizar los cambios antes de guardarlos. El primer arranque
+sin preferencias usa Carbon. Los perfiles existentes mantienen su tema.
+Esc vuelve a la terminal. Importar TOML lee el portapapeles y Exportar TOML
+copia los ajustes visuales compatibles. Las paletas personalizadas se
+transfieren por separado mediante JSON en Crear tema. La opción de idioma
+actualiza la página de Apariencia. El resto del escritorio sigue en español.
 
 ## Asistente
 

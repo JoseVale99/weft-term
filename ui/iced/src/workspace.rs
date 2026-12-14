@@ -47,9 +47,10 @@ pub fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
     }
     result
 }
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub english: bool,
     pub family: String,
     pub density: u8,
     #[serde(skip)]
@@ -64,8 +65,9 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            theme: "heritage-kalamkari-indigo-dark".into(),
-            opacity: 0.93,
+            theme: "weft-dark".into(),
+            english: false,
+            opacity: 1.,
             font: 14,
             family: "Monospace".into(),
             density: 1,
@@ -86,21 +88,7 @@ impl Preferences {
                 if config().is_file()
                     && let Ok(c) = weft_config::Config::load(config())
                 {
-                    prefs.theme = c.terminal.theme;
-                    prefs.opacity = f32::from(c.terminal.opacity) / 100.;
-                    prefs.font = c.terminal.font_size;
-                    prefs.cursor = match c.desktop.cursor {
-                        weft_config::Cursor::Underline => 0,
-                        weft_config::Cursor::Bar => 1,
-                        weft_config::Cursor::Block => 2,
-                    };
-                    prefs.density = match c.desktop.density {
-                        weft_config::Density::Compact => 0,
-                        weft_config::Density::Normal => 1,
-                        weft_config::Density::Comfortable => 2,
-                    };
-                    prefs.family = c.desktop.font_family;
-                    prefs.context = c.desktop.terminal_context;
+                    prefs = from_config(c);
                 }
                 prefs
             });
@@ -402,6 +390,89 @@ pub fn names() -> Vec<String> {
     names.sort();
     names
 }
+
+fn from_config(c: weft_config::Config) -> Preferences {
+    let mut prefs = Preferences {
+        english: c.desktop.language == weft_config::DesktopLanguage::En,
+        sidebar: c.desktop.vertical_tabs,
+        ..Default::default()
+    };
+    prefs.theme = c.terminal.theme;
+    prefs.opacity = f32::from(c.terminal.opacity) / 100.;
+    prefs.font = c.terminal.font_size;
+    prefs.cursor = match c.desktop.cursor {
+        weft_config::Cursor::Underline => 0,
+        weft_config::Cursor::Bar => 1,
+        weft_config::Cursor::Block => 2,
+    };
+    prefs.density = match c.desktop.density {
+        weft_config::Density::Compact => 0,
+        weft_config::Density::Normal => 1,
+        weft_config::Density::Comfortable => 2,
+    };
+    prefs.family = c.desktop.font_family;
+    prefs.context = c.desktop.terminal_context;
+
+    prefs
+}
+pub fn import(value: &str, themes: &[Palette]) -> Result<Preferences, String> {
+    if value.trim().is_empty() || value.len() > 65536 {
+        return Err("TOML vacío o demasiado grande".into());
+    }
+    let c = toml::from_str::<weft_config::Config>(value).map_err(|e| e.to_string())?;
+    let mut prefs = from_config(c);
+    if !themes.iter().any(|p| p.name == prefs.theme) {
+        return Err("Tema no disponible".into());
+    }
+    prefs.font = prefs.font.clamp(9, 32);
+    prefs.opacity = prefs.opacity.clamp(0.1, 1.);
+    prefs.advance = crate::typography::advance(&prefs.family, prefs.font);
+    Ok(prefs)
+}
+pub fn export(p: &Preferences) -> Result<String, String> {
+    use weft_config::{Cursor, Density, Desktop, DesktopLanguage};
+    #[derive(Serialize)]
+    struct Appearance<'a> {
+        terminal: Terminal<'a>,
+        desktop: Desktop,
+    }
+    #[derive(Serialize)]
+    struct Terminal<'a> {
+        theme: &'a str,
+        font_size: u16,
+        opacity: u8,
+    }
+    let desktop = Desktop {
+        font_family: p.family.clone(),
+        vertical_tabs: p.sidebar,
+        terminal_context: p.context,
+        language: if p.english {
+            DesktopLanguage::En
+        } else {
+            DesktopLanguage::Es
+        },
+        cursor: match p.cursor {
+            1 => Cursor::Bar,
+            2 => Cursor::Block,
+            _ => Cursor::Underline,
+        },
+        density: match p.density {
+            0 => Density::Compact,
+            2 => Density::Comfortable,
+            _ => Density::Normal,
+        },
+        ..Default::default()
+    };
+    toml::to_string_pretty(&Appearance {
+        terminal: Terminal {
+            theme: &p.theme,
+            font_size: p.font,
+            opacity: (p.opacity * 100.).round() as u8,
+        },
+        desktop,
+    })
+    .map_err(|e| e.to_string())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,7 +489,7 @@ mod tests {
         let list = catalog();
         let p = list
             .iter()
-            .find(|p| p.name == Preferences::default().theme)
+            .find(|p| p.name == "heritage-kalamkari-indigo-dark")
             .expect("indigo");
         assert_eq!(p.accent, iced::color!(0xeab84a));
         assert!(list.len() > 10)

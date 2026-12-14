@@ -12,9 +12,15 @@ type El<'a> = Element<'a, Message>;
 type Icon = &'static [u8];
 macro_rules! icon {
     ($file:literal) => {
-        include_bytes!(concat!("../icons/", $file, ".svg")) as Icon
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/icons/",
+            $file,
+            ".svg"
+        )) as Icon
     };
 }
+mod appearance;
 fn alpha(color: Color, a: f32) -> Color {
     Color { a, ..color }
 }
@@ -102,6 +108,7 @@ impl App {
         let muted = p.muted;
         let accent = p.accent;
         let current = self.tab().current();
+        let settings = self.panel == Some(Panel::Settings);
         let top = container(
             row![
                 control(icon!("x"), "", muted, Window(Win::Exit)),
@@ -110,7 +117,8 @@ impl App {
                     .style(style(fg, false))
                     .on_press(Window(Win::Min)),
                 control(icon!("square"), "", muted, Window(Win::Max)),
-                space().width(6),
+                container(space().width(1).height(32)).style(paint(alpha(fg, 0.03))),
+                space().width(4),
                 container(glyph(icon!("square-terminal"), p.base, 16))
                     .padding(5)
                     .style(move |_| container::background(accent).border(iced::border::rounded(6))),
@@ -118,12 +126,23 @@ impl App {
                     weight: iced::font::Weight::Semibold,
                     ..Default::default()
                 }),
-                mouse_area(space().height(42).width(Fill))
+                mouse_area(space().height(if settings { 37 } else { 42 }).width(Fill))
                     .on_press(Window(Win::Move))
                     .on_double_click(Window(Win::Max)),
-                control(icon!("search"), "Buscar", fg, Open(Panel::Search)),
-                control(icon!("columns-2"), "Dividir", fg, Open(Panel::Split)),
-                control(icon!("ellipsis"), "", fg, Open(Panel::Menu))
+                if settings {
+                    row![
+                        control(icon!("plus"), "", muted, New),
+                        control(icon!("columns-2"), "", muted, Open(Panel::Split))
+                    ]
+                    .spacing(4)
+                } else {
+                    row![
+                        control(icon!("search"), "Buscar", fg, Open(Panel::Search)),
+                        control(icon!("columns-2"), "Dividir", fg, Open(Panel::Split)),
+                        control(icon!("ellipsis"), "", fg, Open(Panel::Menu))
+                    ]
+                    .spacing(4)
+                }
             ]
             .padding([2, 12])
             .spacing(4)
@@ -132,7 +151,7 @@ impl App {
         .style(paint(alpha(p.panel, 0.85)));
         let mut items = column![].spacing(3);
         for (i, t) in self.tabs.iter().enumerate() {
-            let selected = self.index == i;
+            let selected = !settings && self.index == i;
             let name = if self.prefs.sidebar {
                 t.name()
             } else {
@@ -152,22 +171,43 @@ impl App {
             }
             items = items.push(entry);
         }
-        let mut tools = column![].spacing(7);
+        let mut tools = column![].spacing(12);
         for (ic, name, msg) in [
             (icon!("rotate-ccw"), "Reabrir pestaña", Reopen),
-            (icon!("sparkles"), "Asistente", Open(Panel::Assistant)),
+            (icon!("bot"), "Asistente", Open(Panel::Assistant)),
+            (icon!("chart-pie"), "Consumo de IA", Open(Panel::Usage)),
             (
-                icon!("chart-no-axes-column"),
-                "Consumo de IA",
-                Open(Panel::Usage),
+                icon!("sliders-horizontal"),
+                "Ajustes",
+                Open(Panel::Settings),
             ),
-            (icon!("settings"), "Ajustes", Open(Panel::Settings)),
         ] {
             let c = if name == "Reabrir pestaña" && self.closed.is_empty() {
                 alpha(muted, 0.45)
             } else {
                 muted
             };
+            if settings && name == "Ajustes" {
+                tools = tools.push(
+                    button(
+                        row![
+                            glyph(ic, accent, 16),
+                            label(if self.prefs.sidebar { "Ajustes" } else { "" }, accent, 13)
+                        ]
+                        .spacing(8)
+                        .align_y(Center),
+                    )
+                    .width(Fill)
+                    .padding(10)
+                    .on_press(Dismiss)
+                    .style(move |_, _| button::Style {
+                        background: Some(alpha(accent, 0.05).into()),
+                        border: iced::border::rounded(7).color(accent).width(1.5),
+                        ..Default::default()
+                    }),
+                );
+                continue;
+            }
             tools = tools.push(control(
                 ic,
                 if self.prefs.sidebar { name } else { "" },
@@ -198,10 +238,23 @@ impl App {
                 .push(line(fg))
                 .push(tools),
         )
-        .padding([10, 9])
-        .width(if self.prefs.sidebar { 208 } else { 48 })
+        .padding([10, 6])
+        .width(if self.prefs.sidebar { 202 } else { 48 })
         .height(Fill)
         .style(paint(alpha(p.panel, 0.72)));
+        if settings {
+            return column![
+                top,
+                line(fg),
+                row![
+                    sidebar,
+                    container(space().width(1).height(Fill)).style(paint(alpha(fg, 0.1))),
+                    self.appearance()
+                ]
+                .height(Fill)
+            ]
+            .into();
+        }
         let mut crumbs = row![
             container(mono(shorten(&current.directory, 60), muted))
                 .clip(true)
@@ -411,7 +464,11 @@ impl App {
                     ),
                     (icon!("folder"), "Guardar espacio", SaveLayout),
                     (icon!("folder-open"), "Abrir espacio guardado", Restore),
-                    (icon!("settings"), "Ajustes", Open(Panel::Settings)),
+                    (
+                        icon!("sliders-horizontal"),
+                        "Ajustes",
+                        Open(Panel::Settings),
+                    ),
                 ] {
                     list = list.push(control(ic, name, fg, msg))
                 }
@@ -436,117 +493,7 @@ impl App {
                 }
                 list=list.push(label("Guardar cambia la configuración compartida y reinicia el chat. Una clave vacía quita la clave de sesión para esa URL.",muted,12)).push(control(icon!("check"),"Guardar proveedor",accent,SaveConnection)).push(control(icon!("hexagon"),"Probar configuración guardada",fg,Probe));
             }
-            Panel::Settings => {
-                list = list.push(control(
-                    icon!("sparkles"),
-                    "Proveedor de IA",
-                    accent,
-                    Open(Panel::Provider),
-                ));
-                list = list
-                    .push(label("Tipografía", muted, 13))
-                    .push(
-                        pick_list(
-                            crate::typography::families(),
-                            Some(&self.prefs.family),
-                            Family,
-                        )
-                        .width(Fill)
-                        .text_size(13),
-                    )
-                    .push(control(
-                        icon!("rows-2"),
-                        &format!(
-                            "Densidad   ·   {}",
-                            match self.prefs.density {
-                                0 => "Compacta",
-                                2 => "Amplia",
-                                _ => "Normal",
-                            }
-                        ),
-                        fg,
-                        Density,
-                    ))
-                    .push(label("Tema de terminal", muted, 13))
-                    .push(
-                        text_input("Tema JSON", &self.theme_data)
-                            .on_input(ThemeData)
-                            .padding(6)
-                            .size(12),
-                    )
-                    .push(row![
-                        control(
-                            icon!("clipboard"),
-                            "Copiar tema",
-                            fg,
-                            CopyString(p.export())
-                        ),
-                        control(icon!("check"), "Aplicar JSON", accent, ApplyTheme)
-                    ])
-                    .push(
-                        pick_list(self.themes.as_slice(), Some(p), |t: Colors| Palette(t.name))
-                            .width(Fill)
-                            .text_size(13),
-                    )
-                    .push(
-                        iced::widget::Row::with_children(p.ansi.iter().take(8).map(|&c| {
-                            container(space().height(21).width(Fill))
-                                .style(paint(c))
-                                .into()
-                        }))
-                        .spacing(4),
-                    )
-                    .push(label(
-                        format!("Tamaño de letra   {} px", self.prefs.font),
-                        fg,
-                        13,
-                    ))
-                    .push(slider(9..=32, self.prefs.font, Font))
-                    .push(label(
-                        format!("Opacidad   {:.0} %", self.prefs.opacity * 100.),
-                        fg,
-                        13,
-                    ))
-                    .push(slider(
-                        10..=100,
-                        (self.prefs.opacity * 100.).round() as u16,
-                        Opacity,
-                    ))
-                    .push(control(
-                        icon!("square-terminal"),
-                        &format!(
-                            "Cursor   ·   {}",
-                            match self.prefs.cursor {
-                                1 => "Barra",
-                                2 => "Bloque",
-                                _ => "Subrayado",
-                            }
-                        ),
-                        fg,
-                        Cursor,
-                    ))
-                    .push(control(
-                        icon!("folder"),
-                        if self.prefs.context {
-                            "Ocultar contexto"
-                        } else {
-                            "Mostrar contexto"
-                        },
-                        fg,
-                        Context(!self.prefs.context),
-                    ))
-                    .push(label(
-                        "El prompt del shell se actualiza al abrir una terminal nueva.",
-                        muted,
-                        12,
-                    ))
-                    .push(control(
-                        icon!("check"),
-                        "Guardar ajustes",
-                        accent,
-                        SaveSettings,
-                    ));
-            }
+            Panel::Settings => return self.appearance(),
             Panel::Changes => {
                 list = list.push(control(
                     icon!("folder"),

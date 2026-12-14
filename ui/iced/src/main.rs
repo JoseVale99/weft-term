@@ -82,6 +82,9 @@ fn main() -> iced::Result {
                 iced::Event::Window(window::Event::CloseRequested) => {
                     Some(Message::Window(Win::Exit))
                 }
+                iced::Event::Window(window::Event::Resized(size)) => {
+                    Some(Message::Width(size.width))
+                }
                 iced::Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
                 _ => None,
@@ -132,6 +135,7 @@ enum Message {
     Save(window::Screenshot),
     Blink,
     Focused(bool),
+    Width(f32),
     Window(Win),
     Open(Panel),
     Dismiss,
@@ -151,6 +155,13 @@ enum Message {
     Palette(String),
     Context(bool),
     SaveSettings,
+    ThemeSearch(String),
+    Filter(usize),
+    Section(usize),
+    Language(&'static str),
+    ImportToml,
+    Imported(Option<String>),
+    ExportToml,
     ChatInput(String),
     Connection(usize, String),
     SaveConnection,
@@ -185,6 +196,8 @@ struct App {
     next: u64,
     closed: Vec<Layout>,
     prefs: Preferences,
+    saved: Preferences,
+    width: f32,
     themes: Vec<Palette>,
     panel: Option<Panel>,
     query: String,
@@ -196,6 +209,9 @@ struct App {
     file_root: PathBuf,
     file_query: String,
     theme_data: String,
+    theme_search: String,
+    filter: usize,
+    section: usize,
     document: Option<project::Document>,
     generation: u64,
     changes: Vec<String>,
@@ -208,15 +224,21 @@ impl App {
     fn new() -> (Self, Task<Message>) {
         let mut app = Self::empty();
         let task = app.add(&Layout::initial(std::env::args().any(|a| a == "--single")));
+        if std::env::args().any(|v| v == "--settings") {
+            let _ = app.update(Message::Open(Panel::Settings));
+        }
         (app, task)
     }
     fn empty() -> Self {
+        let prefs = Preferences::load();
         Self {
             tabs: vec![],
             index: 0,
             next: 0,
             closed: vec![],
-            prefs: Preferences::load(),
+            saved: prefs.clone(),
+            prefs,
+            width: 1440.,
             themes: workspace::catalog(),
             panel: None,
             query: String::new(),
@@ -228,6 +250,9 @@ impl App {
             file_root: PathBuf::new(),
             file_query: String::new(),
             theme_data: String::new(),
+            theme_search: String::new(),
+            filter: 0,
+            section: 0,
             document: None,
             generation: 0,
             changes: vec![],
@@ -475,6 +500,7 @@ impl App {
                 self.blinks_left = self.blinks_left.saturating_sub(1);
                 self.blink = self.blinks_left.is_multiple_of(2);
             }
+            Width(w) => self.width = w,
             Focused(f) => {
                 self.focused = f;
                 self.blink = true;
@@ -489,6 +515,7 @@ impl App {
                 self.panel = Some(p);
                 self.generation += 1;
                 if p == Panel::Settings {
+                    self.section = 0;
                     self.theme_data = self.palette().export()
                 }
                 if p == Panel::Menu {
@@ -640,6 +667,33 @@ impl App {
                 self.theme_data = self.palette().export();
                 self.invalidate()
             }
+            ThemeSearch(q) => self.theme_search = q,
+            Filter(i) => self.filter = i,
+            Section(i) => {
+                self.section = i;
+                self.notice.clear();
+            }
+            Language(s) => self.prefs.english = s == "English",
+            ImportToml => return iced::clipboard::read().map(Imported),
+            Imported(Some(data)) if self.panel == Some(Panel::Settings) => {
+                match workspace::import(&data, &self.themes) {
+                    Ok(p) => {
+                        self.prefs = p;
+                        self.theme_data = self.palette().export();
+                        self.invalidate();
+                        self.notice = "TOML importado. Guarda para conservarlo.".into()
+                    }
+                    Err(e) => self.notice = e,
+                }
+            }
+            Imported(None) => self.notice = "Portapapeles vacío".into(),
+            ExportToml => match workspace::export(&self.prefs) {
+                Ok(data) => {
+                    self.notice = "TOML copiado al portapapeles".into();
+                    return iced::clipboard::write(data);
+                }
+                Err(e) => self.notice = e,
+            },
             SaveSettings => {
                 if self.prefs.theme == "user-custom" {
                     let value: serde_json::Value =
@@ -650,7 +704,10 @@ impl App {
                     }
                 }
                 self.notice = match workspace::save(&profile().join("settings.json"), &self.prefs) {
-                    Ok(()) => "Ajustes guardados".into(),
+                    Ok(()) => {
+                        self.saved = self.prefs.clone();
+                        "Ajustes guardados".into()
+                    }
                     Err(e) => e.to_string(),
                 }
             }
