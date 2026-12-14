@@ -1,0 +1,5 @@
+#!/bin/sh
+# Limit the runtime override to this process tree. Keep the user's project,
+# terminal, arguments and signal handling intact.
+export BUN_JSC_useJIT=false
+exec opencode "$@"
