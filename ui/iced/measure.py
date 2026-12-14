@@ -1,0 +1,68 @@
+"""Linux desktop smoke test. Only the native host is counted in PSS."""
+import os
+from pathlib import Path
+from statistics import median
+import subprocess
+import tempfile
+import time
+
+BINARY = Path(__file__).resolve().parent / "target/release/weft-iced"
+PROBE = r"""#!/bin/sh
+set -eu
+test -t 0 && test -t 1
+sleep 1
+printf '\033[36mweft\033[0m  ~/workspace  \033[32mmain\033[0m\n'
+stty size
+touch "ready-$$"
+while [ ! -e start ]; do sleep 0.2; done
+awk 'BEGIN {for(i=1;i<=20000;i++) print i, "GET /api/items 200 OK"}'
+printf '\033[32mReady\033[0m\n'
+touch "done-$$"
+exec cat
+"""
+
+
+def sample(pid):
+    root = Path(f"/proc/{pid}")
+    lines = (root / "smaps_rollup").read_text().splitlines()
+    pss = next(int(line.split()[1]) for line in lines if line.startswith("Pss:"))
+    fields = (root / "stat").read_text().split()
+    cpu = sum(map(int, fields[13:15])) / os.sysconf("SC_CLK_TCK")
+    return pss / 1024, cpu
+
+
+def measure():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        probe = root / "probe"
+        probe.write_text(PROBE)
+        probe.chmod(0o700)
+        app = subprocess.Popen([BINARY], cwd=root, env=dict(os.environ, SHELL=str(probe)))
+        try:
+            for phase in ("ready", "done"):
+                deadline = time.monotonic() + 20
+                peak = 0
+                while len(list(root.glob(f"{phase}-*"))) != 3:
+                    if app.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError(f"Three PTYs did not reach {phase}")
+                    peak = max(peak, sample(app.pid)[0])
+                    time.sleep(0.1)
+                time.sleep(1)
+                _, cpu = sample(app.pid)
+                start = time.monotonic()
+                samples = []
+                for _ in range(30):
+                    time.sleep(0.2)
+                    mem, end_cpu = sample(app.pid)
+                    samples.append(mem)
+                usage = (end_cpu - cpu) * 100 / (time.monotonic() - start)
+                print(f"{phase}: median {median(samples):.1f} MiB, sampled peak "
+                      f"{max(peak, max(samples)):.1f} MiB, idle CPU {usage:.2f}%")
+                (root / "start").touch()
+        finally:
+            app.terminate()
+            app.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    measure()
