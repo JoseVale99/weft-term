@@ -232,6 +232,7 @@ fn main() {
             window
                 .set_icon(tauri::include_image!("icons/128x128.png"))
                 .map_err(|error| error.to_string())?;
+            window::configure_rendering(&window)?;
             window::track(&window, saved);
             if saved.is_some_and(|geometry| geometry.maximized) {
                 let _ = window.maximize();
