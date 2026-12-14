@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { repaintBand } from './repaint'
   import PromptMenus from './PromptMenus.svelte'
   import { t } from './i18n.svelte'
   import { shortcutAction, shortcutKeyLabel, spacing, terminalFont, type Appearance } from './appearance'
@@ -6,7 +7,7 @@
   import { invoke } from '@tauri-apps/api/core'
   import { ClipboardPaste, Copy } from '@lucide/svelte'
   import { terminalPalette, type ThemePreset } from './themes'
-  import { encodeTerminalKey, encodeTerminalMouse, encodeTerminalPaste, executeCommand, inputTerminal, currentNodeVersion, mouseActive, resizeTerminal, snapshotTerminal, selectionText, terminalLinkAt, type Cell, type CellPoint, type Snapshot } from './desktop'
+  import { mergeRows, encodeTerminalKey, encodeTerminalMouse, encodeTerminalPaste, executeCommand, inputTerminal, currentNodeVersion, mouseActive, resizeTerminal, snapshotTerminal, selectionText, terminalLinkAt, type Cell, type CellPoint, type Snapshot } from './desktop'
 
   let {
     id,
@@ -57,6 +58,7 @@
   } = $props()
 
   let container: HTMLDivElement
+  let caret: HTMLDivElement
   let canvas: HTMLCanvasElement
   let input = $state<HTMLTextAreaElement>()
   let clipboardMenu: HTMLDivElement
@@ -241,7 +243,6 @@
     let appliedSize = ''
     let resizing = false
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
-    let caretOn = true
     let width = 0
     let height = 0
     if (snapshot?.id !== target) {
@@ -283,20 +284,56 @@
 
     // Neighbouring cells that share a style paint as one run, so a frame costs a
     // handful of fillText calls instead of one per cell.
-    function caretShown() {
-      return !!(snapshot && snapshot.cursor.visible && !snapshot.exited && scrollOffset === 0 && !selection && !frozen)
+    function updateCaret() {
+      caret.hidden = true
+      if (!snapshot || snapshot.id !== target || !snapshot.cursor.visible || snapshot.exited || scrollOffset !== 0) return
+      if (selection && (selection.anchor.row !== selection.focus.row || selection.anchor.column !== selection.focus.column)) return
+      const x = padding + snapshot.cursor.x * cellWidth
+      const y = padding + snapshot.cursor.y * lineHeight
+      const alpha = document.activeElement === input ? 0.8 : 0.35
+      caret.style.left = `${x}px`
+      caret.style.top = `${cursorShape === 'underline' ? y + lineHeight - 2 : y}px`
+      caret.style.width = `${cursorShape === 'bar' ? 2 : cellWidth}px`
+      caret.style.height = `${cursorShape === 'underline' ? 2 : lineHeight}px`
+      caret.style.backgroundColor = caretColor
+      caret.style.opacity = String(cursorShape === 'block' ? alpha * 0.48 : alpha)
+      caret.hidden = false
+      if (input) {
+        input.style.left = `${Math.max(padding, Math.min(x, width - padding))}px`
+        input.style.top = `${Math.max(padding, Math.min(y, height - lineHeight))}px`
+      }
     }
 
-    function draw() {
+    function draw(incremental = false) {
       if (!active || !context) return
+      updateCaret()
+      const view = frozen ?? snapshot
       const dpr = window.devicePixelRatio || 1
       const pixelWidth = Math.max(1, Math.round(width * dpr))
       const pixelHeight = Math.max(1, Math.round(height * dpr))
       if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        incremental = false
         canvas.width = pixelWidth
         canvas.height = pixelHeight
       }
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
+      let start = 0
+      let end = view?.lines.length ?? 0
+      if (incremental && view && renderedFor && !selection && !frozen && view.cols === renderedFor.cols) {
+        const band = repaintBand(renderedFor.lines, view.lines)
+        if (!band) { renderedFor = view; return }
+        start = band.start
+        end = band.end
+      }
+      const partial = start > 0 || end < (view?.lines.length ?? 0)
+      if (partial) {
+        const top = start ? Math.floor((padding + start * lineHeight) * dpr) / dpr : 0
+        const bottom = end === view?.lines.length ? height : Math.ceil((padding + end * lineHeight) * dpr) / dpr
+        context.save()
+        context.beginPath()
+        context.rect(0, top, width, bottom - top)
+        context.clip()
+      }
       // Compositing over previous frames would bake the old opacity in, so
       // clear the canvas before painting.
       context.clearRect(0, 0, width, height)
@@ -309,7 +346,6 @@
       }
       context.textBaseline = 'alphabetic'
       appliedFont = ''
-      const view = frozen ?? snapshot
       if (!view || view.id !== target) return
       // The accessible copy only changes with the view itself, not on every redraw.
       if (view !== renderedFor) {
@@ -320,7 +356,7 @@
       const focus = selection ? selection.focus.row * view.cols + selection.focus.column : 0
       const selectionStart = Math.min(anchor, focus)
       const selectionEnd = Math.max(anchor, focus)
-      for (let row = 0; row < view.lines.length; row++) {
+      for (let row = Math.max(0, start - 1); row < Math.min(view.lines.length, end + 1); row++) {
         const cells = view.lines[row]
         if (!paintInfo(cells).paint) continue
         const y = padding + row * lineHeight
@@ -370,22 +406,7 @@
         }
         context.globalAlpha = 1
       }
-      if (caretOn && snapshot && snapshot.cursor.visible && !snapshot.exited && scrollOffset === 0 && selectionStart === selectionEnd) {
-        const x = padding + snapshot.cursor.x * cellWidth
-        const y = padding + snapshot.cursor.y * lineHeight
-        context.fillStyle = caretColor
-        context.globalAlpha = document.activeElement === input ? 0.8 : 0.35
-        if (cursorShape === 'bar') context.fillRect(x, y, 2, lineHeight)
-        else if (cursorShape === 'block') {
-          context.globalAlpha *= 0.48
-          context.fillRect(x, y, cellWidth, lineHeight)
-        } else context.fillRect(x, y + lineHeight - 2, cellWidth, 2)
-        context.globalAlpha = 1
-        if (input) {
-          input.style.left = `${Math.max(padding, Math.min(x, width - padding))}px`
-          input.style.top = `${Math.max(padding, Math.min(y, height - lineHeight))}px`
-        }
-      }
+      if (partial) context.restore()
     }
 
     async function applyResize() {
@@ -451,7 +472,7 @@
           wakeRequested = true
         } else if (next) {
           const before = snapshot
-          snapshot = { ...next, lines: next.lines.map((line, row) => line ?? before?.lines[row] ?? []) }
+          snapshot = { ...next, lines: mergeRows(next, before?.lines) }
           if (next.error) error = next.error
           scrollOffset = next.scroll ?? Math.min(scrollOffset, next.history_len)
           scrollLabel = scrollOffset
@@ -463,7 +484,7 @@
           if (next.title !== title) { title = next.title; onTitle?.(next.title) }
           if (next.exited && !exited) { exited = true; onExit?.() }
           if (!ready && snapshot.lines.some((line) => line.some((cell) => cell.text.trim() !== ''))) ready = true
-          draw()
+          draw(true)
           delay = 8
         }
       } catch (reason) {
@@ -479,17 +500,10 @@
     }
 
     wake = () => {
-      caretOn = true
+      for (const animation of caret.getAnimations()) animation.currentTime = 0
       if (timer) clearTimeout(timer)
       void poll()
     }
-    // Terminal-style hard blink: the caret alternates between drawn and
-    // erased; typing resets it to visible and pauses until the next tick.
-    const blink = setInterval(() => {
-      if (!caretShown()) { caretOn = true; return }
-      caretOn = !caretOn
-      draw()
-    }, 530)
     clearSelection = () => {
       if (!selection && !frozen) return
       selection = null
@@ -621,8 +635,8 @@
     observer.observe(container)
     window.addEventListener('resize', measure)
     const field = input
-    field?.addEventListener('focus', draw)
-    field?.addEventListener('blur', draw)
+    field?.addEventListener('focus', updateCaret)
+    field?.addEventListener('blur', updateCaret)
     measure()
     void document.fonts.ready.then(() => { if (active) measure() })
     void poll()
@@ -639,12 +653,11 @@
       canvas.removeEventListener('pointercancel', pointerup)
       canvas.removeEventListener('wheel', wheel)
       if (timer) clearTimeout(timer)
-      clearInterval(blink)
       clearTimeout(resizeTimer)
       observer.disconnect()
       window.removeEventListener('resize', measure)
-      field?.removeEventListener('focus', draw)
-      field?.removeEventListener('blur', draw)
+      field?.removeEventListener('focus', updateCaret)
+      field?.removeEventListener('blur', updateCaret)
     }
   })
 </script>
@@ -655,6 +668,7 @@
 <div class="flex h-full min-h-0 min-w-0 flex-col">
 <div bind:this={container} class="relative flex-1 w-full min-h-0 min-w-0 overflow-hidden" role="group" aria-label={t("Sesión de terminal")} onpointerdown={event => { if (!clipboardMenu.contains(event.target as Node)) input?.focus({ preventScroll: true }) }}
   oncontextmenu={openClipboardMenu}>
+  <div bind:this={caret} hidden aria-hidden="true" class="pointer-events-none absolute z-10 weft-terminal-caret"></div>
   <canvas bind:this={canvas} class="block h-full w-full cursor-text touch-none select-none" aria-hidden="true"></canvas>
   <div bind:this={clipboardMenu} popover="manual" data-terminal-clipboard aria-label={t("Portapapeles de la terminal")}
     class="fixed inset-auto m-0 w-36 rounded-lg border border-content/20 bg-panel p-1 text-content shadow-lg"

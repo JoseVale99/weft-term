@@ -259,3 +259,11 @@
 .weft-caret {
   animation: weft-caret-blink 1.06s steps(1) infinite;
 }
+
+/* Blink independently of the terminal bitmap and preserve focus opacity. */
+@keyframes weft-terminal-blink {
+  50% { visibility: hidden; }
+}
+.weft-terminal-caret {
+  animation: weft-terminal-blink 1.06s steps(1) infinite;
+}

@@ -33,7 +33,7 @@ pub struct CursorDto {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CellDto {
-    pub text: String,
+    pub text: std::borrow::Cow<'static, str>,
     pub fg: Option<[u8; 3]>,
     pub bg: Option<[u8; 3]>,
     pub bold: bool,
@@ -41,6 +41,32 @@ pub struct CellDto {
     pub underline: bool,
     /// One for an ordinary cell, two for a wide leading cell, zero for its tail.
     pub wide: u8,
+}
+
+// Keep full native rows for selection and tests. Only the wire format
+// omits default padding. An empty array clears a row, null retains it.
+fn serialize_lines<S: serde::Serializer>(
+    lines: &[Option<Vec<CellDto>>],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let blank = CellDto {
+        text: " ".into(),
+        fg: None,
+        bg: None,
+        bold: false,
+        italic: false,
+        underline: false,
+        wide: 1,
+    };
+    serializer.collect_seq(lines.iter().map(|line| {
+        line.as_ref().map(|cells| {
+            let end = cells
+                .iter()
+                .rposition(|cell| cell != &blank)
+                .map_or(0, |i| i + 1);
+            &cells[..end]
+        })
+    }))
 }
 
 #[derive(Debug, Serialize)]
@@ -52,6 +78,7 @@ pub struct Snapshot {
     pub title: String,
     pub cursor: CursorDto,
     /// A `null` row is unchanged since the previous snapshot of this session.
+    #[serde(serialize_with = "serialize_lines")]
     pub lines: Vec<Option<Vec<CellDto>>>,
     pub wraps: Vec<usize>,
     pub exited: bool,
@@ -91,7 +118,8 @@ struct SentGrid {
     palette: String,
     scroll: usize,
     revision: u64,
-    rows: Vec<Vec<CellDto>>,
+    cols: usize,
+    rows: Vec<Vec<Cell>>,
 }
 
 impl Screen {
@@ -120,68 +148,54 @@ impl Screen {
     ) -> Snapshot {
         let bracketed_paste = self.terminal.bracketed_paste();
         let mouse = self.terminal.mouse();
-        let (
-            cols,
-            rows,
-            title,
-            cursor_x,
-            cursor_y,
-            cursor_visible,
-            history_len,
-            scroll,
-            cells,
-            wraps,
-        ) = {
-            let grid = &self.terminal.grid;
-            let scroll = scroll.min(grid.history_len());
-            let cells: Vec<Vec<CellDto>> = (0..grid.rows())
-                .map(|row| {
-                    (0..grid.cols())
-                        .map(|column| cell(&grid.view_cell(column, row, scroll), palette))
-                        .collect()
-                })
-                .collect();
-            let cursor = grid.cursor();
-            (
-                grid.cols(),
-                grid.rows(),
-                grid.title.clone(),
-                cursor.x,
-                cursor.y,
-                grid.cursor_visible,
-                grid.history_len(),
-                scroll,
-                cells,
-                (0..grid.rows())
-                    .map(|row| grid.view_row_wrap(row, scroll))
-                    .collect(),
-            )
-        };
-        let previous = self.sent.as_ref().filter(|sent| {
-            Some(sent.revision) == expected
-                && sent.scroll == scroll
-                && sent.palette == palette.name
-                && sent.rows.len() == cells.len()
-                && sent
-                    .rows
-                    .iter()
-                    .zip(&cells)
-                    .all(|(old, new)| old.len() == new.len())
-        });
-        let lines = cells
-            .iter()
-            .enumerate()
-            .map(|(index, row)| match previous {
-                Some(sent) if sent.rows[index] == *row => None,
-                _ => Some(row.clone()),
-            })
-            .collect();
-        self.sent = Some(SentGrid {
+        let grid = &self.terminal.grid;
+        let (cols, rows) = (grid.cols(), grid.rows());
+        let history_len = grid.history_len();
+        let scroll = scroll.min(history_len);
+        let cursor = grid.cursor();
+        let (cursor_x, cursor_y) = (cursor.x, cursor.y);
+        let cursor_visible = grid.cursor_visible;
+        let title = grid.title.clone();
+        let wraps = (0..rows).map(|y| grid.view_row_wrap(y, scroll)).collect();
+        let sent = self.sent.get_or_insert_with(|| SentGrid {
             palette: palette.name.clone(),
             scroll,
             revision: self.revision,
-            rows: cells,
+            cols,
+            rows: Vec::new(),
         });
+        let incremental = Some(sent.revision) == expected
+            && sent.scroll == scroll
+            && sent.palette == palette.name
+            && sent.cols == cols
+            && sent.rows.len() == rows;
+        sent.rows.resize_with(rows, Vec::new);
+        // Compare native cells before allocating strings or resolving colors.
+        let lines = sent
+            .rows
+            .iter_mut()
+            .enumerate()
+            .map(|(y, cached)| {
+                let row = grid.view_row(y, scroll);
+                if incremental && cached.as_slice() == row {
+                    return None;
+                }
+                cached.clear();
+                cached.extend_from_slice(row);
+                Some(
+                    row.iter()
+                        .copied()
+                        .chain(std::iter::repeat(Cell::default()))
+                        .take(cols)
+                        .map(|value| cell(&value, palette))
+                        .collect(),
+                )
+            })
+            .collect();
+        sent.palette.clone_from(&palette.name);
+        sent.scroll = scroll;
+        sent.revision = self.revision;
+        sent.cols = cols;
         Snapshot {
             id,
             revision: self.revision,
@@ -757,9 +771,11 @@ fn cell(cell: &Cell, palette: &Palette) -> CellDto {
     };
     CellDto {
         text: if cell.attrs.hidden || wide == 0 {
-            String::new()
+            "".into()
+        } else if cell.ch == ' ' {
+            " ".into()
         } else {
-            cell.ch.to_string()
+            cell.ch.to_string().into()
         },
         fg,
         bg,
@@ -837,7 +853,7 @@ mod tests {
             .iter()
             .flatten()
             .flat_map(|line| line.iter())
-            .map(|cell| cell.text.as_str())
+            .map(|cell| cell.text.as_ref())
             .collect()
     }
 
@@ -945,6 +961,30 @@ mod tests {
         assert_eq!(row(&dark, 0)[1].fg, Some([1, 2, 3]));
         assert_eq!(row(&dark, 0)[1].fg, row(&ocean, 0)[1].fg);
         sessions.close(id).expect("close");
+    }
+
+    #[test]
+    fn wire_rows_preserve_colored_spaces_and_distinguish_clears_from_diffs() {
+        let palette = themes::resolve("weft-dark");
+        let mut screen = Screen {
+            terminal: Terminal::new(160, 2),
+            revision: 1,
+            exited: false,
+            cwd: None,
+            error: None,
+            sent: None,
+        };
+        screen.feed(b"x\x1b[41m \x1b[0m");
+        let first = screen.snapshot(1, 0, None, palette);
+        let json = serde_json::to_value(&first).expect("serialize");
+        assert_eq!(json["lines"][0].as_array().expect("row").len(), 2);
+        assert_eq!(json["lines"][1], serde_json::json!([]));
+        screen.feed(b"\r\x1b[2K");
+        let next = screen.snapshot(1, 0, Some(first.revision), palette);
+        assert_eq!(
+            serde_json::to_value(next).expect("serialize")["lines"],
+            serde_json::json!([[], null])
+        );
     }
 
     #[test]
@@ -1307,7 +1347,7 @@ mod tests {
         let text = |snapshot: &Snapshot, index: usize| {
             row(snapshot, index)
                 .iter()
-                .map(|cell| cell.text.as_str())
+                .map(|cell| cell.text.as_ref())
                 .collect::<String>()
                 .trim_end()
                 .to_owned()

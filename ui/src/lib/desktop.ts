@@ -42,6 +42,19 @@ export interface SnapshotDto extends Omit<Snapshot, 'lines'> {
   lines: (Cell[] | null)[]
 }
 
+const blankCell: Cell = Object.freeze({
+  text: ' ', fg: null, bg: null, bold: false, italic: false, underline: false, wide: 1,
+})
+
+export function mergeRows(frame: Pick<SnapshotDto, 'cols' | 'lines'>, previous?: Cell[][]): Cell[][] {
+  return frame.lines.map((line, row) => {
+    if (line === null && previous?.[row]) return previous[row]
+    const cells = line ?? []
+    while (cells.length < frame.cols) cells.push(blankCell)
+    return cells
+  })
+}
+
 export const createTerminal = (cols: number, rows: number, parent?: number) =>
   invoke<number>('terminal_create', { cols, rows, parent: parent ?? null })
 /** Spawn a session in a directory, applying the saved shell integration. */

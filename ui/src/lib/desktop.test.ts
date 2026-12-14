@@ -243,3 +243,25 @@ test('editor alerts follow the app language and retain native error details', ()
   assert.equal(translate('en', 'No se pudo pegar: clipboard unavailable'), 'Could not paste: clipboard unavailable')
   assert.equal(translate('en', 'permission denied'), 'permission denied')
 })
+
+import { repaintBand } from './repaint.ts'
+
+test('cursor-only frames skip painting and changed rows include overhang', () => {
+  const rows = Array.from({ length: 8 }, () => [])
+  assert.equal(repaintBand(rows, [...rows]), null)
+  assert.deepEqual(repaintBand(rows, rows.with(3, [])), { start: 2, end: 5 })
+  assert.deepEqual(repaintBand(rows, rows.with(0, []).with(7, [])), { start: 0, end: 8 })
+  assert.deepEqual(repaintBand(rows, rows.slice(2)), { start: 0, end: 6 })
+})
+
+import { mergeRows } from './desktop.ts'
+
+test('compact frames restore columns, clear rows and reuse unchanged rows', () => {
+  const original = mergeRows({ cols: 80, lines: [[], []] })
+  const next = mergeRows({ cols: 80, lines: [null, []] }, original)
+  assert.equal(next[0], original[0])
+  assert.notEqual(next[1], original[1])
+  assert.equal(next[1].length, 80)
+  assert.equal(next[1][79].text, ' ')
+  assert.equal(next[1][79], next[0][0])
+})
