@@ -235,6 +235,11 @@ jobs:
           blocks with their exit code, directory and duration.
           EOF
           sed -i "s/VERSION/${GITHUB_REF_NAME#v}/g" NOTES.md
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [ -f "$notes" ]; then
+            cat "$notes" <(echo) NOTES.md > combined.md
+            mv combined.md NOTES.md
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
