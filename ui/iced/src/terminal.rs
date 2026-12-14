@@ -22,6 +22,9 @@ pub struct Screen {
     pub selection: Option<(usize, usize)>,
     pub branch: String,
     pub node: String,
+    pub shell: String,
+    pub prompt_ready: bool,
+    pub prompt_epoch: u64,
     pub offset: usize,
     pub cache: canvas::Cache,
     pub error: Option<String>,
@@ -38,6 +41,9 @@ impl Screen {
             selection: None,
             branch: String::new(),
             node: String::new(),
+            shell: String::new(),
+            prompt_ready: false,
+            prompt_epoch: 0,
             offset: 0,
             cache: canvas::Cache::default(),
             error: None,
@@ -74,6 +80,11 @@ impl Screen {
             .shell
             .or_else(|| std::env::var("SHELL").ok())
             .unwrap_or_else(|| if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
+        self.shell = std::path::Path::new(&shell)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
         let mut settings = prefs.desktop.clone();
         settings.terminal_context = prefs.context;
         let mut init = hooks.startup(&shell, &settings).map_err(io::Error::other)?;
@@ -150,12 +161,25 @@ impl Screen {
     pub fn feed(&mut self, data: &[u8]) {
         let reply = self.term.feed(data);
         for event in self.term.take_events() {
-            if let weft_term::Event::Cwd(uri) = event {
-                let directory = weft_term::osc::cwd_from_uri(&uri);
-                if std::path::Path::new(&directory).is_absolute() {
-                    self.directory = directory;
+            match event {
+                weft_term::Event::PromptStart => {
+                    self.prompt_ready = true;
+                    self.prompt_epoch += 1;
                 }
-                self.branch = branch(&self.directory);
+                weft_term::Event::CommandStart => self.prompt_ready = false,
+                weft_term::Event::Cwd(uri) => {
+                    if matches!(self.shell.as_str(), "pwsh" | "powershell") {
+                        self.prompt_ready = true;
+                        self.prompt_epoch += 1;
+                    }
+
+                    let directory = weft_term::osc::cwd_from_uri(&uri);
+                    if std::path::Path::new(&directory).is_absolute() {
+                        self.directory = directory;
+                    }
+                    self.branch = branch(&self.directory);
+                }
+                _ => {}
             }
         }
         self.selection = None;
