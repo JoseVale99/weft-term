@@ -1,66 +1,86 @@
-# Weft nativo · prototipo 0.2.0
+# Weft nativo 0.2.0-alpha.1
 
-Prueba independiente con Iced, WGPU y el motor local `weft-term`. La aplicación
-principal sigue en Tauri. Este binario abre shells reales con el directorio
-actual y las preferencias del shell del usuario. No abre la base de datos de
-Weft ni importa sus espacios guardados.
+Aplicación experimental en Rust, Iced y WGPU con el motor de terminal de Weft.
+Se ejecuta en paralelo al escritorio Tauri. No sustituye el paquete instalado
+ni abre la base de datos de sesiones de Tauri.
 
-Desde la raíz del repositorio:
+## Ejecución
+
+Desde la raíz del repositorio se puede compilar y abrir con estos comandos.
 
 ```sh
 cargo build --release --locked --manifest-path ui/iced/Cargo.toml
 ./ui/iced/target/release/weft-iced
 ```
 
-El diseño inicial tiene tres paneles. Con `--single` se abre uno. El parámetro
-opcional `--capture` guarda una captura de la propia ventana a los cuatro
-segundos en `weft-preview.ppm` en el directorio actual sin sobrescribir archivos.
-Puede incluir texto del shell. Usarlo solo con una sesión preparada para ello.
+En el paquete portátil para Linux, ejecutar `./weft-iced` desde el directorio
+extraído. Arranca con tres paneles y el shell del usuario. Usar `--single`
+para abrir uno. La opción `--capture` guarda el contenido visible de la
+ventana tras cuatro segundos en `weft-preview.ppm` sin sobrescribirlo.
+Usarla solo en sesiones sin datos privados.
 
 | Acción | Control |
 | --- | --- |
-| Cambiar el foco | Clic en el panel o en la barra lateral |
+| Cambiar el foco o ajustar paneles | Clic en el panel o arrastrar el separador |
 | Dividir a la derecha o abajo | Ctrl Mayús D o Ctrl Mayús E |
-| Redimensionar | Arrastrar el separador |
+| Nueva pestaña o pestaña siguiente | Ctrl Mayús T o Ctrl Tab |
+| Mostrar u ocultar sesiones | Ctrl Mayús B |
+| Buscar en las terminales | Ctrl Mayús F |
+| Guardar la distribución | Ctrl Mayús S |
+| Abrir la distribución guardada | Menú de tres puntos |
 | Consultar el historial | Rueda del ratón |
-| Copiar la vista completa | Ctrl Mayús C |
+| Copiar la selección o la vista | Ctrl Mayús C |
 | Pegar | Ctrl Mayús V |
-| Cerrar el panel y su proceso | Ctrl Mayús W o × |
-| Cambiar opacidad | Botón de la barra superior |
+| Cerrar el panel y su proceso sin confirmación | Ctrl Mayús W o × |
+| Abrir el asistente | Ctrl Mayús A |
+| Ocultar el panel derecho | Esc |
 
-Cerrar un panel termina su sesión sin confirmación. Para probarlo, evitar
-trabajos que deban sobrevivir al cierre. El pegado sin modo entre corchetes
-convierte los saltos de línea en espacios.
+Las preferencias iniciales proceden de `WEFT_CONFIG` o de `config.toml` en
+el directorio de datos de Weft. Ajustes permite guardar tema, tipografía,
+tamaño, cursor, densidad y opacidad. La versión nativa guarda sus preferencias
+y una distribución en `iced/settings.json` e `iced/workspace.json` dentro de
+`WEFT_DATA_DIR` o del directorio de datos habitual de Weft. Al restaurar,
+se añaden pestañas con procesos nuevos, directorios, divisiones y foco.
+El historial y los procesos anteriores no se recuperan.
 
-## Validación
+Cambios locales consulta Git al abrirse y muestra hasta 300 entradas.
+Panel derecho permite copiar comandos de los bloques del shell y explorar
+hasta 500 entradas por directorio. El editor admite un borrador en memoria
+y archivos de texto UTF-8 de hasta 64 KiB. Guardar comprueba si cambió el
+contenido en disco y reemplaza el archivo mediante un temporal. Conserva
+permisos básicos. Evitar archivos con enlaces físicos o metadatos especiales.
+Ocultar el panel conserva el borrador. Descartar lo elimina.
+
+El asistente admite conversación con proveedores compatibles con OpenAI
+configurados en `agent`, con modelo definido. El envío transmite la conversación
+al proveedor elegido. Se puede usar `WEFT_API_KEY` con HTTPS u
+`OPENAI_API_KEY` para la API de OpenAI. No ejecuta herramientas. El contador
+muestra los tokens informados durante la sesión. Faltan el historial de costes
+y el flujo de aprobación de herramientas del escritorio principal.
+
+## Comprobaciones
 
 ```sh
 cd ui/iced
 cargo fmt --check
-cargo test --release --locked
 cargo clippy --release --locked --all-targets -- -D warnings
+cargo test --release --locked
+cargo build --release --locked
 python3 measure.py
 ```
 
-El último comando requiere un escritorio Linux y el binario de producción.
-Abre tres PTY temporales e imprime 20.000 líneas por panel. Mide PSS del
-proceso gráfico sin shells ni memoria exclusiva de la GPU. El pico es
-muestreado. El porcentaje de CPU se calcula sobre un núcleo durante seis
-segundos de reposo por fase.
+La medición requiere un escritorio Linux y usa un perfil temporal con tres
+PTY. Lee la memoria proporcional del proceso nativo en /proc. Cada fase
+muestra la mediana de 30 muestras separadas por 200 ms y el tiempo de CPU
+en reposo durante ese intervalo. Una ejecución local en Wayland dio estos
+resultados.
 
-En una ejecución en Fedora se midieron 103,6 MiB al inicio y 126,0 MiB
-tras la carga. La CPU en los dos intervalos fue 0,32 % y 2,26 %. Hay que
-investigar el segundo valor y repetir con sesiones más largas.
+| Fase | PSS mediana | CPU en reposo |
+| --- | ---: | ---: |
+| Tres paneles al inicio | 120,0 MiB | 2,43 % |
+| Tras 20.000 líneas por panel | 142,2 MiB | 0,65 % |
 
-## Alcance
-
-Se conserva el historial de 10.000 filas del motor. Cada PTY tiene lector y
-escritor independientes con colas limitadas. Se reutiliza la geometría de los
-paneles sin cambios. Se usa una paleta fija basada en Kalamkari Indigo.
-
-Faltan la selección con ratón, los protocolos de ratón de aplicaciones TUI,
-atajos avanzados, IME, accesibilidad del texto, ajustes, pestañas, restauración
-de espacios, integración de bloques y asistente. Las métricas tipográficas
-son fijas y requieren validación con otras fuentes y escalas de pantalla.
-La prueba de escritorio se hizo en Fedora. Antes de migrar hay que comprobar
-macOS, Windows, la latencia de interacción y las aplicaciones reales.
+La medición excluye los procesos hijos y no cuantifica la memoria de vídeo
+dedicada. Es una carga sintética y no establece un máximo para proyectos
+reales. La captura de ejemplo usa salida simulada. Falta validar otros
+sistemas operativos y comparar ambas interfaces con el mismo proyecto real.
