@@ -60,6 +60,7 @@ pub struct Preferences {
     pub opacity: f32,
     pub font: u16,
     pub sidebar: bool,
+    pub restore_session: bool,
     pub cursor: u8,
     pub context: bool,
 }
@@ -80,6 +81,7 @@ impl Default for Preferences {
             density: 1,
             advance: 8.4,
             sidebar: true,
+            restore_session: false,
             cursor: 0,
             context: true,
         }

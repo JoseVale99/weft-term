@@ -28,8 +28,9 @@ y 86,9 MiB con la preferencia de bajo consumo sin forzar OpenGL. El total
 de cada árbol de procesos fue de 906,5 y 930,2 MiB respectivamente.
 Son mediciones de una carga concreta, sin contar la memoria dedicada de GPU.
 
-Arranca con tres paneles y el shell del usuario. Usar `--single`
-para abrir uno. La opción `--capture` guarda el contenido visible de la
+Arranca con una terminal. Usa `--three` para la distribución de tres
+paneles de las pruebas o `--single` para iniciar con una terminal aunque
+esté activada la restauración. La opción `--capture` guarda el contenido visible de la
 ventana tras cuatro segundos en `weft-preview.ppm` sin sobrescribirlo.
 Usarla solo en sesiones sin datos privados.
 
@@ -46,7 +47,11 @@ Usarla solo en sesiones sin datos privados.
 | Copiar la selección o la vista | Ctrl Mayús C |
 | Pegar | Ctrl Mayús V |
 | Cerrar el panel y su proceso sin confirmación | Ctrl Alt Mayús W o × |
-| Cerrar la pestaña completa | Ctrl Mayús W |
+| Renombrar una pestaña | Doble clic, clic derecho o Ctrl Alt Mayús R |
+| Cerrar la pestaña completa | Ctrl Mayús W, clic central o × |
+| Reabrir una pestaña | Ctrl Alt Mayús T |
+| Mostrar el explorador | Ctrl Alt Mayús E |
+| Guardar el archivo | Ctrl S |
 | Abrir ajustes | Ctrl , |
 | Abrir el asistente | Ctrl Mayús A |
 | Ocultar el panel derecho | Esc |
@@ -57,7 +62,10 @@ tamaño, cursor, densidad y opacidad. La versión nativa guarda sus preferencias
 y una distribución en `iced/settings.json` e `iced/workspace.json` dentro de
 `WEFT_DATA_DIR` o del directorio de datos habitual de Weft. Al restaurar,
 se añaden pestañas con procesos nuevos, directorios, divisiones y foco.
-El historial y los procesos anteriores no se recuperan. El menú de tres puntos
+En Ajustes → Apariencia → Paneles puedes activar la restauración al iniciar.
+Al cerrar la ventana se guarda la última distribución (hasta 32 paneles) en
+`iced/last-session.json`. Los comandos anteriores, el historial y los procesos
+no se recuperan. Cerrar la última pestaña deja la ventana abierta. El menú de tres puntos
 permite nombrar y mover pestañas, además de guardar varios espacios con
 nombre en `iced/spaces`. Crear tema permite cambiar el nombre, elegir una muestra de color,
 ajustar sus canales RGB y revisar la vista previa. Pulsa Aplicar tema y
@@ -66,11 +74,19 @@ El cursor deja de parpadear después de seis intervalos sin interacción.
 
 Cambios locales consulta Git al abrirse y muestra hasta 300 entradas.
 Panel derecho permite copiar comandos de los bloques del shell y explorar
-hasta 500 entradas por directorio. El editor admite un borrador en memoria
+hasta 500 entradas por directorio. El editor conserva varios borradores en memoria
 y archivos de texto UTF-8 de hasta 64 KiB. Guardar comprueba si cambió el
 contenido en disco y reemplaza el archivo mediante un temporal. Conserva
 permisos básicos. Evitar archivos con enlaces físicos o metadatos especiales.
-Ocultar el panel conserva el borrador. Descartar lo elimina.
+Arrastra el separador para cambiar el ancho del explorador. Volver conserva
+los borradores sin guardar y permite abrir otro archivo. El punto junto al
+nombre identifica los cambios pendientes. Descartar los elimina.
+
+En el prompt vacío, los botones de la carpeta, rama y versión de Node
+permiten buscar y elegir una opción. La rama cambia con `git switch`.
+Para Node se necesita NVM en el shell. En Bash y Zsh, `nvm use` afecta
+a la sesión seleccionada y conserva el alias predeterminado. Los selectores
+dependen de las marcas del prompt y del gestor de versiones instalado.
 
 La búsqueda de archivos recorre hasta 20.000 entradas y presenta hasta
 100 resultados. Se inicia al pulsar Intro en el panel de archivos.
@@ -83,12 +99,13 @@ las paletas y previsualizar los cambios antes de guardarlos. El primer arranque
 sin preferencias usa Carbon. Los perfiles existentes mantienen su tema.
 Esc vuelve a la terminal. Importar TOML lee el portapapeles y Exportar TOML
 copia los ajustes visuales compatibles. Las paletas personalizadas se
-transfieren por separado mediante JSON en Crear tema. La opción de idioma
-actualiza la página de Apariencia. El resto del escritorio sigue en español.
+transfieren por separado mediante JSON en Crear tema. La opción de idioma actualiza los controles principales de la interfaz.
+Algunos mensajes de estado y errores siguen en español.
 
 ## Asistente
 
-En Ajustes se puede guardar el proveedor de IA y comprobar la conexión.
+El asistente ocupa el área central. Intro envía el mensaje y Mayús Intro
+añade una línea al borrador. En Ajustes se puede guardar el proveedor de IA y comprobar la conexión.
 Guardar actualiza la configuración compartida con el escritorio principal.
 La clave del formulario se mantiene en memoria durante la sesión. También
 se admiten las variables de entorno del proveedor configurado.

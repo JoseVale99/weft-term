@@ -361,6 +361,10 @@ impl App {
                 content = content.push(
                     iced::widget::toggler(self.prefs.context)
                         .label(tr("Mostrar contexto", "Show context"))
+                        .style(toggle_style(p))
+                        .size(18)
+                        .text_size(14)
+                        .spacing(12)
                         .on_toggle(Context),
                 );
                 for (key, name, on) in [
@@ -383,6 +387,10 @@ impl App {
                     content = content.push(
                         iced::widget::toggler(on)
                             .label(name)
+                            .style(toggle_style(p))
+                            .size(18)
+                            .text_size(14)
+                            .spacing(12)
                             .on_toggle(move |v| OptionChanged(key, v)),
                     );
                 }
@@ -418,6 +426,10 @@ impl App {
                                 "Pestañas verticales en la barra lateral",
                                 "Vertical tabs in sidebar",
                             ))
+                            .style(toggle_style(p))
+                            .size(18)
+                            .text_size(14)
+                            .spacing(12)
                             .on_toggle(|v| OptionChanged(crate::OptionKey::Vertical, v)),
                     )
                     .push(
@@ -426,6 +438,10 @@ impl App {
                                 "Botón de cierre a la izquierda",
                                 "Close button on the left",
                             ))
+                            .style(toggle_style(p))
+                            .size(18)
+                            .text_size(14)
+                            .spacing(12)
                             .on_toggle(|v| OptionChanged(crate::OptionKey::CloseLeft, v)),
                     )
                     .push(control(
@@ -468,12 +484,16 @@ impl App {
             }
             5 => {
                 content = content.push(
+                    iced::widget::toggler(self.prefs.restore_session)
+                        .label(tr("Recuperar pestañas y paneles al iniciar","Restore tabs and panes at startup"))
+                        .style(toggle_style(p)).size(18).text_size(14).spacing(12).on_toggle(|v| OptionChanged(crate::OptionKey::RestoreSession,v)),
+                ).push(label(tr("Abre nuevos shells en los directorios guardados. No ejecuta comandos anteriores.","Opens new shells in the saved directories. Previous commands are never replayed."),muted,12)).push(
                     iced::widget::toggler(self.prefs.desktop.show_explorer)
                         .label(tr(
                             "Mostrar el explorador al abrir Weft",
                             "Show explorer at startup",
                         ))
-                        .on_toggle(|v| OptionChanged(crate::OptionKey::Explorer, v)),
+                        .style(toggle_style(p)).size(18).text_size(14).spacing(12).on_toggle(|v| OptionChanged(crate::OptionKey::Explorer, v)),
                 );
             }
             6 => {
@@ -500,7 +520,7 @@ impl App {
                     let value = (b.get)(&self.prefs.desktop.shortcuts);
                     content = content.push(
                         row![
-                            label(b.label, fg, 14),
+                            label(self.tr(b.label), fg, 14),
                             space().width(Fill),
                             mono(b.group, muted),
                             pick_list(options.clone(), Some(value.clone()), move |v| Bind(i, v))
@@ -654,6 +674,22 @@ impl App {
         .height(Fill)
         .width(Fill)
         .into()
+    }
+}
+fn toggle_style(
+    p: &Colors,
+) -> impl Fn(&iced::Theme, iced::widget::toggler::Status) -> iced::widget::toggler::Style + '_ {
+    use iced::widget::toggler::{self, Status};
+    move |theme, state| {
+        let mut look = toggler::default(theme, state);
+        let active = matches!(
+            state,
+            Status::Active { is_toggled: true } | Status::Hovered { is_toggled: true }
+        );
+        look.background = if active { p.accent } else { alpha(p.fg, 0.16) }.into();
+        look.foreground = if active { p.base } else { p.fg }.into();
+        look.text_color = Some(p.fg);
+        look
     }
 }
 pub(super) fn selector(

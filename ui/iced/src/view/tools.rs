@@ -23,9 +23,9 @@ impl App {
         let p = self.palette();
         let s = self.tab().current();
         let (title, current) = match kind {
-            Kind::Directory => ("Buscar carpetas", ""),
-            Kind::Branch => ("Buscar ramas locales", s.branch.as_str()),
-            Kind::Node => ("Versión de Node", s.node.as_str()),
+            Kind::Directory => (self.tr("Buscar carpetas"), ""),
+            Kind::Branch => (self.tr("Buscar ramas locales"), s.branch.as_str()),
+            Kind::Node => (self.tr("Versión de Node"), s.node.as_str()),
         };
         let query = self.prompt_query.trim().to_lowercase();
         let mut list = column![].spacing(2);
@@ -58,9 +58,9 @@ impl App {
         if !self.notice.is_empty() || first.is_none() {
             list = list.push(label(
                 if self.notice.is_empty() {
-                    "Sin coincidencias"
+                    self.tr("Sin coincidencias")
                 } else {
-                    &self.notice
+                    self.tr(&self.notice)
                 },
                 p.muted,
                 12,
@@ -104,7 +104,7 @@ impl App {
             .clamp(308., available);
         let head = row![
             glyph(icon!("folder-open"), accent, 16),
-            label("Archivos", fg, 16),
+            label(self.tr("Archivos"), fg, 16),
             space().width(Fill),
             control(icon!("x"), "", muted, Dismiss)
         ]
@@ -130,24 +130,28 @@ impl App {
             body = body
                 .push(
                     row![
-                        control(icon!("folder"), "Volver", muted, BackToFiles),
+                        control(icon!("folder"), self.tr("Volver"), muted, BackToFiles),
                         space().width(Fill),
-                        control(icon!("clipboard"), "Copiar", muted, CopyFile),
-                        button(label("Guardar", if d.dirty { p.base } else { muted }, 13))
-                            .padding([7, 12])
-                            .style(move |_, state| button::Style {
-                                background: Some(
-                                    if state == button::Status::Disabled {
-                                        alpha(fg, 0.05)
-                                    } else {
-                                        accent
-                                    }
-                                    .into()
-                                ),
-                                border: iced::border::rounded(8),
-                                ..Default::default()
-                            })
-                            .on_press_maybe(d.dirty.then_some(SaveFile))
+                        control(icon!("clipboard"), self.tr("Copiar"), muted, CopyFile),
+                        button(label(
+                            self.tr("Guardar"),
+                            if d.dirty { p.base } else { muted },
+                            13
+                        ))
+                        .padding([7, 12])
+                        .style(move |_, state| button::Style {
+                            background: Some(
+                                if state == button::Status::Disabled {
+                                    alpha(fg, 0.05)
+                                } else {
+                                    accent
+                                }
+                                .into()
+                            ),
+                            border: iced::border::rounded(8),
+                            ..Default::default()
+                        })
+                        .on_press_maybe(d.dirty.then_some(SaveFile))
                     ]
                     .align_y(Center)
                     .spacing(5),
@@ -190,7 +194,7 @@ impl App {
             if d.dirty {
                 status = status.push(control(
                     icon!("rotate-ccw"),
-                    "Descartar",
+                    self.tr("Descartar"),
                     muted,
                     DiscardFile,
                 ))
@@ -205,7 +209,7 @@ impl App {
                 ))
                 .push(
                     row![
-                        text_input("Buscar archivos…", &self.file_query)
+                        text_input(self.tr("Buscar archivos…"), &self.file_query)
                             .on_input(FileQuery)
                             .on_submit(FindFiles)
                             .style(field(p))
@@ -252,12 +256,12 @@ impl App {
                 );
             }
             if self.files.is_empty() {
-                entries = entries.push(label("Sin archivos", muted, 13))
+                entries = entries.push(label(self.tr("Sin archivos"), muted, 13))
             }
             body = body.push(scrollable(entries).height(Fill))
         }
         if !self.notice.is_empty() {
-            body = body.push(label(&self.notice, accent, 13))
+            body = body.push(label(self.tr(&self.notice), accent, 13))
         }
         container(body)
             .padding(15)

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod chat;
+mod messages;
 mod shortcuts;
 struct SettingsPath(std::path::PathBuf);
 mod session {
@@ -142,6 +143,7 @@ enum OptionKey {
     Vertical,
     CloseLeft,
     Explorer,
+    RestoreSession,
 }
 #[derive(Debug, Clone)]
 enum Message {
@@ -282,7 +284,17 @@ fn startup_layout(mut args: impl Iterator<Item = impl AsRef<str>>) -> Layout {
 impl App {
     fn new() -> (Self, Task<Message>) {
         let mut app = Self::empty();
-        let task = app.add(&startup_layout(std::env::args()));
+        let session = if app.prefs.restore_session
+            && !std::env::args().any(|s| matches!(s.as_str(), "--single" | "--three"))
+        {
+            Workspace::read(&profile().join("last-session.json")).ok()
+        } else {
+            None
+        };
+        let task = match session {
+            Some(ws) => app.restore(ws),
+            None => app.add(&startup_layout(std::env::args())),
+        };
         if std::env::args().any(|v| v == "--settings") {
             let _ = app.update(Message::Open(Panel::Settings));
         }
@@ -354,6 +366,35 @@ impl App {
         } else {
             &mut self.tabs[self.index]
         }
+    }
+    fn snapshot(&self) -> Workspace {
+        Workspace {
+            active: self.index,
+            titles: self.tabs.iter().map(|t| t.title.clone()).collect(),
+            tabs: self.tabs.iter().map(Tab::layout).collect(),
+        }
+    }
+    fn save_session(&self, path: &Path) -> std::io::Result<()> {
+        if self.tabs.is_empty() {
+            return match std::fs::remove_file(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
+        }
+        let ws = self.snapshot();
+        if ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
+            return Err(std::io::Error::other("Máximo 32 paneles guardados"));
+        }
+        workspace::save(path, &ws)
+    }
+    fn restore(&mut self, ws: Workspace) -> Task<Message> {
+        let first = self.tabs.len();
+        let tasks = Task::batch(ws.tabs.iter().map(|l| self.add(l)));
+        for (tab, title) in self.tabs[first..].iter_mut().zip(ws.titles) {
+            tab.title = title;
+        }
+        self.choose(first + ws.active);
+        tasks
     }
     fn add(&mut self, layout: &Layout) -> Task<Message> {
         self.next += 1;
@@ -437,6 +478,12 @@ impl App {
         }
     }
     fn open_file(&mut self, path: &Path) -> std::io::Result<()> {
+        // Recover the in-memory draft even if the file was removed externally.
+        if let Some(doc) = self.drafts.remove(path) {
+            self.stash();
+            self.document = Some(doc);
+            return Ok(());
+        }
         if path.is_symlink() || !self.file_root.is_absolute() {
             return Err(std::io::Error::other("Ruta no válida"));
         }
@@ -472,10 +519,7 @@ impl App {
             if self.document.as_ref().is_some_and(|d| d.path == path) {
                 return Ok(());
             }
-            let next = match self.drafts.remove(&path) {
-                Some(doc) => doc,
-                None => project::Document::open(&self.file_root, path)?,
-            };
+            let next = project::Document::open(&self.file_root, path)?;
             self.stash();
             self.document = Some(next);
         }
@@ -620,6 +664,14 @@ impl App {
                 self.panel = Some(Panel::Files);
                 self.notice = "Guarda o descarta el borrador antes de salir".into();
             }
+            Window(Win::Exit) => {
+                if self.saved.restore_session
+                    && let Err(e) = self.save_session(&profile().join("last-session.json"))
+                {
+                    eprintln!("Cannot save session: {e}");
+                }
+                return iced::exit();
+            }
             Window(w) => {
                 return window::latest().and_then(move |id| match w {
                     Win::Min => window::minimize(id, true),
@@ -658,7 +710,8 @@ impl App {
                 };
                 let t = self.tab();
                 let s = t.current();
-                if !s.prompt_ready
+                if s.term.grid.alt_active()
+                    || !s.prompt_ready
                     || self.target.as_ref()
                         != Some(&(t.id, t.active, s.prompt_epoch, s.directory.clone()))
                 {
@@ -687,7 +740,7 @@ impl App {
                     self.prompt_query.clear();
                     let t = self.tab();
                     let s = t.current();
-                    if !s.prompt_ready {
+                    if s.term.grid.alt_active() || !s.prompt_ready {
                         self.notice = "Espera a que el prompt esté vacío".into();
                         return Task::none();
                     }
@@ -907,6 +960,7 @@ impl App {
                     Vertical => d.vertical_tabs = value,
                     CloseLeft => d.tab_close_left = value,
                     Explorer => d.show_explorer = value,
+                    RestoreSession => self.prefs.restore_session = value,
                 }
             }
             Marker(symbol) => {
@@ -933,7 +987,8 @@ impl App {
             ImportToml => return iced::clipboard::read().map(Imported),
             Imported(Some(data)) if self.panel == Some(Panel::Settings) => {
                 match workspace::import(&data, &self.themes) {
-                    Ok(p) => {
+                    Ok(mut p) => {
+                        p.restore_session = self.prefs.restore_session;
                         self.prefs = p;
                         self.theme_data = self.palette().export();
                         self.invalidate();
@@ -968,11 +1023,7 @@ impl App {
                 }
             }
             SaveLayout => {
-                let ws = Workspace {
-                    active: self.index,
-                    titles: self.tabs.iter().map(|t| t.title.clone()).collect(),
-                    tabs: self.tabs.iter().map(Tab::layout).collect(),
-                };
+                let ws = self.snapshot();
                 self.notice = if ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
                     "Máximo 32 paneles guardados".into()
                 } else {
@@ -992,13 +1043,7 @@ impl App {
             }
             Restore => match Workspace::read(&workspace::workspace_file(&self.space)) {
                 Ok(ws) => {
-                    let first = self.tabs.len();
-                    let tasks = Task::batch(ws.tabs.iter().map(|l| self.add(l)));
-                    for (tab, title) in self.tabs[first..].iter_mut().zip(ws.titles) {
-                        tab.title = title;
-                    }
-                    self.choose(first + ws.active);
-                    return tasks;
+                    return self.restore(ws);
                 }
                 Err(e) => self.notice = e.to_string(),
             },
@@ -1282,4 +1327,38 @@ fn a_stale_choice_never_runs_in_a_new_prompt() {
     app.target = Some((1, pane, 2, app.tab().current().directory.clone()));
     let _ = app.update(Message::RunChoice(0));
     assert_eq!(rx.try_recv().unwrap(), b"git switch other\r");
+}
+
+#[test]
+fn session_snapshot_preserves_titles_and_focus_without_commands() {
+    let mut app = App::empty();
+    app.tabs = vec![
+        Tab::new(1, &Layout::initial(false)),
+        Tab::new(2, &Layout::initial(true)),
+    ];
+    app.index = 1;
+    app.active().title = "API".into();
+    let pane = app.tab().active;
+    let _ = app.update(Message::Output(2, pane, b"private-output".to_vec()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("last.json");
+    app.save_session(&path).unwrap();
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("private-output")
+    );
+    let ws = Workspace::read(&path).unwrap();
+    assert_eq!(ws.active, 1);
+    assert_eq!(ws.titles[1], "API");
+    assert_eq!(ws.tabs[0].count(), 3);
+}
+#[test]
+fn desktop_labels_follow_the_current_language() {
+    let mut app = App::empty();
+    app.prefs.english = true;
+    assert_eq!(app.tr("Cambios locales"), "Local changes");
+    assert_eq!(app.tr("Guardar"), "Save");
+    app.prefs.english = false;
+    assert_eq!(app.tr("Guardar"), "Guardar");
 }
