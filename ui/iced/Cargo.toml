@@ -1,0 +1,12 @@
+[package]
+name = "weft-iced"
+version = "0.2.0-alpha.1"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+iced = { version = "0.14.0", default-features = false, features = ["canvas", "tokio", "wgpu", "wayland", "x11"] }
+pollster = "1.0.3"
+weft-term = { version = "0.1.0", path = "../../crates/weft-term" }
