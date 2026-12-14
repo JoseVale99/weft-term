@@ -85,6 +85,17 @@ fn chip<'a>(icon: Icon, value: &str, c: Color, bg: Color) -> El<'a> {
     .style(move |_| container::background(alpha(bg, 0.038)).border(iced::border::rounded(5)))
     .into()
 }
+fn split_hint(code: &str) -> String {
+    let key = match code {
+        "ArrowRight" => "→",
+        "ArrowDown" => "↓",
+        "ArrowUp" => "↑",
+        "ArrowLeft" => "←",
+        "Comma" => ",",
+        other => other.strip_prefix("Key").unwrap_or(other),
+    };
+    format!("Ctrl Shift {key}")
+}
 fn shorten(s: &str, limit: usize) -> String {
     let safe = s.chars().filter(|c| !c.is_control()).collect::<String>();
     if safe.chars().count() <= limit {
@@ -448,13 +459,19 @@ impl App {
                 list = list
                     .push(control(
                         icon!("columns-2"),
-                        "A la derecha       Ctrl Shift D",
+                        &format!(
+                            "A la derecha     {}",
+                            split_hint(&self.prefs.desktop.shortcuts.split_right)
+                        ),
                         fg,
                         Split(Axis::Vertical),
                     ))
                     .push(control(
                         icon!("rows-2"),
-                        "Hacia abajo        Ctrl Shift E",
+                        &format!(
+                            "Hacia abajo     {}",
+                            split_hint(&self.prefs.desktop.shortcuts.split_down)
+                        ),
                         fg,
                         Split(Axis::Horizontal),
                     ));
@@ -787,4 +804,13 @@ impl App {
             .style(paint(p.panel))
             .into()
     }
+}
+
+#[test]
+fn split_hints_track_configured_shortcuts() {
+    let mut keys = weft_config::Shortcuts::default();
+    assert_eq!(split_hint(&keys.split_right), "Ctrl Shift →");
+    assert_eq!(split_hint(&keys.split_down), "Ctrl Shift ↓");
+    keys.split_right = "KeyD".into();
+    assert_eq!(split_hint(&keys.split_right), "Ctrl Shift D");
 }
