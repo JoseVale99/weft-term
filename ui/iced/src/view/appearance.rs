@@ -356,31 +356,79 @@ impl App {
                     ))
             }
             2 => {
-                content = content.push(control(
-                    icon!("folder"),
-                    if self.prefs.context {
-                        tr("Ocultar contexto", "Hide context")
-                    } else {
-                        tr("Mostrar contexto", "Show context")
-                    },
-                    accent,
-                    Context(!self.prefs.context),
-                ))
+                use crate::OptionKey::*;
+                let d = &self.prefs.desktop;
+                content = content.push(
+                    iced::widget::toggler(self.prefs.context)
+                        .label(tr("Mostrar contexto", "Show context"))
+                        .on_toggle(Context),
+                );
+                for (key, name, on) in [
+                    (User, tr("Usuario", "User"), d.prompt_user),
+                    (Host, tr("Equipo", "Host"), d.prompt_host),
+                    (
+                        Directory,
+                        tr("Directorio", "Directory"),
+                        !d.prompt_hide_directory,
+                    ),
+                    (Git, tr("Rama Git", "Git branch"), !d.prompt_hide_git),
+                    (Node, "Node.js", d.prompt_node),
+                    (Time, tr("Hora", "Time"), d.prompt_time),
+                    (
+                        Icons,
+                        tr("Iconos en ls y ll", "Icons in ls and ll"),
+                        d.listing_icons,
+                    ),
+                ] {
+                    content = content.push(
+                        iced::widget::toggler(on)
+                            .label(name)
+                            .on_toggle(move |v| OptionChanged(key, v)),
+                    );
+                }
+                content = content
+                    .push(
+                        row![
+                            label(tr("Símbolo de entrada", "Prompt symbol"), fg, 14),
+                            space().width(Fill),
+                            pick_list([">", "$", ":"], Some(d.prompt_symbol.text()), Marker)
+                        ]
+                        .align_y(Center),
+                    )
+                    .push(label(
+                        tr(
+                            "El prompt se actualiza en las terminales nuevas.",
+                            "Prompt settings apply to new terminals.",
+                        ),
+                        muted,
+                        12,
+                    ));
             }
             3 => {
+                let d = &self.prefs.desktop;
                 content = content
-                    .push(control(
-                        icon!("panel-left"),
-                        tr("Alternar barra lateral", "Toggle sidebar"),
-                        accent,
-                        Sidebar,
-                    ))
+                    .push(
+                        iced::widget::toggler(d.vertical_tabs)
+                            .label(tr(
+                                "Pestañas verticales en la barra lateral",
+                                "Vertical tabs in sidebar",
+                            ))
+                            .on_toggle(|v| OptionChanged(crate::OptionKey::Vertical, v)),
+                    )
+                    .push(
+                        iced::widget::toggler(d.tab_close_left)
+                            .label(tr(
+                                "Botón de cierre a la izquierda",
+                                "Close button on the left",
+                            ))
+                            .on_toggle(|v| OptionChanged(crate::OptionKey::CloseLeft, v)),
+                    )
                     .push(control(
                         icon!("ellipsis"),
                         tr("Gestionar pestañas", "Manage tabs"),
-                        fg,
+                        accent,
                         Open(Panel::Menu),
-                    ))
+                    ));
             }
             4 => {
                 content = content
@@ -393,6 +441,17 @@ impl App {
                         fg,
                         14,
                     ))
+                    .push(control(
+                        icon!("rows-2"),
+                        &format!(
+                            "{} · {}",
+                            tr("Densidad", "Density"),
+                            ["Compacta", "Normal", "Amplia"]
+                                [usize::from(self.prefs.density.min(2))]
+                        ),
+                        accent,
+                        Density,
+                    ))
                     .push(slider(
                         10..=100,
                         (self.prefs.opacity * 100.).round() as u16,
@@ -400,34 +459,49 @@ impl App {
                     ))
             }
             5 => {
-                content = content
-                    .push(control(
-                        icon!("rows-2"),
-                        &format!("{} · {}", tr("Densidad", "Density"), self.prefs.density + 1),
-                        accent,
-                        Density,
-                    ))
-                    .push(control(
-                        icon!("columns-2"),
-                        tr("Dividir panel", "Split pane"),
-                        fg,
-                        Open(Panel::Split),
-                    ))
+                content = content.push(
+                    iced::widget::toggler(self.prefs.desktop.show_explorer)
+                        .label(tr(
+                            "Mostrar el explorador al abrir Weft",
+                            "Show explorer at startup",
+                        ))
+                        .on_toggle(|v| OptionChanged(crate::OptionKey::Explorer, v)),
+                );
             }
             6 => {
-                for (shortcut, action) in [
-                    ("Ctrl Shift T", tr("Nueva pestaña", "New tab")),
-                    ("Ctrl Shift D / E", tr("Dividir panel", "Split pane")),
-                    ("Ctrl Shift F", tr("Buscar", "Search")),
-                    ("Ctrl Shift B", sections[3]),
-                    ("Ctrl Shift S", tr("Guardar espacio", "Save workspace")),
-                    ("Esc", tr("Volver a la terminal", "Return to terminal")),
-                ] {
-                    content = content.push(row![
-                        label(action, fg, 14),
-                        space().width(Fill),
-                        mono(shortcut, accent)
-                    ])
+                let options: Vec<_> = ('A'..='Z')
+                    .map(|c| format!("Key{c}"))
+                    .chain(
+                        [
+                            "ArrowLeft",
+                            "ArrowRight",
+                            "ArrowUp",
+                            "ArrowDown",
+                            "PageUp",
+                            "PageDown",
+                            "Home",
+                            "End",
+                            "Comma",
+                            "Escape",
+                        ]
+                        .into_iter()
+                        .map(str::to_owned),
+                    )
+                    .collect();
+                for (i, b) in crate::shortcuts::BINDINGS.iter().enumerate() {
+                    let value = (b.get)(&self.prefs.desktop.shortcuts);
+                    content = content.push(
+                        row![
+                            label(b.label, fg, 14),
+                            space().width(Fill),
+                            mono(b.group, muted),
+                            pick_list(options.clone(), Some(value.clone()), move |v| Bind(i, v))
+                                .width(146)
+                                .text_size(13)
+                        ]
+                        .align_y(Center)
+                        .spacing(10),
+                    );
                 }
             }
             _ => {

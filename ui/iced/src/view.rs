@@ -150,9 +150,10 @@ impl App {
         )
         .style(paint(alpha(p.panel, 0.85)));
         let mut items = column![].spacing(3);
+        let mut strip = row![].spacing(4).align_y(Center);
         for (i, t) in self.tabs.iter().enumerate() {
             let selected = !settings && self.index == i;
-            let name = if self.prefs.sidebar {
+            let name = if self.prefs.sidebar || !self.prefs.desktop.vertical_tabs {
                 t.name()
             } else {
                 (i + 1).to_string()
@@ -165,12 +166,34 @@ impl App {
             .width(Fill)
             .padding([9, 10])
             .on_press(Switch(i));
-            let mut entry = row![tab].align_y(Center);
-            if self.prefs.sidebar && self.tabs.len() > 1 {
+            if !self.prefs.desktop.vertical_tabs {
+                let mut entry = row![].align_y(Center);
+                let close = || control(icon!("x"), "", muted, CloseTab(i));
+                if self.tabs.len() > 1 && self.prefs.desktop.tab_close_left {
+                    entry = entry.push(close())
+                }
+                entry = entry.push(tab.width(150));
+                if self.tabs.len() > 1 && !self.prefs.desktop.tab_close_left {
+                    entry = entry.push(close())
+                }
+                strip = strip.push(entry);
+                continue;
+            }
+            let mut entry = row![].align_y(Center);
+            if self.prefs.sidebar && self.tabs.len() > 1 && self.prefs.desktop.tab_close_left {
+                entry = entry.push(control(icon!("x"), "", muted, CloseTab(i)))
+            }
+            entry = entry.push(tab);
+            if self.prefs.sidebar && self.tabs.len() > 1 && !self.prefs.desktop.tab_close_left {
                 entry = entry.push(control(icon!("x"), "", muted, CloseTab(i)))
             }
             items = items.push(entry);
         }
+        let top = if !self.prefs.desktop.vertical_tabs {
+            column![top, scrollable(strip).horizontal().height(43)]
+        } else {
+            column![top]
+        };
         let mut tools = column![].spacing(12);
         for (ic, name, msg) in [
             (icon!("rotate-ccw"), "Reabrir pestaña", Reopen),
@@ -232,6 +255,9 @@ impl App {
             tabs = tabs
                 .push(control(icon!("panel-left"), "", fg, Sidebar))
                 .push(control(icon!("plus"), "", fg, New))
+        }
+        if !self.prefs.desktop.vertical_tabs {
+            tabs = column![control(icon!("plus"), "Nueva pestaña", muted, New)];
         }
         let sidebar = container(
             tabs.push(scrollable(items).height(Fill))

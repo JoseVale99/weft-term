@@ -22,16 +22,13 @@ impl ShellIntegration {
         }
     }
 
-    pub fn preferences(&self) -> Result<weft_config::Desktop, String> {
-        weft_config::Config::load(&self.config)
-            .map(|config| config.desktop)
-            .map_err(|error| error.to_string())
+    pub fn config_path(&self) -> &Path {
+        &self.config
     }
-
     fn scripts(&self) -> Result<&Path, String> {
         self.scripts
             .get_or_init(|| {
-                let directory = std::path::absolute(self.config.with_file_name("shell-startup"))
+                let directory = std::path::absolute(self.config_path().with_file_name("shell-startup"))
                     .map_err(|error| error.to_string())?;
                 std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
                 let listing = format!(
@@ -41,13 +38,13 @@ impl ShellIntegration {
                 let prompt = include_str!("shell/prompt.sh");
                 let bash = format!(
                     "if [ -r \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n{prompt}\n{}\n{}\n{listing}",
-                    include_str!("../../../shell/weft.bash"),
+                    include_str!("../../shell/weft.bash"),
                     include_str!("shell/prompt.bash")
                 );
                 let zsh = format!(
                     "{}\n{prompt}\n{}\n{}\n{listing}",
                     include_str!("shell/zshrc"),
-                    include_str!("../../../shell/weft.zsh"),
+                    include_str!("../../shell/weft.zsh"),
                     include_str!("shell/prompt.zsh")
                 );
                 std::fs::write(directory.join("bashrc"), bash)
@@ -124,7 +121,7 @@ impl ShellIntegration {
                     concat!(
                         include_str!("shell/prompt.fish"),
                         "\n",
-                        include_str!("../../../shell/weft.fish"),
+                        include_str!("../../shell/weft.fish"),
                         "\n",
                         "if test \"$WEFT_LISTING_ICONS\" = 1\n",
                         include_str!("shell/listing.fish"),

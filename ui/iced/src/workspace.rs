@@ -50,6 +50,7 @@ pub fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub desktop: weft_config::Desktop,
     pub english: bool,
     pub family: String,
     pub density: u8,
@@ -65,6 +66,12 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            desktop: weft_config::Desktop {
+                vertical_tabs: true,
+                prompt_user: true,
+                prompt_node: true,
+                ..Default::default()
+            },
             theme: "weft-dark".into(),
             english: false,
             opacity: 1.,
@@ -190,7 +197,7 @@ pub fn apply_custom(themes: &mut Vec<Palette>, value: &str) -> Result<(), String
 }
 pub fn catalog() -> Vec<Palette> {
     let mut themes: Vec<_> =
-        serde_json::from_str::<Vec<Custom>>(include_str!("../../src/lib/themes.json"))
+        serde_json::from_str::<Vec<Custom>>(include_str!("../../shared/themes.json"))
             .expect("shared theme catalog")
             .into_iter()
             .map(|v| v.palette().expect("shared palette"))
@@ -394,7 +401,7 @@ pub fn names() -> Vec<String> {
 fn from_config(c: weft_config::Config) -> Preferences {
     let mut prefs = Preferences {
         english: c.desktop.language == weft_config::DesktopLanguage::En,
-        sidebar: c.desktop.vertical_tabs,
+        desktop: c.desktop.clone(),
         ..Default::default()
     };
     prefs.theme = c.terminal.theme;
@@ -444,7 +451,7 @@ pub fn export(p: &Preferences) -> Result<String, String> {
     }
     let desktop = Desktop {
         font_family: p.family.clone(),
-        vertical_tabs: p.sidebar,
+        vertical_tabs: p.desktop.vertical_tabs,
         terminal_context: p.context,
         language: if p.english {
             DesktopLanguage::En
@@ -461,7 +468,7 @@ pub fn export(p: &Preferences) -> Result<String, String> {
             2 => Density::Comfortable,
             _ => Density::Normal,
         },
-        ..Default::default()
+        ..p.desktop.clone()
     };
     toml::to_string_pretty(&Appearance {
         terminal: Terminal {
@@ -476,6 +483,25 @@ pub fn export(p: &Preferences) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_controls_round_trip_without_credentials() {
+        let mut prefs = Preferences::default();
+        prefs.desktop.prompt_symbol = weft_config::PromptSymbol::Dollar;
+        prefs.desktop.prompt_host = true;
+        prefs.desktop.tab_close_left = true;
+        prefs.desktop.show_explorer = true;
+        prefs.desktop.vertical_tabs = false;
+        let portable = export(&prefs).unwrap();
+        assert!(!portable.contains("agent"));
+        let restored = import(&portable, &catalog()).unwrap();
+        assert!(
+            restored.desktop.show_explorer
+                && restored.desktop.tab_close_left
+                && restored.desktop.prompt_host
+        );
+        assert!(!restored.desktop.vertical_tabs);
+        assert_eq!(restored.desktop.prompt_symbol.text(), "$");
+    }
     #[test]
     fn custom_theme_preserves_ansi_and_rejects_invalid_edits() {
         let mut themes = catalog();

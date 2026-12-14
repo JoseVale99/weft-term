@@ -328,7 +328,11 @@ impl DesktopSessions {
         let preferences = self
             .integration
             .as_ref()
-            .map(crate::shell::ShellIntegration::preferences)
+            .map(|integration| {
+                weft_config::Config::load(integration.config_path())
+                    .map(|config| config.desktop)
+                    .map_err(|e| e.to_string())
+            })
             .transpose()?
             .unwrap_or_default();
         let configured = platform::shell(preferences.listing_icons || preferences.terminal_context);

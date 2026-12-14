@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod chat;
+mod shortcuts;
 struct SettingsPath(std::path::PathBuf);
 mod session {
     use std::sync::{Mutex, mpsc::SyncSender};
@@ -20,7 +21,7 @@ mod session {
 }
 mod project;
 mod render;
-#[path = "../../src-tauri/src/shell.rs"]
+#[path = "../../shared/shell.rs"]
 mod shell;
 mod terminal;
 mod typography;
@@ -114,6 +115,19 @@ enum Win {
     Move,
     Resize(window::Direction),
 }
+#[derive(Debug, Clone, Copy)]
+enum OptionKey {
+    Host,
+    User,
+    Node,
+    Time,
+    Directory,
+    Git,
+    Icons,
+    Vertical,
+    CloseLeft,
+    Explorer,
+}
 #[derive(Debug, Clone)]
 enum Message {
     Output(u64, Pane, Vec<u8>),
@@ -154,6 +168,9 @@ enum Message {
     Cursor,
     Palette(String),
     Context(bool),
+    Bind(usize, String),
+    OptionChanged(OptionKey, bool),
+    Marker(&'static str),
     SaveSettings,
     ThemeSearch(String),
     Filter(usize),
@@ -227,6 +244,9 @@ impl App {
         if std::env::args().any(|v| v == "--settings") {
             let _ = app.update(Message::Open(Panel::Settings));
         }
+        if app.panel.is_none() && app.prefs.desktop.show_explorer {
+            let _ = app.update(Message::Open(Panel::Files));
+        }
         (app, task)
     }
     fn empty() -> Self {
@@ -280,7 +300,7 @@ impl App {
         let task = Task::batch(
             tab.panes
                 .iter_mut()
-                .map(|(&id, s)| s.start(self.next, id, self.prefs.context)),
+                .map(|(&id, s)| s.start(self.next, id, &self.prefs)),
         );
         self.index = self.tabs.len();
         self.tabs.push(tab);
@@ -298,7 +318,7 @@ impl App {
         self.panel = None;
         let mut screen = terminal::Screen::new();
         screen.directory = self.tab().current().directory.clone();
-        let context = self.prefs.context;
+        let prefs = self.prefs.clone();
         let tab = self.active();
         if let Some((id, _)) = tab.panes.split(axis, tab.active, screen) {
             tab.active = id;
@@ -306,7 +326,7 @@ impl App {
                 .panes
                 .get_mut(id)
                 .expect("new pane exists")
-                .start(tab.id, id, context);
+                .start(tab.id, id, &prefs);
         }
         Task::none()
     }
@@ -660,7 +680,36 @@ impl App {
                 self.invalidate()
             }
             Opacity(n) => self.prefs.opacity = f32::from(n) / 100.,
+            Bind(i, key) => {
+                self.notice = shortcuts::change(&mut self.prefs.desktop.shortcuts, i, key)
+                    .err()
+                    .unwrap_or_default()
+            }
             Context(on) => self.prefs.context = on,
+            OptionChanged(key, value) => {
+                let d = &mut self.prefs.desktop;
+                use OptionKey::*;
+                match key {
+                    Host => d.prompt_host = value,
+                    User => d.prompt_user = value,
+                    Node => d.prompt_node = value,
+                    Time => d.prompt_time = value,
+                    Directory => d.prompt_hide_directory = !value,
+                    Git => d.prompt_hide_git = !value,
+                    Icons => d.listing_icons = value,
+                    Vertical => d.vertical_tabs = value,
+                    CloseLeft => d.tab_close_left = value,
+                    Explorer => d.show_explorer = value,
+                }
+            }
+            Marker(symbol) => {
+                use weft_config::PromptSymbol::*;
+                self.prefs.desktop.prompt_symbol = match symbol {
+                    "$" => Dollar,
+                    ":" => Colon,
+                    _ => Chevron,
+                }
+            }
             Cursor => self.prefs.cursor = (self.prefs.cursor + 1) % 3,
             Palette(name) => {
                 self.prefs.theme = name;
@@ -777,28 +826,26 @@ impl App {
             ClearUsage => self.chat.clear_usage(),
             Keyboard(keyboard::Event::KeyPressed {
                 key,
+                physical_key,
+                repeat,
                 modifiers,
                 text,
                 ..
             }) => {
                 let id = self.tab().active;
+                if let Some(action) = self.shortcut(physical_key, modifiers) {
+                    if repeat && !matches!(action, Scroll(..)) {
+                        return Task::none();
+                    }
+                    return self.update(action);
+                }
                 if modifiers.command()
                     && modifiers.shift()
+                    && !modifiers.alt()
                     && let keyboard::Key::Character(ch) = key.as_ref()
+                    && ch.eq_ignore_ascii_case("a")
                 {
-                    match ch.to_ascii_lowercase().as_str() {
-                        "v" if self.panel.is_none() => return self.update(Clipboard(id)),
-                        "c" if self.panel.is_none() => return self.update(Copy(id)),
-                        "d" => return self.split(Axis::Vertical),
-                        "e" => return self.split(Axis::Horizontal),
-                        "w" => return self.update(Close(id)),
-                        "t" => return self.update(New),
-                        "f" => return self.update(Open(Panel::Search)),
-                        "b" => return self.update(Sidebar),
-                        "s" => return self.update(SaveLayout),
-                        "a" => return self.update(Open(Panel::Assistant)),
-                        _ => {}
-                    }
+                    return self.update(Open(Panel::Assistant));
                 }
                 if key == keyboard::Key::Named(keyboard::key::Named::Escape) && self.panel.is_some()
                 {

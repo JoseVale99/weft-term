@@ -7,6 +7,7 @@ mod project;
 mod prompt_actions;
 mod session;
 mod settings;
+#[path = "../../shared/shell.rs"]
 mod shell;
 mod themes;
 mod window;

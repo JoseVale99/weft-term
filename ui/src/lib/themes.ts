@@ -1,4 +1,4 @@
-import catalogue from './themes.json' with { type: 'json' }
+import catalogue from '../../shared/themes.json' with { type: 'json' }
 
 export interface ThemePreset {
   name: string

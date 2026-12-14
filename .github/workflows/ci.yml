@@ -108,3 +108,36 @@ jobs:
       - name: Open a terminal from the bundled frontend
         if: matrix.os == 'ubuntu-latest'
         run: dbus-run-session -- xvfb-run -a bash scripts/smoke-desktop.sh ui/src-tauri/target/debug/weft-desktop
+
+  native-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ui/iced
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui/iced -> target
+          cache-on-failure: true
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weft-native-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            ui/iced/target/release/weft-iced
+            ui/iced/target/release/weft-iced.exe
+            ui/iced/icons/LICENSE
+            ui/public/heritage-themes-license.txt
+            LICENSE

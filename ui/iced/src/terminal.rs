@@ -43,8 +43,13 @@ impl Screen {
             error: None,
         }
     }
-    pub fn start(&mut self, tab: u64, id: Pane, context: bool) -> Task<Message> {
-        match self.spawn(tab, id, context) {
+    pub fn start(
+        &mut self,
+        tab: u64,
+        id: Pane,
+        prefs: &crate::workspace::Preferences,
+    ) -> Task<Message> {
+        match self.spawn(tab, id, prefs) {
             Ok(task) => task,
             Err(e) => {
                 self.error = Some(e.to_string());
@@ -52,7 +57,12 @@ impl Screen {
             }
         }
     }
-    fn spawn(&mut self, tab: u64, id: Pane, context: bool) -> io::Result<Task<Message>> {
+    fn spawn(
+        &mut self,
+        tab: u64,
+        id: Pane,
+        prefs: &crate::workspace::Preferences,
+    ) -> io::Result<Task<Message>> {
         static HOOKS: std::sync::OnceLock<crate::shell::ShellIntegration> =
             std::sync::OnceLock::new();
         let hooks = HOOKS.get_or_init(|| {
@@ -64,16 +74,8 @@ impl Screen {
             .shell
             .or_else(|| std::env::var("SHELL").ok())
             .unwrap_or_else(|| if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
-        let mut settings = if crate::workspace::config().is_file() {
-            cfg.desktop
-        } else {
-            hooks.preferences().unwrap_or_default()
-        };
-        settings.terminal_context = context;
-        if !crate::workspace::config().is_file() {
-            settings.prompt_user = true;
-            settings.prompt_node = true;
-        }
+        let mut settings = prefs.desktop.clone();
+        settings.terminal_context = prefs.context;
         let mut init = hooks.startup(&shell, &settings).map_err(io::Error::other)?;
         init.env.extend([
             ("TERM", "xterm-256color".into()),
@@ -313,8 +315,13 @@ mod tests {
     fn session_metadata_is_isolated() {
         let mut left = Screen::new();
         let right = Screen::new();
-        left.feed(b"\x1b]7;file://localhost/tmp/test%20folder\x07");
-        assert_eq!(left.directory, "/tmp/test folder");
+        let (report, expected) = if cfg!(windows) {
+            ("C:\\tmp\\test folder", "C:\\tmp\\test folder")
+        } else {
+            ("file://localhost/tmp/test%20folder", "/tmp/test folder")
+        };
+        left.feed(format!("\x1b]7;{report}\x07").as_bytes());
+        assert_eq!(left.directory, expected);
         assert!(right.directory.is_empty());
     }
 

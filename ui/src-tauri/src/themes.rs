@@ -36,7 +36,7 @@ fn rgb(value: &str) -> Result<[u8; 3], String> {
 fn catalog() -> &'static [Palette] {
     static THEMES: OnceLock<Vec<Palette>> = OnceLock::new();
     THEMES.get_or_init(|| {
-        let presets: Vec<Preset> = serde_json::from_str(include_str!("../../src/lib/themes.json"))
+        let presets: Vec<Preset> = serde_json::from_str(include_str!("../../shared/themes.json"))
             .expect("the bundled theme catalog is validated by tests");
         presets
             .into_iter()
