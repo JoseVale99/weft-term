@@ -79,7 +79,10 @@ impl Usage {
                 &mut self.model_choices,
             ),
             (
-                rows.iter().map(|r| r.project.as_str()).collect(),
+                rows.iter()
+                    .map(|r| r.project.as_str())
+                    .filter(|v| !v.is_empty())
+                    .collect(),
                 &mut self.project,
                 &mut self.project_choices,
             ),
