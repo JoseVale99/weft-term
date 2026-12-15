@@ -229,7 +229,7 @@ impl App {
             "toggle_explorer" => Open(Panel::Files),
             "toggle_blocks" => Open(Panel::History),
             "toggle_sessions" => Sidebar,
-            "save_workspace" => SaveLayout,
+            "save_workspace" => Open(Panel::SaveSpace),
             "settings" => Open(Panel::Settings),
             "save_file" if self.panel == Some(Panel::Files) => SaveFile,
             "close_file" if self.panel == Some(Panel::Files) && self.document.is_some() => {

@@ -772,30 +772,69 @@ impl App {
         if let Some(Panel::Prompt(_)) = self.panel {
             return column![top, line(fg), body].into();
         }
-        if self.panel == Some(Panel::Rename) {
-            let modal = container(
-                column![
-                    label(self.tr("Renombrar pestaña"), fg, 17),
+        if matches!(self.panel, Some(Panel::Rename | Panel::SaveSpace)) {
+            let saving = self.panel == Some(Panel::SaveSpace);
+            let (title, hint, input, accept) = if saving {
+                (
+                    "Guardar espacio",
+                    "Guarda las pestañas de este espacio, sus divisiones y directorios. Un nombre existente actualiza ese espacio.",
+                    text_input(self.tr("Nombre"), &self.space)
+                        .id("workspace-name")
+                        .on_input(SpaceName),
+                    SaveLayout,
+                )
+            } else {
+                (
+                    "Nombre de pestaña",
+                    "Un nombre vacío recupera el título del shell.",
                     text_input(self.tr("Nombre"), &self.title_draft)
                         .id("rename")
-                        .on_input(DraftTitle)
-                        .on_submit(AcceptTitle)
-                        .padding(10)
-                        .style(field(p)),
-                    row![
-                        control(icon!("x"), self.tr("Cancelar"), muted, Dismiss),
-                        space().width(Fill),
-                        control(icon!("check"), self.tr("Guardar"), accent, AcceptTitle)
-                    ]
-                ]
-                .spacing(15),
-            )
-            .padding(20)
-            .width(380)
-            .style(move |_| {
-                container::background(p.panel)
-                    .border(iced::border::rounded(14).color(alpha(fg, 0.15)).width(1))
-            });
+                        .on_input(DraftTitle),
+                    AcceptTitle,
+                )
+            };
+            let mut form = column![
+                label(self.tr(title), fg, 19).font(Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..Default::default()
+                }),
+                input.on_submit(accept.clone()).padding(10).style(field(p)),
+                label(self.tr(hint), muted, 12)
+            ]
+            .spacing(14);
+            if !self.notice.is_empty() {
+                form = form.push(label(self.tr(&self.notice), p.ansi[1], 12));
+            }
+            let actions = row![
+                space().width(Fill),
+                button(label(self.tr("Cancelar"), fg, 13))
+                    .padding([9, 14])
+                    .style(style(accent, false))
+                    .on_press(Dismiss),
+                button(label(self.tr("Guardar"), p.base, 13))
+                    .padding([9, 16])
+                    .on_press(accept)
+                    .style(move |_, state| button::Style {
+                        background: Some(
+                            alpha(
+                                accent,
+                                if state == button::Status::Hovered {
+                                    0.85
+                                } else {
+                                    1.
+                                }
+                            )
+                            .into()
+                        ),
+                        border: iced::border::rounded(8),
+                        ..Default::default()
+                    })
+            ]
+            .spacing(10);
+            let modal = container(form.push(space().height(2)).push(actions))
+                .width(448)
+                .padding(24)
+                .style(move |_| menus::popup_style(p));
             return iced::widget::stack![
                 column![top, line(fg), body],
                 iced::widget::opaque(
@@ -830,7 +869,7 @@ impl App {
         let muted = p.muted;
         let accent = p.accent;
         let title = match panel {
-            Panel::Rename | Panel::Prompt(_) | Panel::ClipboardAt(..) => {
+            Panel::Rename | Panel::SaveSpace | Panel::Prompt(_) | Panel::ClipboardAt(..) => {
                 unreachable!("inline panels")
             }
             Panel::Provider => self.tr("Proveedor de IA"),
@@ -857,7 +896,7 @@ impl App {
             (self.width - if self.prefs.sidebar { 202. } else { 48. } - 170.).max(308.),
         );
         match panel {
-            Panel::Rename | Panel::Prompt(_) | Panel::ClipboardAt(..) => {
+            Panel::Rename | Panel::SaveSpace | Panel::Prompt(_) | Panel::ClipboardAt(..) => {
                 unreachable!("inline panels")
             }
             Panel::Split => unreachable!("split is a popup"),

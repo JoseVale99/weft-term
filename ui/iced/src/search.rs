@@ -24,6 +24,7 @@ impl App {
         for screen in self
             .tabs
             .iter()
+            .filter(|tab| tab.group.id == self.tab().group.id)
             .flat_map(|tab| tab.panes.iter().map(|(_, s)| s))
         {
             let path = PathBuf::from(&screen.directory);

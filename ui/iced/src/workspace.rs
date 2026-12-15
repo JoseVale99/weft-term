@@ -414,7 +414,13 @@ impl Layout {
         }
     }
 }
+#[derive(Default, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub id: u64,
+    pub name: String,
+}
 pub struct Tab {
+    pub group: Group,
     pub pinned: bool,
     pub title: String,
     pub id: u64,
@@ -435,6 +441,7 @@ impl Tab {
             panes,
             active,
             title: String::new(),
+            group: Group::default(),
             pinned: false,
         }
     }
@@ -446,6 +453,9 @@ impl Tab {
     pub fn name(&self) -> String {
         if !self.title.is_empty() {
             return self.title.clone();
+        }
+        if !self.group.name.is_empty() {
+            return self.group.name.clone();
         }
         Path::new(&self.current().directory)
             .file_name()
@@ -477,6 +487,8 @@ impl Tab {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default)]
+    pub groups: Vec<Group>,
     #[serde(default)]
     pub pinned: Vec<bool>,
     #[serde(default)]

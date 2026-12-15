@@ -39,6 +39,9 @@ impl App {
         let mut blocks = 0;
         if !global || !query.is_empty() {
             'tabs: for (i, t) in self.tabs.iter().enumerate() {
+                if t.group.id != self.tab().group.id {
+                    continue;
+                }
                 for (&id, screen) in t.panes.iter() {
                     if !global && (i != self.index || id != t.active) {
                         continue;
@@ -173,6 +176,9 @@ impl App {
         if global && !query.is_empty() {
             let mut lines = 0;
             'tabs: for (i, t) in self.tabs.iter().enumerate() {
+                if t.group.id != self.tab().group.id {
+                    continue;
+                }
                 for (&id, s) in t.panes.iter() {
                     for (offset, value) in s.matching_lines(&query).iter() {
                         if lines == 0 {

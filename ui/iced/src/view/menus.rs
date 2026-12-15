@@ -77,7 +77,7 @@ impl App {
                 .push(entry(
                     "Guardar espacio",
                     hint(&keys.save_workspace),
-                    Manage,
+                    Open(Panel::SaveSpace),
                     true,
                 ))
                 .push(line(p.fg))

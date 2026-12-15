@@ -141,6 +141,7 @@ enum Panel {
     ClipboardAt(Pane, iced::Point),
     Prompt(prompt::Kind),
     Rename,
+    SaveSpace,
 }
 #[derive(Clone, Copy, Debug)]
 enum Win {
@@ -283,7 +284,7 @@ struct App {
     tabs: Vec<Tab>,
     index: usize,
     next: u64,
-    closed: Vec<(String, Layout, bool)>,
+    closed: Vec<(String, Layout, bool, workspace::Group)>,
     title_draft: String,
     choices: Vec<prompt::Choice>,
     prompt_query: String,
@@ -341,7 +342,7 @@ impl App {
             None
         };
         let task = match session {
-            Some(ws) => app.restore(ws),
+            Some(ws) => app.restore(ws, None),
             None => app.add(&startup_layout(std::env::args())),
         };
         if std::env::args().any(|v| v == "--settings") {
@@ -425,12 +426,30 @@ impl App {
         }
     }
     fn snapshot(&self) -> Workspace {
-        Workspace {
-            active: self.index,
-            pinned: self.tabs.iter().map(|t| t.pinned).collect(),
-            titles: self.tabs.iter().map(|t| t.title.clone()).collect(),
-            tabs: self.tabs.iter().map(Tab::layout).collect(),
+        self.capture_tabs(self.tabs.iter())
+    }
+    fn workspace_snapshot(&self) -> Workspace {
+        let group = self.tab().group.id;
+        self.capture_tabs(self.tabs.iter().filter(|t| t.group.id == group))
+    }
+    fn capture_tabs<'a>(&self, tabs: impl Iterator<Item = &'a Tab>) -> Workspace {
+        let mut ws = Workspace {
+            active: 0,
+            titles: vec![],
+            pinned: vec![],
+            tabs: vec![],
+            groups: vec![],
+        };
+        for tab in tabs {
+            if tab.id == self.tab().id {
+                ws.active = ws.tabs.len();
+            }
+            ws.groups.push(tab.group.clone());
+            ws.titles.push(tab.title.clone());
+            ws.pinned.push(tab.pinned);
+            ws.tabs.push(tab.layout());
         }
+        ws
     }
     fn save_session(&self, path: &Path) -> std::io::Result<()> {
         if self.tabs.is_empty() {
@@ -445,9 +464,23 @@ impl App {
         }
         workspace::save(path, &ws)
     }
-    fn restore(&mut self, ws: Workspace) -> Task<Message> {
+    fn restore(&mut self, ws: Workspace, name: Option<String>) -> Task<Message> {
         let first = self.tabs.len();
         let tasks = Task::batch(ws.tabs.iter().map(|l| self.add(l)));
+        // Opening the same saved workspace twice creates independent groups.
+        let mut ids = std::collections::HashMap::new();
+        for (i, tab) in self.tabs[first..].iter_mut().enumerate() {
+            let mut group = if let Some(name) = &name {
+                workspace::Group {
+                    id: 0,
+                    name: name.clone(),
+                }
+            } else {
+                ws.groups.get(i).cloned().unwrap_or_default()
+            };
+            group.id = *ids.entry(group.id).or_insert(tab.id);
+            tab.group = group;
+        }
         for (tab, title) in self.tabs[first..].iter_mut().zip(ws.titles) {
             tab.title = title;
         }
@@ -467,6 +500,14 @@ impl App {
     fn add(&mut self, layout: &Layout) -> Task<Message> {
         self.next += 1;
         let mut tab = Tab::new(self.next, layout);
+        tab.group = self
+            .tabs
+            .get(self.index)
+            .map(|t| t.group.clone())
+            .unwrap_or_else(|| workspace::Group {
+                id: self.next,
+                name: String::new(),
+            });
         let task = Task::batch(
             tab.panes
                 .iter_mut()
@@ -513,7 +554,7 @@ impl App {
         }
         let tab = self.tabs.remove(index);
         self.closed
-            .push((tab.title.clone(), tab.layout(), tab.pinned));
+            .push((tab.title.clone(), tab.layout(), tab.pinned, tab.group));
         if self.closed.len() > 12 {
             self.closed.remove(0);
         }
@@ -640,7 +681,13 @@ impl App {
                     | Drag(_)
                     | Title(_)
                     | SaveLayout
-                    | Open(Panel::Menu | Panel::Split | Panel::Prompt(_) | Panel::ClipboardAt(..))
+                    | Open(
+                        Panel::Menu
+                            | Panel::Split
+                            | Panel::SaveSpace
+                            | Panel::Prompt(_)
+                            | Panel::ClipboardAt(..)
+                    )
             )
         {
             return Task::none();
@@ -718,6 +765,7 @@ impl App {
             }
             Dismiss if self.menu.is_some() => self.menu = None,
             Manage => {
+                self.space = self.tab().group.name.clone();
                 self.spaces = workspace::names();
                 self.panel = Some(Panel::Menu);
                 self.notice.clear();
@@ -850,8 +898,9 @@ impl App {
             Switch(i) => self.choose(i),
             New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
             Reopen => {
-                if let Some((title, layout, pinned)) = self.closed.pop() {
+                if let Some((title, layout, pinned, group)) = self.closed.pop() {
                     let task = self.add(&layout);
+                    self.active().group = group;
                     self.active().title = title;
                     if pinned {
                         let _ = self.update(PinTab);
@@ -966,6 +1015,11 @@ impl App {
                 }
                 self.panel = Some(p);
                 self.generation += 1;
+                if p == Panel::SaveSpace {
+                    self.space = self.tab().group.name.clone();
+                    return iced::widget::operation::focus("workspace-name")
+                        .chain(iced::widget::operation::select_all("workspace-name"));
+                }
                 if let Panel::Prompt(kind) = p {
                     self.choices.clear();
                     self.prompt_query.clear();
@@ -1349,13 +1403,31 @@ impl App {
                 }
             }
             SaveLayout => {
-                let ws = self.snapshot();
+                if self.panel == Some(Panel::SaveSpace) && self.space.trim().is_empty() {
+                    self.notice = "Escribe un nombre para el espacio".into();
+                    return Task::none();
+                }
+                let ws = self.workspace_snapshot();
                 self.notice = if ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
                     "Máximo 32 paneles guardados".into()
                 } else {
                     match workspace::save(&workspace::workspace_file(&self.space), &ws) {
                         Ok(()) => {
+                            let group = self.tab().group.id;
+                            for g in self
+                                .tabs
+                                .iter_mut()
+                                .map(|t| &mut t.group)
+                                .chain(self.closed.iter_mut().map(|c| &mut c.3))
+                            {
+                                if g.id == group {
+                                    g.name = self.space.trim().to_owned();
+                                }
+                            }
                             self.spaces = workspace::names();
+                            if self.panel == Some(Panel::SaveSpace) {
+                                self.panel = None;
+                            }
                             "Espacio guardado".into()
                         }
                         Err(e) => e.to_string(),
@@ -1369,18 +1441,19 @@ impl App {
             }
             Restore => match Workspace::read(&workspace::workspace_file(&self.space)) {
                 Ok(ws) => {
-                    return self.restore(ws);
+                    return self.restore(ws, Some(self.space.trim().to_owned()));
                 }
                 Err(e) => self.notice = e.to_string(),
             },
             Rename(index) if index < self.tabs.len() => {
                 self.choose(index);
+                self.notice.clear();
                 self.title_draft = self.tab().name();
                 self.panel = Some(Panel::Rename);
                 return iced::widget::operation::focus("rename")
                     .chain(iced::widget::operation::select_all("rename"));
             }
-            DraftTitle(t) => self.title_draft = t.chars().take(64).collect(),
+            DraftTitle(t) => self.title_draft = t.chars().take(128).collect(),
             AcceptTitle if self.panel == Some(Panel::Rename) => {
                 self.active().title = self.title_draft.trim().to_owned();
                 self.panel = None;
@@ -1882,4 +1955,50 @@ fn moving_tabs_by_pointer_preserves_identity_and_pinned_groups() {
     let _ = app.update(DropTab);
     assert_eq!(app.index, 1);
     assert_eq!(app.tabs[1].id, 2);
+}
+
+#[test]
+fn named_workspaces_keep_only_their_tabs_but_startup_keeps_all_groups() {
+    let mut app = App::empty();
+    for id in 1..=3 {
+        let mut tab = Tab::new(id, &Layout::initial(true));
+        tab.group.id = id % 2;
+        tab.group.name = if id == 2 { "Other" } else { "API" }.into();
+        app.tabs.push(tab);
+    }
+    app.index = 2;
+    app.tabs[0].pinned = true;
+    app.tabs[1].title = "Excluded".into();
+    app.tabs[2].title = "Server".into();
+    let ws = app.workspace_snapshot();
+    assert_eq!(ws.active, 1);
+    assert_eq!(ws.titles, ["", "Server"]);
+    assert_eq!(ws.pinned, [true, false]);
+    assert_eq!(app.tabs[0].name(), "API");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    app.save_session(&path).unwrap();
+    let all = Workspace::read(&path).unwrap();
+    assert_eq!(all.tabs.len(), 3);
+    assert_eq!(all.groups[0], all.groups[2]);
+    assert_ne!(all.groups[0], all.groups[1]);
+    let _ = app.close(0);
+    assert_eq!(app.closed[0].3.name, "API");
+    let _ = app.update(Message::Manage);
+    assert_eq!(app.space, "API");
+}
+
+#[test]
+fn save_dialog_rejects_blank_names_and_uses_active_group() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.active().group.name = "Server".into();
+    let _ = app.update(Message::Open(Panel::SaveSpace));
+    assert_eq!(app.space, "Server");
+    let _ = app.update(Message::SpaceName("  ".into()));
+    let _ = app.update(Message::SaveLayout);
+    assert_eq!(app.panel, Some(Panel::SaveSpace));
+    assert!(!app.notice.is_empty());
+    let _ = app.update(Message::Dismiss);
+    assert_eq!(app.tab().name(), "Server");
 }
