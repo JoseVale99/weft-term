@@ -30,6 +30,7 @@ mod shell;
 mod terminal;
 mod transfer;
 mod typography;
+mod usage;
 mod view;
 mod workspace;
 use iced::{
@@ -256,6 +257,7 @@ enum Message {
     Agent(chat::AgentEvent),
     Decide(bool),
     Retry,
+    UsageFilter(usage::Filter),
     ClearUsage,
     ToggleTools,
     Stop,
@@ -1399,6 +1401,10 @@ impl App {
             Stop => self.chat.stop(),
             ToggleTools if !self.chat.busy => self.chat.reset(!self.chat.tools),
             ClearChat if !self.chat.busy => self.chat.reset(self.chat.tools),
+            UsageFilter(filter) => {
+                self.chat.confirm_clear = false;
+                self.chat.usage.filter(filter, &self.chat.records)
+            }
             ClearUsage => self.chat.clear_usage(),
             Keyboard(keyboard::Event::KeyPressed {
                 key,

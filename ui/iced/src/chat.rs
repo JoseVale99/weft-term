@@ -17,7 +17,7 @@ pub struct Chat {
     pub tools: bool,
     pub pending: Option<(String, String)>,
     pub records: Vec<UsageRecord>,
-    pub monthly: u64,
+    pub usage: crate::usage::Usage,
     agent: Option<DesktopAgent>,
     id: Option<u64>,
 }
@@ -48,11 +48,10 @@ impl Chat {
         match self.init().and_then(DesktopAgent::usage) {
             Ok(rows) => {
                 let month = month_start(&today_date()).unwrap_or_default();
-                self.monthly = rows
-                    .iter()
-                    .filter(|r| r.at >= month)
-                    .filter_map(|r| r.cost_micro_usd)
-                    .fold(0, u64::saturating_add);
+                let budget = Config::load(workspace::config())
+                    .ok()
+                    .and_then(|cfg| cfg.agent.monthly_budget);
+                self.usage.load(&rows, month, budget);
                 self.records = rows;
             }
             Err(e) => self.error = Some(e),
@@ -266,6 +265,15 @@ impl Chat {
         )
     }
 }
+pub fn stamp(at: u64) -> String {
+    let (year, month, day) = civil_from_days((at / 86400) as i64);
+    format!(
+        "{year}-{month:02}-{day:02} {:02}:{:02} UTC",
+        at / 3600 % 24,
+        at / 60 % 60
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -25,6 +25,7 @@ mod assistant;
 mod menus;
 mod search;
 mod tools;
+mod usage;
 use tools::field;
 fn alpha(color: Color, a: f32) -> Color {
     Color { a, ..color }
@@ -969,58 +970,19 @@ impl App {
             }
             Panel::Assistant => return self.assistant(),
             Panel::Usage => {
-                list = list
-                    .push(label(
-                        format!("{} solicitudes registradas", self.chat.records.len()),
-                        fg,
-                        15,
-                    ))
-                    .push(label(
-                        format!("Este mes · USD {:.5}", self.chat.monthly as f64 / 1e6),
-                        accent,
-                        21,
-                    ))
-                    .push(label(
-                        "Estimación solo para modelos con tarifa. Hasta 5.000 registros.",
+                list = list.push(self.usage_report());
+                if !self.chat.records.is_empty() {
+                    foot = foot.push(control(
+                        icon!("x"),
+                        if self.chat.confirm_clear {
+                            self.tr("Confirmar borrado")
+                        } else {
+                            self.tr("Borrar historial de consumo")
+                        },
                         muted,
-                        12,
+                        ClearUsage,
                     ));
-                if let Some(e) = &self.chat.error {
-                    list = list.push(label(e, accent, 12))
                 }
-                for record in self.chat.records.iter().take(100) {
-                    list = list
-                        .push(line(fg))
-                        .push(label(
-                            format!("{} · {}", record.model, record.status),
-                            fg,
-                            14,
-                        ))
-                        .push(label(
-                            format!(
-                                "{} entrada · {} salida · {} ms",
-                                record
-                                    .input_tokens
-                                    .map_or("—".to_owned(), |x| x.to_string()),
-                                record
-                                    .output_tokens
-                                    .map_or("—".to_owned(), |x| x.to_string()),
-                                record.latency_ms
-                            ),
-                            muted,
-                            12,
-                        ));
-                }
-                foot = foot.push(control(
-                    icon!("x"),
-                    if self.chat.confirm_clear {
-                        self.tr("Confirmar borrado")
-                    } else {
-                        self.tr("Borrar historial de consumo")
-                    },
-                    muted,
-                    ClearUsage,
-                ));
             }
         }
         if !self.notice.is_empty() {
