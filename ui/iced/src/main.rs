@@ -182,9 +182,9 @@ enum Message {
     Jump(usize, Pane, usize),
     Font(u16),
     Family(String),
-    Density,
+    Density(u8),
     Opacity(u16),
-    Cursor,
+    Cursor(u8),
     Palette(String),
     Context(bool),
     Bind(usize, String),
@@ -1072,8 +1072,8 @@ impl App {
                     self.active().active = id
                 }
             }
-            Density => {
-                self.prefs.density = (self.prefs.density + 1) % 3;
+            Density(value) => {
+                self.prefs.density = value.min(2);
                 self.invalidate();
             }
             Family(name) => {
@@ -1118,7 +1118,7 @@ impl App {
                     _ => Chevron,
                 }
             }
-            Cursor => self.prefs.cursor = (self.prefs.cursor + 1) % 3,
+            Cursor(value) => self.prefs.cursor = value.min(2),
             Palette(name) => {
                 self.prefs.theme = name;
                 self.theme_data = self.palette().export();
@@ -1627,4 +1627,19 @@ fn dirty_navigation_waits_for_a_decision() {
     assert!(app.pending_file.is_some());
     assert!(app.document.as_ref().unwrap().dirty);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
+}
+
+#[test]
+fn preview_controls_select_the_requested_value_without_saving() {
+    let mut app = App::empty();
+    let original = app.saved.clone();
+    let _ = app.update(Message::Density(0));
+    let _ = app.update(Message::Cursor(2));
+    let _ = app.update(Message::Opacity(62));
+    assert_eq!(app.prefs.density, 0);
+    assert_eq!(app.prefs.cursor, 2);
+    assert_eq!(app.prefs.opacity, 0.62);
+    assert_eq!(app.saved.density, original.density);
+    assert_eq!(app.saved.cursor, original.cursor);
+    assert_eq!(app.saved.opacity, original.opacity);
 }

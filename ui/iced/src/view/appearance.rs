@@ -91,6 +91,146 @@ fn visible(t: &Colors, query: &str, filter: usize) -> bool {
     }) && (t.label.to_lowercase().contains(query) || t.name.to_lowercase().contains(query))
 }
 impl App {
+    fn segments(
+        &self,
+        title: &str,
+        options: [&str; 3],
+        selected: u8,
+        choose: fn(u8) -> Message,
+    ) -> El<'_> {
+        let p = self.palette();
+        let mut buttons = row![].spacing(3);
+        for (i, name) in options.into_iter().enumerate() {
+            buttons = buttons.push(tab(name, i == usize::from(selected), p, choose(i as u8)));
+        }
+        row![
+            label(title, p.fg, 14),
+            space().width(Fill),
+            container(buttons.wrap())
+                .padding(4)
+                .style(surface(p.base, alpha(p.fg, 0.1), 8.))
+        ]
+        .align_y(Center)
+        .into()
+    }
+    fn terminal_preview(&self) -> El<'_> {
+        let p = self.palette();
+        let prefs = &self.prefs;
+        let d = &prefs.desktop;
+        let font = crate::typography::font(&prefs.family);
+        let (advance, height, pad) = crate::render::metrics(prefs);
+        let span = |value: &str, color| {
+            label(value, color, prefs.font.into())
+                .font(font)
+                .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
+                    height,
+                )))
+        };
+        let mut sample = column![].width(Fill);
+        let mut context = row![].spacing(12);
+        let mut badges = row![].spacing(6);
+        let mut show = false;
+        for (enabled, value, color, badge) in [
+            (
+                d.prompt_user,
+                if prefs.english { "user" } else { "usuario" },
+                p.ansi[6],
+                false,
+            ),
+            (
+                d.prompt_host,
+                if prefs.english { "host" } else { "equipo" },
+                p.ansi[6],
+                false,
+            ),
+            (!d.prompt_hide_directory, "▸ ~/projects", p.ansi[6], true),
+            (!d.prompt_hide_git, "⑂ main", p.ansi[2], true),
+            (d.prompt_time, "15:48", p.fg, false),
+            (d.prompt_node, "Node v22.0.0", p.fg, true),
+        ] {
+            if enabled {
+                context = context.push(span(value, color));
+                show = true;
+                if badge && prefs.context {
+                    badges = badges.push(container(mono(value, color)).padding([3, 7]).style(
+                        move |_| {
+                            container::background(alpha(p.fg, 0.1)).border(iced::border::rounded(5))
+                        },
+                    ));
+                }
+            }
+        }
+        if show {
+            sample = sample.push(context.wrap());
+        }
+        let marker = d.prompt_symbol.text();
+        let cmd = if self.section == 2 {
+            "ls"
+        } else {
+            "cargo test"
+        };
+        sample = sample.push(row![span(marker, p.accent), span(cmd, p.fg)].spacing(advance));
+        if self.section == 2 {
+            let folder = if d.listing_icons {
+                row![
+                    glyph(icon!("folder"), p.ansi[4], 14),
+                    span("src", p.ansi[4])
+                ]
+                .spacing(5)
+            } else {
+                row![span("src", p.ansi[4])]
+            };
+            sample = sample.push(
+                row![folder.align_y(Center), span("Cargo.toml", p.fg)]
+                    .align_y(Center)
+                    .spacing(18),
+            );
+        } else {
+            sample = sample.push(span("test result: ok", p.ansi[2]));
+        }
+        let (w, h) = match prefs.cursor {
+            1 => (2., height),
+            2 => (advance, height),
+            _ => (advance, 2.),
+        };
+        sample = sample.push(
+            row![
+                span(marker, p.accent),
+                container(space().width(w).height(h)).style(paint(alpha(
+                    p.accent,
+                    if prefs.cursor == 2 { 0.55 } else { 1. }
+                )))
+            ]
+            .spacing(advance)
+            .align_y(iced::Bottom),
+        );
+        if prefs.context && (!d.prompt_hide_directory || !d.prompt_hide_git || d.prompt_node) {
+            sample = sample
+                .push(space().height(10))
+                .push(line(p.fg))
+                .push(space().height(7))
+                .push(badges.wrap());
+        }
+        let preview = container(sample).padding(pad).width(Fill).style(surface(
+            alpha(p.base, prefs.opacity),
+            alpha(p.fg, 0.15),
+            9.,
+        ));
+        // A contrasting backdrop makes alpha visible even on an opaque settings page.
+        let backdrop = row![
+            container(space().height(Fill))
+                .width(iced::Length::FillPortion(2))
+                .style(paint(p.panel)),
+            container(space().height(Fill))
+                .width(Fill)
+                .style(paint(alpha(p.ansi[4], 0.44))),
+            container(space().height(Fill))
+                .width(Fill)
+                .style(paint(alpha(p.ansi[6], 0.36)))
+        ]
+        .height(Fill);
+        iced::widget::stack![preview].push_under(backdrop).into()
+    }
     pub(super) fn appearance(&self) -> El<'_> {
         let p = self.palette();
         let (fg, muted, accent) = (p.fg, p.muted, p.accent);
@@ -345,27 +485,30 @@ impl App {
                     )
                     .push(label(format!("{} px", self.prefs.font), fg, 14))
                     .push(slider(9..=32, self.prefs.font, Font).style(range_style(p)))
-                    .push(control(
-                        icon!("square-terminal"),
-                        &format!(
-                            "Cursor · {}",
-                            ["▁", "▏", "█"][usize::from(self.prefs.cursor.min(2))]
-                        ),
-                        accent,
+                    .push(self.segments(
+                        "Cursor",
+                        if en {
+                            ["Underline", "Bar", "Block"]
+                        } else {
+                            ["Subrayado", "Barra", "Bloque"]
+                        },
+                        self.prefs.cursor,
                         Cursor,
-                    ))
+                    ));
             }
             2 => {
                 use crate::OptionKey::*;
                 let d = &self.prefs.desktop;
-                content = content.push(
+                let mut toggles = row![].spacing(10);
+                toggles = toggles.push(
                     iced::widget::toggler(self.prefs.context)
                         .label(tr("Mostrar contexto", "Show context"))
                         .style(toggle_style(p))
                         .size(18)
                         .text_size(14)
-                        .spacing(12)
-                        .on_toggle(Context),
+                        .spacing(10)
+                        .on_toggle(Context)
+                        .width(172),
                 );
                 for (key, name, on) in [
                     (User, tr("Usuario", "User"), d.prompt_user),
@@ -384,8 +527,9 @@ impl App {
                         d.listing_icons,
                     ),
                 ] {
-                    content = content.push(
+                    toggles = toggles.push(
                         iced::widget::toggler(on)
+                            .width(172)
                             .label(name)
                             .style(toggle_style(p))
                             .size(18)
@@ -395,6 +539,7 @@ impl App {
                     );
                 }
                 content = content
+                    .push(toggles.wrap())
                     .push(
                         row![
                             label(tr("Símbolo de entrada", "Prompt symbol"), fg, 14),
@@ -452,35 +597,38 @@ impl App {
                     ));
             }
             4 => {
+                let pct = (self.prefs.opacity * 100.).round() as u16;
                 content = content
-                    .push(label(
-                        format!(
-                            "{} · {:.0} %",
-                            tr("Opacidad", "Opacity"),
-                            self.prefs.opacity * 100.
-                        ),
-                        fg,
-                        14,
-                    ))
-                    .push(control(
-                        icon!("rows-2"),
-                        &format!(
-                            "{} · {}",
-                            tr("Densidad", "Density"),
-                            ["Compacta", "Normal", "Amplia"]
-                                [usize::from(self.prefs.density.min(2))]
-                        ),
-                        accent,
-                        Density,
-                    ))
                     .push(
-                        slider(
-                            10..=100,
-                            (self.prefs.opacity * 100.).round() as u16,
-                            Opacity,
-                        )
-                        .style(range_style(p)),
+                        row![
+                            label(tr("Opacidad", "Opacity"), fg, 14),
+                            space().width(Fill),
+                            container(mono(format!("{pct} %"), accent))
+                                .padding([5, 9])
+                                .style(surface(p.base, edge, 6.))
+                        ]
+                        .align_y(Center),
                     )
+                    .push(
+                        row![
+                            label("10 %", muted, 12),
+                            slider(10..=100, pct, Opacity).style(range_style(p)),
+                            label("100 %", muted, 12)
+                        ]
+                        .spacing(12)
+                        .align_y(Center),
+                    )
+                    .push(line(fg))
+                    .push(self.segments(
+                        tr("Densidad", "Density"),
+                        if en {
+                            ["Compact", "Normal", "Spacious"]
+                        } else {
+                            ["Compacta", "Normal", "Amplia"]
+                        },
+                        self.prefs.density,
+                        Density,
+                    ));
             }
             5 => {
                 content = content.push(
@@ -634,6 +782,26 @@ impl App {
                         )
                     ])
             }
+        }
+        if matches!(self.section, 1 | 2 | 4) {
+            content = content
+                .push(
+                    row![
+                        label(tr("Vista previa", "Preview"), muted, 12),
+                        space().width(Fill),
+                        label(
+                            format!(
+                                "{} px  ·  {:.0} %",
+                                self.prefs.font,
+                                self.prefs.opacity * 100.
+                            ),
+                            muted,
+                            12
+                        )
+                    ]
+                    .align_y(Center),
+                )
+                .push(self.terminal_preview());
         }
         let sheet = container(content)
             .padding(iced::Padding::from([26, 27]).top(38))
