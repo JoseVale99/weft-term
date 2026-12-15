@@ -951,7 +951,10 @@ impl App {
                 ] {
                     list = list.push(control(ic, name, fg, msg))
                 }
-                list=list.push(label("Se guardan directorios, pestañas y divisiones. Al abrir se crean shells nuevos.",muted,12));
+                list=list.push(label(self.tr("Se guardan directorios, pestañas y divisiones. Al abrir se crean shells nuevos."),muted,12))
+                    .push(line(fg))
+                    .push(button(label(self.tr("Importar espacios de Weft 0.1.x"),accent,13)).style(style(accent,false)).on_press_maybe((!self.importing_spaces).then_some(ImportSpaces)))
+                    .push(label(self.tr("Conserva los espacios existentes. Cierra la versión anterior antes de importar."),muted,12));
             }
             Panel::Provider => {
                 list = list.push(control(

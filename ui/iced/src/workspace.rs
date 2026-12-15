@@ -1,3 +1,4 @@
+pub mod legacy;
 use crate::terminal::Screen;
 use iced::{
     Color,
@@ -511,8 +512,11 @@ pub fn workspace_file(name: &str) -> PathBuf {
     if name.is_empty() {
         return profile().join("workspace.json");
     }
+    profile().join("spaces").join(space_filename(name))
+}
+fn space_filename(name: &str) -> String {
     let file: String = name.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
-    profile().join("spaces").join(format!("{file}.json"))
+    format!("{file}.json")
 }
 pub fn names() -> Vec<String> {
     let mut names = vec![];

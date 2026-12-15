@@ -247,6 +247,8 @@ enum Message {
     BackToFiles,
     CopyFile,
     LoadSpace(String),
+    ImportSpaces,
+    ImportedSpaces(Result<usize, String>),
     MoveTab(isize),
     PinTab,
     Manage,
@@ -308,6 +310,7 @@ struct App {
     search: search::Search,
     space: String,
     spaces: Vec<String>,
+    importing_spaces: bool,
     notice: String,
     chat: chat::Chat,
     files: Vec<(PathBuf, bool)>,
@@ -383,6 +386,7 @@ impl App {
             search: Default::default(),
             space: String::new(),
             spaces: workspace::names(),
+            importing_spaces: false,
             notice: String::new(),
             chat: Default::default(),
             files: vec![],
@@ -704,7 +708,7 @@ impl App {
                     return iced::widget::operation::focus("source-input");
                 }
                 Output(..) | Ended(..) | Resize(..) | Width(_) | Focused(_) | ResolveLeave(_)
-                | Blink | ProbeResult(_) | Agent(_) => {}
+                | Blink | ProbeResult(_) | ImportedSpaces(_) | Agent(_) => {}
                 _ => return Task::none(),
             }
         } else if self.panel == Some(Panel::Settings)
@@ -1433,6 +1437,40 @@ impl App {
                         Err(e) => e.to_string(),
                     }
                 };
+            }
+            ImportSpaces if !self.importing_spaces => {
+                self.importing_spaces = true;
+                self.notice = "Importando espacios…".into();
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let result =
+                        workspace::legacy::import(&workspace::root().join("weft.redb"), &profile());
+                    let _ = tx.send(result.map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::NotFound {
+                            "No se encontró el perfil anterior".to_owned()
+                        } else {
+                            e.to_string()
+                        }
+                    }));
+                });
+                return Task::perform(
+                    async move {
+                        rx.await
+                            .unwrap_or_else(|_| Err("Consulta interrumpida".into()))
+                    },
+                    ImportedSpaces,
+                );
+            }
+            ImportedSpaces(result) => {
+                self.importing_spaces = false;
+                self.spaces = workspace::names();
+                if self.panel == Some(Panel::Menu) {
+                    self.notice = match result {
+                        Ok(0) => "No hay espacios nuevos".into(),
+                        Ok(n) => format!("{} · {n}", self.tr("Espacios importados")),
+                        Err(e) => e,
+                    }
+                }
             }
             LoadSpace(name) => {
                 self.space = name;

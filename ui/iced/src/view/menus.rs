@@ -80,6 +80,7 @@ impl App {
                     Open(Panel::SaveSpace),
                     true,
                 ))
+                .push(entry("Administrar espacios", String::new(), Manage, true))
                 .push(line(p.fg))
                 .push(entry(
                     "Renombrar pestaña",

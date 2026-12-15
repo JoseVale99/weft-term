@@ -138,7 +138,7 @@ impl App {
                 return Some(iced::clipboard::write(data));
             }
             Output(..) | Ended(..) | Resize(..) | Width(_) | Focused(_) | Blink
-            | ProbeResult(_) | Agent(_) => return None,
+            | ProbeResult(_) | ImportedSpaces(_) | Agent(_) => return None,
             _ => {}
         }
         Some(Task::none())
