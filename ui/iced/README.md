@@ -67,9 +67,12 @@ Al cerrar la ventana se guarda la última distribución (hasta 32 paneles) en
 `iced/last-session.json`. Los comandos anteriores, el historial y los procesos
 no se recuperan. Cerrar la última pestaña deja la ventana abierta. El menú de tres puntos
 permite nombrar y mover pestañas, además de guardar varios espacios con
-nombre en `iced/spaces`. Crear tema permite cambiar el nombre, elegir una muestra de color,
-ajustar sus canales RGB y revisar la vista previa. Pulsa Aplicar tema y
-luego Guardar cambios. También puedes editar o copiar el JSON. Guarda una paleta personalizada en `iced/custom.json`.
+nombre en `iced/spaces`.
+
+El clic derecho sobre la terminal abre Copiar y Pegar. Si un programa captura
+el ratón, mantén Mayús para seleccionar texto o desplazarte por el historial.
+La selección conserva las filas visibles mientras llegan datos nuevos.
+Pulsa Esc para volver a ver la salida actual.
 El cursor deja de parpadear después de seis intervalos sin interacción.
 
 Cambios locales consulta Git al abrirse y muestra hasta 300 entradas.
@@ -97,9 +100,18 @@ Desde Ajustes o con `./weft-iced --opengl --settings` se abre la página
 central de Apariencia. Es posible buscar por nombre o identificador, filtrar
 las paletas y previsualizar los cambios antes de guardarlos. El primer arranque
 sin preferencias usa Carbon. Los perfiles existentes mantienen su tema.
-Esc vuelve a la terminal. Importar TOML lee el portapapeles y Exportar TOML
-copia los ajustes visuales compatibles. Las paletas personalizadas se
-transfieren por separado mediante JSON en Crear tema. La opción de idioma actualiza los controles principales de la interfaz.
+En Importar TOML puedes elegir un archivo con el selector del sistema,
+arrastrarlo o pegar el texto. El límite es de 64 KiB. Pulsa Cargar vista
+previa y, si quieres conservarla, Guardar cambios. Exportar TOML permite
+revisar los ajustes visuales y copiarlos al portapapeles.
+
+En Temas puedes crear una paleta a partir de la activa, ajustar los canales
+RGB y copiar o pegar su JSON. Para modificar una paleta personalizada,
+elige Editar tema y luego Actualizar tema. Crear copia conserva la original.
+Guarda los cambios para conservar la colección en `iced/custom.json`.
+La aplicación también lee el formato anterior de una sola paleta.
+
+La opción de idioma actualiza los controles principales de la interfaz.
 Algunos mensajes de estado y errores siguen en español.
 
 ## Asistente
@@ -107,8 +119,10 @@ Algunos mensajes de estado y errores siguen en español.
 El asistente ocupa el área central. Intro envía el mensaje y Mayús Intro
 añade una línea al borrador. En Ajustes se puede guardar el proveedor de IA y comprobar la conexión.
 Guardar actualiza la configuración compartida con el escritorio principal.
-La clave del formulario se mantiene en memoria durante la sesión. También
-se admiten las variables de entorno del proveedor configurado.
+La clave del formulario se mantiene en memoria durante la sesión y se asocia
+a la URL del servidor. Deja el campo vacío para conservarla al cambiar de
+modelo. El botón de eliminación solo quita la clave de sesión. También se
+admiten las variables de entorno del proveedor configurado.
 
 Por defecto se envían al proveedor los mensajes de chat. Activar herramientas
 inicia otra conversación y permite que el proveedor solicite archivos del
@@ -116,7 +130,11 @@ proyecto, estado de Git, comandos recientes y texto de la terminal. Habilitar
 esta opción solo con proyectos y proveedores de confianza. Las órdenes
 propuestas requieren aprobación y se envían al panel de origen. El historial
 local registra uso, estado, latencia y estimación de coste cuando hay tarifa.
-No comparte la base de datos con Tauri.
+En Consumo de IA puedes filtrar por período, modelo y proyecto, y revisar
+las últimas 100 solicitudes de la selección. El presupuesto mensual incluye
+todas las solicitudes correctas del mes con tarifa conocida, independientemente
+de los filtros, dentro de los últimos 5.000 registros. La opción Hoy usa UTC.
+El escritorio nativo mantiene su propia base de datos de consumo.
 
 ## Diferencias con 0.1.5
 
