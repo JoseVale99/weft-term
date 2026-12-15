@@ -4,6 +4,7 @@ use std::{io::Read, path::Path};
 
 pub struct Transfer {
     pub import: bool,
+    pub picking: bool,
     pub content: text_editor::Content,
     pub error: String,
 }
@@ -32,6 +33,7 @@ impl App {
             Ok(data) => {
                 self.transfer = Some(Transfer {
                     import,
+                    picking: false,
                     content: text_editor::Content::with_text(&data),
                     error: String::new(),
                 });
@@ -51,6 +53,41 @@ impl App {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
             }) => self.transfer = None,
+            PickToml if t.import && !t.picking => {
+                t.picking = true;
+                self.generation += 1;
+                let id = self.generation;
+                let title = if self.prefs.english {
+                    "Select a TOML file"
+                } else {
+                    "Seleccionar archivo TOML"
+                };
+                return Some(Task::perform(
+                    async move {
+                        let file = rfd::AsyncFileDialog::new()
+                            .set_title(title)
+                            .add_filter("TOML", &["toml", "TOML"])
+                            .add_filter("Text", &["txt"])
+                            .pick_file()
+                            .await?;
+                        Some(read(file.path()))
+                    },
+                    move |result| TomlPicked(id, result),
+                ));
+            }
+            TomlPicked(id, result) if t.picking && *id == self.generation => {
+                t.picking = false;
+                if let Some(result) = result {
+                    match result {
+                        Ok(text) => {
+                            t.content = text_editor::Content::with_text(text);
+                            t.error.clear();
+                        }
+                        Err(e) => t.error = e.clone(),
+                    }
+                }
+            }
+            TransferEdit(_) | TransferDrop(_) | TransferAccept if t.picking => {}
             TransferEdit(a) if t.import || !a.is_edit() => {
                 t.error.clear();
                 t.content.perform(a.clone());
@@ -157,5 +194,33 @@ mod tests {
         assert!(!app.transfer.as_ref().unwrap().error.is_empty());
         let _ = app.update(Dismiss);
         assert_eq!(app.prefs.opacity, 0.57);
+    }
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+    use Message::*;
+    #[test]
+    fn cancel_and_late_file_selection_preserve_the_current_text() {
+        let mut app = App::empty();
+        app.panel = Some(crate::Panel::Settings);
+        let _ = app.update(ImportToml);
+        let _ = app.update(PickToml);
+        let id = app.generation;
+        let _ = app.update(Dismiss);
+        let _ = app.update(ImportToml);
+        app.transfer.as_mut().unwrap().content = text_editor::Content::with_text("draft");
+        let _ = app.update(PickToml);
+        let _ = app.update(TomlPicked(id, Some(Ok("stale".into()))));
+        assert!(app.transfer.as_ref().unwrap().picking);
+        let _ = app.update(TomlPicked(app.generation, None));
+        let t = app.transfer.as_ref().unwrap();
+        assert!(!t.picking);
+        assert_eq!(t.content.text(), "draft");
+        let _ = app.update(PickToml);
+        let _ = app.update(TomlPicked(app.generation, Some(Ok("new text".to_owned()))));
+        assert_eq!(app.transfer.as_ref().unwrap().content.text(), "new text");
+        assert!(!app.appearance_dirty());
     }
 }

@@ -10,6 +10,7 @@ publish = false
 iced = { version = "0.14.0", default-features = false, features = ["canvas", "tokio", "wgpu", "wayland", "x11", "svg", "advanced"] }
 pollster = "1.0.3"
 regex = "1.13.2"
+rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "tokio"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

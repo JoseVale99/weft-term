@@ -224,6 +224,8 @@ enum Message {
     TransferEdit(iced::widget::text_editor::Action),
     TransferAccept,
     TransferDrop(PathBuf),
+    PickToml,
+    TomlPicked(u64, Option<Result<String, String>>),
     ExportToml,
     ChatInput(iced::widget::text_editor::Action),
     Connection(usize, String),
@@ -1298,7 +1300,7 @@ impl App {
             Language(s) => self.prefs.english = s == "English",
             ImportToml => return self.start_transfer(true),
             ExportToml => return self.start_transfer(false),
-            TransferDrop(_) | TransferEdit(_) | TransferAccept => {}
+            TransferDrop(_) | TransferEdit(_) | TransferAccept | PickToml | TomlPicked(..) => {}
             SaveSettings => {
                 if self.custom_dirty
                     && let Some(custom) = self.themes.iter().find(|p| p.name == "user-custom")

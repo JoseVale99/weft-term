@@ -127,6 +127,8 @@ impl App {
             }
             "Cargar vista previa" => "Load preview",
             "Copiar TOML" => "Copy TOML",
+            "Seleccionando archivo…" => "Selecting file…",
+            "Seleccionar archivo TOML" => "Select a TOML file",
             other => other,
         }
     }

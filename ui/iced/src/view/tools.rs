@@ -47,6 +47,29 @@ impl App {
             });
         let mut body =
             column![label(title, p.fg, 18), label(hint, p.muted, 13), editor].spacing(12);
+        if t.import {
+            body = body.push(
+                button(
+                    row![
+                        glyph(icon!("folder-open"), p.accent, 15),
+                        label(
+                            self.tr(if t.picking {
+                                "Seleccionando archivo…"
+                            } else {
+                                "Seleccionar archivo TOML"
+                            }),
+                            p.accent,
+                            13
+                        )
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                )
+                .padding([8, 10])
+                .style(style(p.accent, true))
+                .on_press_maybe((!t.picking).then_some(PickToml)),
+            );
+        }
         if !t.error.is_empty() {
             body = body.push(label(shorten(&t.error, 140), p.ansi[1], 12));
         }
@@ -65,7 +88,7 @@ impl App {
             border: iced::border::rounded(7),
             ..Default::default()
         })
-        .on_press(TransferAccept);
+        .on_press_maybe((!t.picking).then_some(TransferAccept));
         body = body.push(
             row![
                 space().width(Fill),
