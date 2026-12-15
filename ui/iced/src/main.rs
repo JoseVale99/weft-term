@@ -138,6 +138,7 @@ enum Panel {
     Files,
     Changes,
     Split,
+    ClipboardAt(Pane, iced::Point),
     Prompt(prompt::Kind),
     Rename,
 }
@@ -603,6 +604,15 @@ impl App {
         self.prefs != self.saved || self.custom_dirty
     }
     fn update(&mut self, msg: Message) -> Task<Message> {
+        use Message::*;
+        if matches!(self.menu, Some(Panel::ClipboardAt(..)))
+            && matches!(
+                msg,
+                Focused(false) | Switch(_) | CloseTab(_) | New | Close(_) | Resize(..) | Width(_)
+            )
+        {
+            self.menu = None;
+        }
         let task = self.dispatch(msg);
         if self.panel != Some(Panel::Provider) {
             self.chat.connection[3].clear();
@@ -630,7 +640,7 @@ impl App {
                     | Drag(_)
                     | Title(_)
                     | SaveLayout
-                    | Open(Panel::Menu | Panel::Split | Panel::Prompt(_))
+                    | Open(Panel::Menu | Panel::Split | Panel::Prompt(_) | Panel::ClipboardAt(..))
             )
         {
             return Task::none();
@@ -680,7 +690,7 @@ impl App {
                 Window(Win::Exit) | BackToFiles | DiscardFile | SelectProject(..) => true,
                 File(path) => *path != doc.path && !path.is_dir(),
                 Dismiss if self.menu.is_some() => false,
-                Open(Panel::Menu | Panel::Split) => false,
+                Open(Panel::Menu | Panel::Split | Panel::ClipboardAt(..)) => false,
                 Dismiss | Open(_) | Switch(_) | New | Rename(_) | Reopen | Manage | CloseTab(_)
                 | LoadSpace(_) | Restore | SaveLayout => self.panel == Some(Panel::Files),
                 _ => false,
@@ -694,6 +704,11 @@ impl App {
             }
         }
         match msg {
+            Open(p @ Panel::ClipboardAt(id, _)) if self.tab().panes.get(id).is_some() => {
+                self.active().active = id;
+                self.menu = Some(p);
+            }
+            Open(Panel::ClipboardAt(..)) => {}
             Open(p @ (Panel::Split | Panel::Menu)) => {
                 self.menu = if self.menu == Some(p) { None } else { Some(p) };
             }

@@ -37,6 +37,7 @@ impl App {
             "Confirmar borrado" => "Confirm deletion",
             "Consumo de IA" => "AI usage",
             "Copiar" => "Copy",
+            "Pegar" => "Paste",
             "Copiar selección de terminal" => "Copy terminal selection",
             "Copiar terminal" => "Copy terminal",
             "Descartar" => "Discard",

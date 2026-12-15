@@ -6,7 +6,7 @@ impl App {
         let p = self.palette();
         let keys = &self.prefs.desktop.shortcuts;
         let tab = self.tab();
-        let entry = |title: &str, hint: String, action: Message, enabled: bool| {
+        let entry = move |title: &str, hint: String, action: Message, enabled: bool| {
             let color = if enabled { p.fg } else { alpha(p.fg, 0.38) };
             button(
                 row![
@@ -22,6 +22,30 @@ impl App {
             .style(style(p.accent, false))
             .on_press_maybe(enabled.then(|| MenuAction(Box::new(action))))
         };
+        if let Panel::ClipboardAt(id, at) = kind {
+            let selected = tab.panes.get(id).is_some_and(|s| s.selection.is_some());
+            return iced::widget::responsive(move |size| {
+                let menu = column![
+                    entry("Copiar", split_hint(&keys.copy), Copy(id), selected),
+                    entry("Pegar", split_hint(&keys.paste), Clipboard(id), true)
+                ]
+                .spacing(2);
+                let popup = opaque(
+                    container(menu)
+                        .width(212)
+                        .padding(5)
+                        .style(move |_| popup_style(p)),
+                );
+                container(popup)
+                    .padding(
+                        iced::Padding::default()
+                            .left(at.x.min((size.width - 220.).max(0.)))
+                            .top(at.y.min((size.height - 92.).max(0.))),
+                    )
+                    .into()
+            })
+            .into();
+        }
         let split = kind == Panel::Split;
         let hint = |key: &str| split_hint(key).replace("Ctrl Shift", "Ctrl Alt Shift");
         let mut menu = column![].spacing(2);

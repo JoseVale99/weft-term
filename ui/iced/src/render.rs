@@ -211,9 +211,9 @@ impl canvas::Program<Message> for Surface<'_> {
                         *drag = None;
                         None
                     }
-                    mouse::Event::ButtonPressed(mouse::Button::Right) if inside => {
-                        Some(Message::Clipboard(self.id))
-                    }
+                    mouse::Event::ButtonPressed(mouse::Button::Right) if inside => Some(
+                        Message::Open(crate::Panel::ClipboardAt(self.id, cursor.position()?)),
+                    ),
                     _ => None,
                 };
                 if let Some(msg) = msg {
@@ -445,6 +445,35 @@ mod tests {
             Some(Message::Select(..))
         ));
     }
+    #[test]
+    fn right_click_opens_a_menu_without_pasting() {
+        use canvas::Program;
+        let (_, id) = iced::widget::pane_grid::State::new(());
+        let screen = Screen::new();
+        let surface = Surface {
+            screen: &screen,
+            id,
+            active: true,
+            palette: &crate::workspace::catalog()[0],
+            prefs: &Preferences::default(),
+            blink: true,
+        };
+        let pos = Point::new(240., 140.);
+        let msg = surface
+            .update(
+                &mut Pointer::default(),
+                &iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+                Rectangle::new(Point::new(200., 100.), Size::new(696., 528.)),
+                mouse::Cursor::Available(pos),
+            )
+            .unwrap()
+            .into_inner()
+            .0;
+        assert!(
+            matches!(msg,Some(Message::Open(crate::Panel::ClipboardAt(target,at))) if target==id && at==pos)
+        );
+    }
+
     #[test]
     fn ansi_colors_and_viewport() {
         let p = &crate::workspace::catalog()[0];

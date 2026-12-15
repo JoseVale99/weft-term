@@ -183,7 +183,11 @@ impl App {
         let mut layers = iced::widget::stack![self.workbench()];
         if let Some(kind) = self.menu {
             layers = layers
-                .push(mouse_area(space().width(Fill).height(Fill)).on_press(Dismiss))
+                .push(
+                    mouse_area(space().width(Fill).height(Fill))
+                        .on_press(Dismiss)
+                        .on_right_press(Dismiss),
+                )
                 .push(self.action_menu(kind));
         }
         layers = layers.push(handles);
@@ -826,7 +830,9 @@ impl App {
         let muted = p.muted;
         let accent = p.accent;
         let title = match panel {
-            Panel::Rename | Panel::Prompt(_) => unreachable!("inline panels"),
+            Panel::Rename | Panel::Prompt(_) | Panel::ClipboardAt(..) => {
+                unreachable!("inline panels")
+            }
             Panel::Provider => self.tr("Proveedor de IA"),
             Panel::Settings => self.tr("Ajustes"),
             Panel::History => self.tr("Bloques"),
@@ -851,7 +857,9 @@ impl App {
             (self.width - if self.prefs.sidebar { 202. } else { 48. } - 170.).max(308.),
         );
         match panel {
-            Panel::Rename | Panel::Prompt(_) => unreachable!("inline panels"),
+            Panel::Rename | Panel::Prompt(_) | Panel::ClipboardAt(..) => {
+                unreachable!("inline panels")
+            }
             Panel::Split => unreachable!("split is a popup"),
             Panel::Menu => {
                 list = list
