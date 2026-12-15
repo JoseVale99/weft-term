@@ -86,7 +86,7 @@ fn visible(t: &Colors, query: &str, filter: usize) -> bool {
     (match filter {
         1 => !light,
         2 => light,
-        3 => t.name == "user-custom",
+        3 => t.is_custom(),
         _ => true,
     }) && (t.label.to_lowercase().contains(query) || t.name.to_lowercase().contains(query))
 }
@@ -245,7 +245,11 @@ impl App {
                 "Window",
                 "Panes",
                 "Keyboard shortcuts",
-                "Create theme",
+                if p.is_custom() {
+                    "Edit theme"
+                } else {
+                    "Create theme"
+                },
             ]
         } else {
             [
@@ -256,7 +260,11 @@ impl App {
                 "Ventana",
                 "Paneles",
                 "Atajos de teclado",
-                "Crear tema",
+                if p.is_custom() {
+                    "Editar tema"
+                } else {
+                    "Crear tema"
+                },
             ]
         };
         let mut rail = column![
@@ -796,10 +804,24 @@ impl App {
                         ),
                         control(
                             icon!("check"),
-                            tr("Aplicar tema", "Apply theme"),
+                            if p.is_custom() {
+                                tr("Actualizar tema", "Update theme")
+                            } else {
+                                tr("Crear tema", "Create theme")
+                            },
                             accent,
-                            ApplyTheme
-                        )
+                            ApplyTheme(p.is_custom())
+                        ),
+                        if p.is_custom() {
+                            control(
+                                icon!("plus"),
+                                tr("Crear copia", "Create copy"),
+                                fg,
+                                ApplyTheme(false),
+                            )
+                        } else {
+                            space().into()
+                        }
                     ])
             }
         }

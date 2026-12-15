@@ -271,7 +271,7 @@ enum Message {
     ThemeName(String),
     Swatch(usize),
     Channel(usize, u8),
-    ApplyTheme,
+    ApplyTheme(bool),
     EditFile(iced::widget::text_editor::Action),
     SaveFile,
     DiscardFile,
@@ -1203,10 +1203,14 @@ impl App {
                     self.theme_data = draft.export();
                 }
             }
-            ApplyTheme => match workspace::apply_custom(&mut self.themes, &self.theme_data) {
-                Ok(()) => {
+            ApplyTheme(edit) => match workspace::apply_custom(
+                &mut self.themes,
+                &self.theme_data,
+                edit.then_some(self.prefs.theme.as_str()),
+            ) {
+                Ok(id) => {
                     self.custom_dirty = true;
-                    self.prefs.theme = "user-custom".into();
+                    self.prefs.theme = id;
                     self.theme_data = self.palette().export();
                     self.notice = "Vista previa".into();
                     self.invalidate()
@@ -1329,14 +1333,11 @@ impl App {
             TransferDrop(_) | TransferEdit(_) | TransferAccept | PickToml | TomlPicked(..) => {}
             SaveSettings => {
                 if self.custom_dirty
-                    && let Some(custom) = self.themes.iter().find(|p| p.name == "user-custom")
+                    && let Err(e) =
+                        workspace::save_custom(&profile().join("custom.json"), &self.themes)
                 {
-                    let value: serde_json::Value =
-                        serde_json::from_str(&custom.export()).expect("serialized theme");
-                    if let Err(e) = workspace::save(&profile().join("custom.json"), &value) {
-                        self.notice = e.to_string();
-                        return Task::none();
-                    }
+                    self.notice = e.to_string();
+                    return Task::none();
                 }
                 self.notice = match workspace::save(&profile().join("settings.json"), &self.prefs) {
                     Ok(()) => {

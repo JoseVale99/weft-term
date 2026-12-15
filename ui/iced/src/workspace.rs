@@ -197,12 +197,18 @@ impl Palette {
         }
     }
 
+    pub fn is_custom(&self) -> bool {
+        self.name == "user-custom" || self.name.starts_with("user-custom-")
+    }
     pub fn export(&self) -> String {
+        serde_json::to_string(&self.custom()).expect("serializable theme")
+    }
+    fn custom(&self) -> Custom {
         let hex = |c: Color| {
             let [r, g, b, _] = c.into_rgba8();
             format!("#{r:02x}{g:02x}{b:02x}")
         };
-        serde_json::to_string(&Custom {
+        Custom {
             name: self.name.clone(),
             label: self.label.clone(),
             surface: hex(self.base),
@@ -211,32 +217,122 @@ impl Palette {
             muted: hex(self.muted),
             accent: hex(self.accent),
             ansi: self.ansi.map(hex),
-        })
-        .expect("serializable theme")
+        }
     }
 }
-pub fn apply_custom(themes: &mut Vec<Palette>, value: &str) -> Result<(), String> {
+pub fn apply_custom(
+    themes: &mut Vec<Palette>,
+    value: &str,
+    original: Option<&str>,
+) -> Result<String, String> {
     let mut custom = Palette::parse(value)?;
-    if custom.label.trim().is_empty() || custom.label.chars().count() > 64 {
+    custom.label = custom.label.trim().to_owned();
+    if custom.label.is_empty() || custom.label.chars().count() > 64 {
         return Err("El nombre debe tener entre 1 y 64 caracteres".into());
     }
-    if custom.name != "user-custom" && themes.iter().any(|t| t.label == custom.label) {
-        custom.label = "Personalizado".into();
+    let existing = original.and_then(|id| {
+        themes
+            .iter()
+            .position(|theme| theme.is_custom() && theme.name == id)
+    });
+    if original.is_some() && existing.is_none() {
+        return Err("Tema no disponible".into());
     }
-    custom.name = "user-custom".into();
-    themes.retain(|p| p.name != "user-custom");
+    if original.is_none()
+        && themes
+            .iter()
+            .any(|t| t.name == custom.name && t.label == custom.label)
+    {
+        let base = custom.label.clone();
+        let mut n = 2;
+        while themes.iter().any(|t| t.label == custom.label) {
+            let suffix = format!(" ({n})");
+            custom.label = base.chars().take(64 - suffix.len()).collect::<String>() + &suffix;
+            n += 1;
+        }
+    }
+    if themes
+        .iter()
+        .enumerate()
+        .any(|(i, t)| Some(i) != existing && t.label == custom.label)
+    {
+        return Err("Ya existe un tema con ese nombre".into());
+    }
+    if let Some(i) = existing {
+        custom.name = themes[i].name.clone();
+        themes[i] = custom;
+        return Ok(themes[i].name.clone());
+    }
+    let mut id = "user-custom".to_owned();
+    let mut n = 1;
+    while themes.iter().any(|t| t.name == id) {
+        n += 1;
+        id = format!("user-custom-{n}");
+    }
+    custom.name = id.clone();
     themes.push(custom);
-    Ok(())
+    Ok(id)
+}
+
+fn read_custom(path: &Path) -> io::Result<Vec<Palette>> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Library {
+        Many(Vec<Custom>),
+        Legacy(Box<Custom>),
+    }
+    let bytes = match fs::read(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other?,
+    };
+    let items = match serde_json::from_slice(&bytes).map_err(io::Error::other)? {
+        Library::Many(v) => v,
+        Library::Legacy(mut item) => {
+            item.name = "user-custom".into();
+            vec![*item]
+        }
+    };
+    let mut themes = Vec::new();
+    for item in items {
+        let t = item.palette().map_err(io::Error::other)?;
+        if !t.is_custom() || themes.iter().any(|v: &Palette| v.name == t.name) {
+            return Err(io::Error::other("Identificador de tema no válido"));
+        }
+        themes.push(t);
+    }
+    Ok(themes)
+}
+
+pub fn save_custom(path: &Path, themes: &[Palette]) -> io::Result<()> {
+    // Refuse to replace unreadable data or drop IDs absent from this window.
+    let current = read_custom(path)?;
+    if current
+        .iter()
+        .any(|old| !themes.iter().any(|t| t.name == old.name))
+    {
+        return Err(io::Error::other(
+            "Reinicia Weft para cargar los temas nuevos",
+        ));
+    }
+    let entries: Vec<_> = themes
+        .iter()
+        .filter(|t| t.is_custom())
+        .map(Palette::custom)
+        .collect();
+    save(path, &entries)
+}
+
+fn builtins() -> Vec<Palette> {
+    serde_json::from_str::<Vec<Custom>>(include_str!("../../shared/themes.json"))
+        .expect("shared theme catalog")
+        .into_iter()
+        .map(|v| v.palette().expect("shared palette"))
+        .collect()
 }
 pub fn catalog() -> Vec<Palette> {
-    let mut themes: Vec<_> =
-        serde_json::from_str::<Vec<Custom>>(include_str!("../../shared/themes.json"))
-            .expect("shared theme catalog")
-            .into_iter()
-            .map(|v| v.palette().expect("shared palette"))
-            .collect();
-    if let Ok(value) = fs::read_to_string(profile().join("custom.json")) {
-        let _ = apply_custom(&mut themes, &value);
+    let mut themes = builtins();
+    if let Ok(custom) = read_custom(&profile().join("custom.json")) {
+        themes.extend(custom);
     }
     themes
 }
@@ -540,21 +636,53 @@ mod tests {
         assert_eq!(restored.desktop.prompt_symbol.text(), "$");
     }
     #[test]
+    fn legacy_custom_theme_survives_creation_rename_and_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.json");
+        let mut legacy = catalog()[0].clone();
+        legacy.name = "user-custom".into();
+        legacy.label = "Original".into();
+        fs::write(&path, legacy.export()).unwrap();
+        let mut themes = read_custom(&path).unwrap();
+        let mut draft = legacy.clone();
+        draft.label = "Second".into();
+        let id = apply_custom(&mut themes, &draft.export(), None).unwrap();
+        assert_ne!(id, legacy.name);
+        assert!(apply_custom(&mut themes, &legacy.export(), Some(&id)).is_err());
+        draft.label = "Renamed".into();
+        assert_eq!(
+            apply_custom(&mut themes, &draft.export(), Some(&id)).unwrap(),
+            id
+        );
+        save_custom(&path, &themes).unwrap();
+        let loaded = read_custom(&path).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].export(), legacy.export());
+        assert_eq!(loaded[1].label, "Renamed");
+        assert_eq!(loaded[1].name, id);
+        let copy = apply_custom(&mut themes, &legacy.export(), None).unwrap();
+        assert_ne!(copy, id);
+        assert_eq!(themes.last().unwrap().label, "Original (2)");
+        fs::write(&path, "invalid").unwrap();
+        assert!(save_custom(&path, &themes).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
+    }
+    #[test]
     fn custom_theme_preserves_ansi_and_rejects_invalid_edits() {
-        let mut themes = catalog();
+        let mut themes = builtins();
         let first = themes[0].export();
-        apply_custom(&mut themes, &first).unwrap();
+        apply_custom(&mut themes, &first, None).unwrap();
         assert_eq!(themes.last().unwrap().ansi, themes[0].ansi);
-        assert!(apply_custom(&mut themes, &first.replace("#", "invalid")).is_err());
+        assert!(apply_custom(&mut themes, &first.replace("#", "invalid"), None).is_err());
     }
     #[test]
     fn visual_editor_round_trips_name_and_color_channels() {
-        let mut themes = catalog();
+        let mut themes = builtins();
         let mut draft = themes[0].clone();
         draft.label = "Mi noche".into();
         draft.set_channel(0, 0, 157);
         draft.set_channel(20, 2, 45);
-        apply_custom(&mut themes, &draft.export()).unwrap();
+        apply_custom(&mut themes, &draft.export(), None).unwrap();
         let edited = themes.last().unwrap();
         assert_eq!(edited.label, "Mi noche");
         assert_eq!(edited.base.into_rgba8()[0], 157);
