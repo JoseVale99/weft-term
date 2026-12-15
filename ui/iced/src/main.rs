@@ -2,6 +2,7 @@
 mod chat;
 mod links;
 mod messages;
+mod search;
 mod shortcuts;
 struct SettingsPath(std::path::PathBuf);
 mod session {
@@ -64,6 +65,9 @@ fn main() -> iced::Result {
         })
         .subscription(|app: &App| {
             let mut subs = vec![keyboard::listen().map(Message::Keyboard)];
+            if app.panel == Some(Panel::Search) && app.search.pending.is_some() {
+                subs.push(iced::time::every(search::DELAY).map(|_| Message::SearchDue));
+            }
             if app.capture {
                 subs.push(
                     iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::Capture),
@@ -179,9 +183,14 @@ enum Message {
     SaveLayout,
     Restore,
     Query(String),
+    SearchDue,
+    ProjectHits(u64, search::Results),
+    SelectProject(PathBuf, PathBuf),
+    ExpandBlock((u64, Pane, weft_term::BlockId)),
     Jump(usize, Pane, usize),
     Font(u16),
     Family(String),
+    FontQuery(String),
     Density(u8),
     Opacity(u16),
     Cursor(u8),
@@ -243,7 +252,7 @@ enum Message {
     EditFile(iced::widget::text_editor::Action),
     SaveFile,
     DiscardFile,
-    ResolveFile(bool),
+    ResolveLeave(bool),
     ChangesReady(u64, Result<Vec<String>, String>),
     CopyString(String),
 }
@@ -267,8 +276,9 @@ struct App {
     themes: Vec<Palette>,
     panel: Option<Panel>,
     menu: Option<Panel>,
-    pending_file: Option<Box<Message>>,
+    pending_leave: Option<Box<Message>>,
     query: String,
+    search: search::Search,
     space: String,
     spaces: Vec<String>,
     notice: String,
@@ -279,6 +289,8 @@ struct App {
     theme_data: String,
     swatch: usize,
     theme_search: String,
+    font_query: String,
+    custom_dirty: bool,
     filter: usize,
     section: usize,
     document: Option<project::Document>,
@@ -336,8 +348,9 @@ impl App {
             themes: workspace::catalog(),
             panel: None,
             menu: None,
-            pending_file: None,
+            pending_leave: None,
             query: String::new(),
+            search: Default::default(),
             space: String::new(),
             spaces: workspace::names(),
             notice: String::new(),
@@ -348,6 +361,8 @@ impl App {
             theme_data: String::new(),
             swatch: 0,
             theme_search: String::new(),
+            font_query: String::new(),
+            custom_dirty: false,
             filter: 0,
             section: 0,
             document: None,
@@ -556,6 +571,9 @@ impl App {
             scroll_to("source-x", AbsoluteOffset { x: d.left, y: 0. }),
         ])
     }
+    fn appearance_dirty(&self) -> bool {
+        self.prefs != self.saved || self.custom_dirty
+    }
     fn update(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
         if self.tabs.is_empty()
@@ -572,26 +590,49 @@ impl App {
         {
             return Task::none();
         }
-        if self.pending_file.is_some() {
+        if self.pending_leave.is_some() {
             match &msg {
                 Dismiss
                 | Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),
                     ..
                 }) => {
-                    self.pending_file = None;
+                    self.pending_leave = None;
                     self.notice.clear();
                     return iced::widget::operation::focus("source-input");
                 }
-                Output(..) | Ended(..) | Resize(..) | Width(_) | Focused(_) | ResolveFile(_)
+                Output(..) | Ended(..) | Resize(..) | Width(_) | Focused(_) | ResolveLeave(_)
                 | Blink | ProbeResult(_) | Agent(_) => {}
                 _ => return Task::none(),
             }
+        } else if self.panel == Some(Panel::Settings)
+            && self.appearance_dirty()
+            && matches!(
+                msg,
+                Window(Win::Exit)
+                    | Dismiss
+                    | Open(_)
+                    | Switch(_)
+                    | CloseTab(_)
+                    | Rename(_)
+                    | New
+                    | Reopen
+                    | Manage
+                    | LoadSpace(_)
+                    | SaveLayout
+                    | Restore
+                    | Split(_)
+                    | Close(_)
+            )
+        {
+            self.pending_leave = Some(Box::new(msg));
+            self.notice.clear();
+            return Task::none();
         } else if let Some(doc) = &self.document
             && doc.dirty
         {
             let leaving = match &msg {
-                Window(Win::Exit) | BackToFiles | DiscardFile => true,
+                Window(Win::Exit) | BackToFiles | DiscardFile | SelectProject(..) => true,
                 File(path) => *path != doc.path && !path.is_dir(),
                 Dismiss if self.menu.is_some() => false,
                 Open(Panel::Menu | Panel::Split) => false,
@@ -602,7 +643,7 @@ impl App {
             if leaving {
                 self.menu = None;
                 self.panel = Some(Panel::Files);
-                self.pending_file = Some(Box::new(msg));
+                self.pending_leave = Some(Box::new(msg));
                 self.notice.clear();
                 return Task::none();
             }
@@ -728,7 +769,10 @@ impl App {
                     return task;
                 }
             }
-            Sidebar => self.prefs.sidebar = !self.prefs.sidebar,
+            Sidebar => {
+                self.prefs.sidebar = !self.prefs.sidebar;
+                self.saved.sidebar = self.prefs.sidebar;
+            }
             Copy(id) => {
                 if let Some(s) = self.tab().panes.get(id) {
                     return iced::clipboard::write(s.copy_text());
@@ -901,7 +945,11 @@ impl App {
                         self.notice = e.to_string()
                     }
                 }
-                if matches!(p, Panel::Search | Panel::Assistant) {
+                if matches!(p, Panel::Search | Panel::History) {
+                    self.queue_search();
+                    return iced::widget::operation::focus("entry");
+                }
+                if p == Panel::Assistant {
                     return iced::widget::operation::focus("entry");
                 }
             }
@@ -963,21 +1011,48 @@ impl App {
                 }
             }
             FileDrag(v) => self.dragging_files = v,
-            FileWidth(x) if self.dragging_files && self.panel == Some(Panel::Files) => {
+            FileWidth(x)
+                if self.dragging_files
+                    && matches!(
+                        self.panel,
+                        Some(Panel::Files | Panel::History | Panel::Search | Panel::Changes)
+                    ) =>
+            {
                 self.file_width = Some(self.width - x)
             }
             BackToFiles => {
                 self.stash();
                 self.notice.clear()
             }
-            ResolveFile(save) => {
-                if let Some(next) = self.pending_file.take()
+            ResolveLeave(save) if self.panel == Some(Panel::Settings) => {
+                if let Some(next) = self.pending_leave.take() {
+                    if save {
+                        let _ = self.update(SaveSettings);
+                        if self.appearance_dirty() {
+                            self.pending_leave = Some(next);
+                            return Task::none();
+                        }
+                    } else {
+                        self.prefs = self.saved.clone();
+                        if self.custom_dirty {
+                            self.themes = workspace::catalog();
+                            self.custom_dirty = false;
+                        }
+                        self.theme_data = self.palette().export();
+                        self.invalidate();
+                    }
+                    self.notice.clear();
+                    return self.update(*next);
+                }
+            }
+            ResolveLeave(save) => {
+                if let Some(next) = self.pending_leave.take()
                     && let Some(doc) = &mut self.document
                 {
                     if save {
                         if let Err(e) = doc.save(&self.file_root) {
                             self.notice = e.to_string();
-                            self.pending_file = Some(next);
+                            self.pending_leave = Some(next);
                             return Task::none();
                         }
                     } else {
@@ -1038,6 +1113,7 @@ impl App {
             }
             ApplyTheme => match workspace::apply_custom(&mut self.themes, &self.theme_data) {
                 Ok(()) => {
+                    self.custom_dirty = true;
                     self.prefs.theme = "user-custom".into();
                     self.theme_data = self.palette().export();
                     self.notice = "Vista previa".into();
@@ -1063,7 +1139,30 @@ impl App {
                 }
             }
             Dismiss => self.panel = None,
-            Query(q) => self.query = q,
+            Query(q) => {
+                self.query = q;
+                self.queue_search();
+            }
+            SearchDue => return self.find_projects(),
+            ProjectHits(generation, results)
+                if self.panel == Some(Panel::Search) && generation == self.generation =>
+            {
+                self.search.results = results;
+                self.search.running = false;
+            }
+            ProjectHits(..) => {}
+            ExpandBlock(key) => {
+                self.search.expanded = (self.search.expanded != Some(key)).then_some(key)
+            }
+            SelectProject(root, path) => {
+                self.notice.clear();
+                self.generation += 1;
+                match self.select_project(root, path.clone()) {
+                    Ok(()) if !path.is_dir() => return self.update(File(path)),
+                    Ok(()) => {}
+                    Err(e) => self.notice = e.to_string(),
+                }
+            }
             Jump(tab, id, offset) => {
                 self.choose(tab);
                 if let Some(s) = self.active().panes.get_mut(id) {
@@ -1076,7 +1175,9 @@ impl App {
                 self.prefs.density = value.min(2);
                 self.invalidate();
             }
+            FontQuery(q) => self.font_query = q,
             Family(name) => {
+                self.font_query.clear();
                 self.prefs.family = name;
                 self.prefs.advance = typography::advance(&self.prefs.family, self.prefs.font);
                 self.invalidate();
@@ -1153,9 +1254,11 @@ impl App {
                 Err(e) => self.notice = e,
             },
             SaveSettings => {
-                if self.prefs.theme == "user-custom" {
+                if self.custom_dirty
+                    && let Some(custom) = self.themes.iter().find(|p| p.name == "user-custom")
+                {
                     let value: serde_json::Value =
-                        serde_json::from_str(&self.palette().export()).expect("serialized theme");
+                        serde_json::from_str(&custom.export()).expect("serialized theme");
                     if let Err(e) = workspace::save(&profile().join("custom.json"), &value) {
                         self.notice = e.to_string();
                         return Task::none();
@@ -1163,6 +1266,7 @@ impl App {
                 }
                 self.notice = match workspace::save(&profile().join("settings.json"), &self.prefs) {
                     Ok(()) => {
+                        self.custom_dirty = false;
                         self.saved = self.prefs.clone();
                         "Ajustes guardados".into()
                     }
@@ -1539,7 +1643,7 @@ fn discard_requires_confirmation_and_restores_the_original_file() {
     let _ = app.update(Message::EditFile(Action::Edit(Edit::Insert('x'))));
     let _ = app.update(Message::DiscardFile);
     assert!(app.document.as_ref().unwrap().dirty);
-    let _ = app.update(Message::ResolveFile(false));
+    let _ = app.update(Message::ResolveLeave(false));
     let doc = app.document.as_ref().unwrap();
     assert!(!doc.dirty);
     assert_eq!(doc.content.text(), "original");
@@ -1573,7 +1677,7 @@ fn changing_folders_keeps_the_file_but_closing_cancels_discard() {
     assert!(app.document.as_ref().unwrap().dirty);
     let _ = app.update(Message::DiscardFile);
     let _ = app.update(Message::Dismiss);
-    assert!(app.pending_file.is_none());
+    assert!(app.pending_leave.is_none());
     let _ = app.update(Message::BackToFiles);
     let _ = app.update(Message::Dismiss);
     app.open_file(&path).unwrap();
@@ -1616,15 +1720,15 @@ fn dirty_navigation_waits_for_a_decision() {
     assert!(app.document.as_ref().unwrap().dirty);
     let _ = app.update(BackToFiles);
     assert!(app.document.as_ref().is_some());
-    let _ = app.update(ResolveFile(true));
+    let _ = app.update(ResolveLeave(true));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "za");
     assert!(app.document.is_none());
     app.open_file(&path).unwrap();
     let _ = app.update(EditFile(Action::Edit(Edit::Insert('b'))));
     std::fs::write(&path, "external").unwrap();
     let _ = app.update(Window(Win::Exit));
-    let _ = app.update(ResolveFile(true));
-    assert!(app.pending_file.is_some());
+    let _ = app.update(ResolveLeave(true));
+    assert!(app.pending_leave.is_some());
     assert!(app.document.as_ref().unwrap().dirty);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
 }
@@ -1642,4 +1746,36 @@ fn preview_controls_select_the_requested_value_without_saving() {
     assert_eq!(app.saved.density, original.density);
     assert_eq!(app.saved.cursor, original.cursor);
     assert_eq!(app.saved.opacity, original.opacity);
+}
+
+#[test]
+fn marked_commands_retain_printable_output_in_native_panes() {
+    let mut screen = terminal::Screen::new();
+    screen.feed(b"\x1b]133;A\x07\x1b]133;C\x07\x1b[32mhola\x1b[0m\r\n\x1b]133;D;0\x07");
+    let block = screen.term.blocks.iter().next().unwrap();
+    assert_eq!(
+        screen
+            .term
+            .block_output(block.id)
+            .unwrap_or_default()
+            .trim(),
+        "hola"
+    );
+}
+
+#[test]
+fn leaving_settings_waits_for_a_choice() {
+    use Message::*;
+    let mut app = App::empty();
+    let _ = app.update(Open(Panel::Settings));
+    let _ = app.update(Opacity(if app.saved.opacity == 0.5 { 75 } else { 50 }));
+    let _ = app.update(Open(Panel::Assistant));
+    assert_eq!(app.panel, Some(Panel::Settings));
+    assert!(app.pending_leave.is_some());
+    let _ = app.update(Dismiss);
+    assert!(app.appearance_dirty());
+    let _ = app.update(Open(Panel::Usage));
+    let _ = app.update(ResolveLeave(false));
+    assert_eq!(app.panel, Some(Panel::Usage));
+    assert_eq!(app.prefs, app.saved);
 }

@@ -325,7 +325,7 @@ impl App {
             weight: iced::font::Weight::Semibold,
             ..Default::default()
         });
-        let dirty = self.prefs != self.saved || p.name == "user-custom";
+        let dirty = self.appearance_dirty();
         let save = button(label(tr("Guardar cambios", "Save changes"), p.base, 12))
             .padding([9, 12])
             .style(move |_, _| button::Style {
@@ -469,13 +469,33 @@ impl App {
                     .push(container(gallery).height(380).width(Fill));
             }
             1 => {
+                let filter = self.font_query.trim().to_lowercase();
+                let fonts = crate::typography::families()
+                    .iter()
+                    .filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                let matches = fonts.len();
                 content = content
                     .push(
-                        pick_list(
-                            crate::typography::families(),
-                            Some(&self.prefs.family),
-                            Family,
-                        )
+                        row![
+                            text_input(tr("Buscar fuente…", "Find font…"), &self.font_query)
+                                .style(field(p))
+                                .size(13)
+                                .padding(9)
+                                .on_input(FontQuery)
+                                .on_submit_maybe(
+                                    fonts.first().map(|name| Family(name.to_string()))
+                                ),
+                            label(matches.to_string(), muted, 12)
+                        ]
+                        .align_y(Center)
+                        .spacing(10),
+                    )
+                    .push(
+                        pick_list(fonts, Some(self.prefs.family.as_str()), |v| {
+                            Family(v.to_string())
+                        })
                         .style(selector(p))
                         .menu_style(choices(p))
                         .text_size(14)

@@ -22,6 +22,7 @@ impl App {
     pub(super) fn unsaved(&self) -> El<'_> {
         let p = self.palette();
         let en = self.prefs.english;
+        let settings = self.panel == Some(Panel::Settings);
         let name = self
             .document
             .as_ref()
@@ -37,9 +38,23 @@ impl App {
                 p.fg,
                 19
             ),
-            label(shorten(&name, 52), p.accent, 14),
             label(
-                if en {
+                if settings {
+                    self.tr("Ajustes").to_owned()
+                } else {
+                    shorten(&name, 52)
+                },
+                p.accent,
+                14
+            ),
+            label(
+                if settings {
+                    if en {
+                        "Save your appearance and shortcut changes before leaving?"
+                    } else {
+                        "¿Quieres conservar los cambios de apariencia y atajos antes de salir?"
+                    }
+                } else if en {
                     "Discarding will lose the edits to this file."
                 } else {
                     "Si descartas los cambios, perderás las ediciones de este archivo."
@@ -56,7 +71,7 @@ impl App {
             button(label(self.tr("Descartar"), p.ansi[1], 13))
                 .style(style(p.ansi[1], false))
                 .padding([9, 12])
-                .on_press(ResolveFile(false)),
+                .on_press(ResolveLeave(false)),
             space().width(Fill),
             button(label(self.tr("Cancelar"), p.fg, 13))
                 .style(style(p.accent, false))
@@ -79,7 +94,7 @@ impl App {
                     ..Default::default()
                 })
                 .padding([9, 16])
-                .on_press(ResolveFile(true))
+                .on_press(ResolveLeave(true))
         ]
         .spacing(7)
         .align_y(Center);
@@ -240,6 +255,27 @@ impl App {
             .align_y(Center)
         ]
         .spacing(7);
+        let roots = self.roots();
+        if roots.len() > 1 {
+            let options = roots
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            body = body
+                .push(label(self.tr("Carpeta de proyecto"), p.muted, 11))
+                .push(
+                    pick_list(
+                        options,
+                        Some(self.file_root.to_string_lossy().into_owned()),
+                        |v: String| SelectProject(v.clone().into(), v.into()),
+                    )
+                    .style(appearance::selector(p))
+                    .menu_style(appearance::choices(p))
+                    .padding(7)
+                    .text_size(12)
+                    .width(Fill),
+                );
+        }
         if !self.drafts.is_empty() {
             let mut drafts = row![].spacing(4);
             for path in self.drafts.keys() {

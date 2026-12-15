@@ -13,7 +13,13 @@ use std::{
 };
 use weft_term::{Session, Terminal};
 
+#[derive(Default)]
+struct LineMatches {
+    query: String,
+    rows: Vec<(usize, String)>,
+}
 pub struct Screen {
+    matches: std::cell::RefCell<LineMatches>,
     pub term: Terminal,
     session: Option<Session>,
     pub input: Option<std::sync::Arc<SyncSender<Vec<u8>>>>,
@@ -34,7 +40,12 @@ pub struct Screen {
 impl Screen {
     pub fn new() -> Self {
         Self {
-            term: Terminal::new(80, 24),
+            matches: Default::default(),
+            term: {
+                let mut t = Terminal::new(80, 24);
+                t.enable_block_output();
+                t
+            },
             session: None,
             input: None,
             directory: String::new(),
@@ -144,6 +155,28 @@ impl Screen {
         self.session = Some(session);
         Ok(Task::stream(output))
     }
+    // Repainting the panel or expanding a block should not rescan scrollback.
+    pub fn matching_lines(&self, needle: &str) -> std::cell::Ref<'_, [(usize, String)]> {
+        let mut cache = self.matches.borrow_mut();
+        if cache.query != needle {
+            cache.query = needle.to_owned();
+            let g = &self.term.grid;
+            cache.rows = (0..g.history_len() + g.rows())
+                .rev()
+                .filter_map(|n| {
+                    let offset = g.history_len().saturating_sub(n);
+                    let value = g.view_line(n.saturating_sub(g.history_len()), offset);
+                    value
+                        .to_lowercase()
+                        .contains(needle)
+                        .then_some((offset, value))
+                })
+                .take(60)
+                .collect();
+        }
+        drop(cache);
+        std::cell::Ref::map(self.matches.borrow(), |m| m.rows.as_slice())
+    }
     pub fn links(&self) -> &[crate::links::Link] {
         self.links
             .get_or_init(|| crate::links::visible(&self.term.grid, self.offset))
@@ -152,6 +185,7 @@ impl Screen {
         self.input = None;
         self.session = None;
         self.error = Some(reason);
+        self.matches.get_mut().query.clear();
         self.links.take();
         self.cache.clear();
     }
@@ -206,6 +240,7 @@ impl Screen {
         }
         self.write(reply);
         self.offset = self.offset.min(self.term.grid.history_len());
+        self.matches.get_mut().query.clear();
         self.links.take();
         self.cache.clear();
     }
@@ -222,6 +257,7 @@ impl Screen {
         self.selection = None;
         self.term.resize(cols, rows);
         self.offset = self.offset.min(self.term.grid.history_len());
+        self.matches.get_mut().query.clear();
         self.links.take();
         self.cache.clear();
     }
@@ -231,6 +267,7 @@ impl Screen {
             .offset
             .saturating_add_signed(n)
             .min(self.term.grid.history_len());
+        self.matches.get_mut().query.clear();
         self.links.take();
         self.cache.clear();
     }

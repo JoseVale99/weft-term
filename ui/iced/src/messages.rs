@@ -100,6 +100,21 @@ impl App {
             "Confirmar descarte" => "Confirm discard",
             "línea" => "line",
             "líneas" => "lines",
+            "Buscando archivos…" => "Searching files…",
+            "Filtrar bloques…" => "Filter blocks…",
+            "Carpeta de proyecto" => "Project folder",
+            "Interrumpido" => "Interrupted",
+            "En ejecución" => "Running",
+            "Salida" => "Exit",
+            "Finalizado" => "Finished",
+            "Copiar comando" => "Copy command",
+            "Copiar salida" => "Copy output",
+            "Ir al panel" => "Go to pane",
+            "Comando sin nombre" => "Unnamed command",
+            "Busca archivos, comandos y salida en tus terminales." => {
+                "Search files, commands and terminal output."
+            }
+            "Los bloques requieren integración del shell." => "Blocks require shell integration.",
             other => other,
         }
     }

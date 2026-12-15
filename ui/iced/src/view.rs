@@ -23,6 +23,7 @@ macro_rules! icon {
 mod appearance;
 mod assistant;
 mod menus;
+mod search;
 mod tools;
 use tools::field;
 fn alpha(color: Color, a: f32) -> Color {
@@ -185,7 +186,7 @@ impl App {
                 .push(self.action_menu(kind));
         }
         layers = layers.push(handles);
-        if self.pending_file.is_some() {
+        if self.pending_leave.is_some() {
             layers = layers.push(self.unsaved());
         }
         layers.width(Fill).height(Fill).into()
@@ -767,7 +768,10 @@ impl App {
             .into();
         }
         if let Some(panel) = self.panel {
-            if panel == Panel::Files {
+            if matches!(
+                panel,
+                Panel::Files | Panel::Search | Panel::History | Panel::Changes
+            ) {
                 body = body.push(
                     mouse_area(
                         container(space().width(6).height(Fill)).style(paint(alpha(fg, 0.09))),
@@ -807,7 +811,10 @@ impl App {
         .align_y(Center);
         let mut list = column![].spacing(12).width(Fill);
         let mut foot = column![].spacing(8);
-        let s = self.tab().current();
+        let width = self.file_width.unwrap_or(332.).clamp(
+            308.,
+            (self.width - if self.prefs.sidebar { 202. } else { 48. } - 170.).max(308.),
+        );
         match panel {
             Panel::Rename | Panel::Prompt(_) => unreachable!("inline panels"),
             Panel::Split => unreachable!("split is a popup"),
@@ -909,76 +916,22 @@ impl App {
                     ))
                 }
             }
-            Panel::History => {
-                list = list.push(self.tool_tabs(panel));
-                for block in s
-                    .term
-                    .blocks
-                    .iter()
-                    .rev()
-                    .filter(|b| !b.command.is_empty())
-                    .take(80)
-                {
-                    list = list
-                        .push(label(
-                            format!("{}  ·  {}", block.status_label(), block.cwd),
-                            muted,
-                            11,
-                        ))
-                        .push(
-                            button(label(&block.command, fg, 13).font(Font::MONOSPACE))
-                                .style(style(fg, false))
-                                .on_press(CopyString(block.command.clone())),
-                        )
-                        .push(line(fg));
-                }
-                list = list.push(label(
-                    "Pulsa un comando para copiarlo. Los bloques requieren integración del shell.",
-                    muted,
-                    12,
-                ));
-            }
             Panel::Files => return self.explorer(),
-            Panel::Search => {
-                list = list.push(self.tool_tabs(panel)).push(
-                    text_input(self.tr("Texto en las terminales…"), &self.query)
-                        .size(14)
-                        .padding(9)
-                        .id("entry")
-                        .on_input(Query)
-                        .style(field(p)),
-                );
-                if !self.query.is_empty() {
-                    let mut count = 0;
-                    let needle = self.query.to_lowercase();
-                    'outer: for (i, t) in self.tabs.iter().enumerate() {
-                        for (&id, s) in t.panes.iter() {
-                            let g = &s.term.grid;
-                            for n in (0..g.history_len() + g.rows()).rev() {
-                                let offset = g.history_len().saturating_sub(n);
-                                let value = g.view_line(n.saturating_sub(g.history_len()), offset);
-                                if value.to_lowercase().contains(&needle) {
-                                    list = list.push(
-                                        button(label(
-                                            format!("{}   ·   {}", t.name(), value),
-                                            fg,
-                                            12,
-                                        ))
-                                        .style(style(accent, false))
-                                        .on_press(Jump(i, id, offset)),
-                                    );
-                                    count += 1;
-                                    if count == 60 {
-                                        break 'outer;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if count == 0 {
-                        list = list.push(label(self.tr("Sin coincidencias"), muted, 13))
-                    }
-                }
+            Panel::History | Panel::Search => {
+                return container(
+                    column![
+                        head,
+                        line(fg),
+                        self.search_panel(panel),
+                        label(&self.notice, accent, 12)
+                    ]
+                    .spacing(10),
+                )
+                .padding(12)
+                .width(width)
+                .height(Fill)
+                .style(paint(p.panel))
+                .into();
             }
             Panel::Assistant => return self.assistant(),
             Panel::Usage => {
@@ -1053,7 +1006,7 @@ impl App {
         }
         container(column![head, line(fg), scrollable(list).height(Fill), foot].spacing(15))
             .padding(15)
-            .width(332)
+            .width(if panel == Panel::Changes { width } else { 332. })
             .height(Fill)
             .style(paint(p.panel))
             .into()
