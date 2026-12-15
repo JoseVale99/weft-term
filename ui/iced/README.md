@@ -2,7 +2,8 @@
 
 Aplicación experimental en Rust, Iced y WGPU con el motor de terminal de Weft.
 Es el único escritorio de esta rama. Se puede ejecutar junto a la versión 0.1.5
-sin sustituir el paquete instalado ni abrir su base de datos de sesiones.
+con un perfil independiente. La importación opcional lee una copia de la base
+de datos de la versión anterior.
 
 ## Ejecución
 
@@ -41,7 +42,7 @@ Usarla solo en sesiones sin datos privados.
 | Nueva pestaña o pestaña siguiente | Ctrl Mayús T o Ctrl Tab |
 | Mostrar u ocultar sesiones | Ctrl Alt Mayús L |
 | Buscar en las terminales | Ctrl Mayús F |
-| Guardar la distribución | Ctrl Alt Mayús S |
+| Guardar el espacio activo | Ctrl Alt Mayús S |
 | Abrir la distribución guardada | Menú de tres puntos |
 | Consultar el historial | Rueda del ratón |
 | Copiar la selección o la vista | Ctrl Mayús C |
@@ -68,6 +69,20 @@ Al cerrar la ventana se guarda la última distribución (hasta 32 paneles) en
 no se recuperan. Cerrar la última pestaña deja la ventana abierta. El menú de tres puntos
 permite nombrar y mover pestañas, además de guardar varios espacios con
 nombre en `iced/spaces`.
+
+Guardar espacio abre un diálogo con el nombre del espacio actual. Solo incluye
+sus pestañas, incluso si hay otros proyectos abiertos. Las pestañas nuevas
+pertenecen al espacio activo. Buscar en el espacio también usa este grupo.
+Al reiniciar se recuperan los grupos, los nombres, las pestañas fijadas y el
+panel activo. Cuando falta una carpeta, el panel abre el directorio de inicio
+de Weft y muestra un aviso.
+
+Para traer los espacios guardados de Weft 0.1.x, cierra la versión anterior
+y elige **⋯ → Administrar espacios → Importar espacios de Weft 0.1.x**.
+La importación crea una copia temporal de `weft.redb` y omite los nombres
+que ya existen en el perfil nativo. Los espacios importados aparecen en la
+barra lateral. Ábrelos desde allí para iniciar los nuevos procesos.
+Cada distribución admite hasta 32 paneles.
 
 El clic derecho sobre la terminal abre Copiar y Pegar. Si un programa captura
 el ratón, mantén Mayús para seleccionar texto o desplazarte por el historial.
