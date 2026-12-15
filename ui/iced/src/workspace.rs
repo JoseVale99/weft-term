@@ -319,6 +319,7 @@ impl Layout {
     }
 }
 pub struct Tab {
+    pub pinned: bool,
     pub title: String,
     pub id: u64,
     pub panes: pane_grid::State<Screen>,
@@ -338,6 +339,7 @@ impl Tab {
             panes,
             active,
             title: String::new(),
+            pinned: false,
         }
     }
     pub fn current(&self) -> &Screen {
@@ -379,6 +381,8 @@ impl Tab {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default)]
+    pub pinned: Vec<bool>,
     #[serde(default)]
     pub titles: Vec<String>,
     pub tabs: Vec<Layout>,

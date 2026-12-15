@@ -39,14 +39,16 @@ impl App {
         {
             first.get_or_insert(i);
             let selected = current == item.label;
-            let mut entry = row![
-                label(&item.label, if selected { p.accent } else { p.fg }, 13),
-                space().width(Fill)
+            let entry = row![
+                if selected {
+                    glyph(icon!("check"), p.accent, 14)
+                } else {
+                    space().width(14).height(14).into()
+                },
+                label(&item.label, if selected { p.accent } else { p.fg }, 12)
             ]
+            .spacing(8)
             .align_y(Center);
-            if selected {
-                entry = entry.push(glyph(icon!("check"), p.accent, 14))
-            }
             list = list.push(
                 button(entry)
                     .style(style(p.accent, selected))
@@ -77,197 +79,327 @@ impl App {
             container(
                 column![
                     row![search, control(icon!("x"), "", p.muted, Dismiss)].align_y(Center),
-                    scrollable(list).height(Fill)
+                    label(
+                        self.tr(match kind {
+                            Kind::Node => "Instaladas",
+                            Kind::Directory => "Carpetas",
+                            Kind::Branch => "Ramas",
+                        }),
+                        p.muted,
+                        11
+                    ),
+                    scrollable(list).height(iced::Shrink)
                 ]
                 .spacing(7),
             )
             .padding(10)
             .width(312)
-            .height(209)
-            .style(move |_| {
-                container::background(p.panel)
-                    .border(iced::border::rounded(12).width(1).color(alpha(p.fg, 0.16)))
-            }),
+            .max_height(230)
+            .style(move |_| menus::popup_style(p)),
         )
     }
     pub(super) fn explorer(&self) -> El<'_> {
         let p = self.palette();
-        let (fg, muted, accent) = (p.fg, p.muted, p.accent);
         let available = (self.width - if self.prefs.sidebar { 202. } else { 48. } - 170.).max(308.);
         let width = self
             .file_width
             .unwrap_or(if self.document.is_some() {
-                self.width * 0.55
+                self.width * 0.56
             } else {
-                358.
+                318.
             })
             .clamp(308., available);
-        let head = row![
-            glyph(icon!("folder-open"), accent, 16),
-            label(self.tr("Archivos"), fg, 16),
+        let mut panes = row![];
+        if self.document.is_none() || width >= 540. {
+            let list_width = if self.document.is_some() {
+                (width * 0.32).clamp(216., 274.)
+            } else {
+                width
+            };
+            panes = panes.push(self.file_list(list_width));
+            if self.document.is_some() {
+                panes = panes
+                    .push(container(space().width(1).height(Fill)).style(paint(alpha(p.fg, 0.12))));
+            }
+        }
+        if let Some(doc) = &self.document {
+            panes = panes.push(self.source(doc));
+        }
+        let mut body = column![panes.height(Fill)];
+        if !self.notice.is_empty() && self.notice != "Guardado" {
+            body = body.push(container(label(self.tr(&self.notice), p.accent, 12)).padding(9));
+        }
+        container(body)
+            .width(width)
+            .height(Fill)
+            .style(paint(p.panel))
+            .into()
+    }
+    fn file_list(&self, width: f32) -> El<'_> {
+        let p = self.palette();
+        let mut head = row![
+            glyph(icon!("folder-open"), p.muted, 15),
+            label(self.tr("Archivos"), p.fg, 14),
             space().width(Fill),
-            control(icon!("x"), "", muted, Dismiss)
+            control(icon!("rotate-ccw"), "", p.muted, File(self.folder.clone()))
         ]
-        .spacing(9)
-        .align_y(Center);
-        let mut body = column![head, line(fg)].spacing(10);
+        .align_y(Center)
+        .spacing(6)
+        .height(40);
+        if self.document.is_none() {
+            head = head.push(control(icon!("x"), "", p.muted, Dismiss));
+        }
+        let limit = (width / 7.) as usize - 8;
+        let mut body = column![
+            head,
+            self.tool_tabs(Panel::Files),
+            row![
+                text_input(self.tr("Buscar archivos…"), &self.file_query)
+                    .on_input(FileQuery)
+                    .on_submit(FindFiles)
+                    .style(field(p))
+                    .size(12)
+                    .padding(8),
+                control(icon!("search"), "", p.muted, FindFiles)
+            ]
+            .align_y(Center)
+        ]
+        .spacing(7);
         if !self.drafts.is_empty() {
             let mut drafts = row![].spacing(4);
             for path in self.drafts.keys() {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 drafts = drafts.push(control(
                     icon!("clipboard"),
-                    &format!("{} •", shorten(&name, 20)),
-                    accent,
+                    &format!("{} •", shorten(&name, 18)),
+                    p.accent,
                     File(path.clone()),
                 ));
             }
-            body = body.push(scrollable(drafts).horizontal().height(38))
+            body = body.push(scrollable(drafts).horizontal().height(36));
         }
-        if let Some(d) = &self.document {
-            let path = d.path.strip_prefix(&self.file_root).unwrap_or(&d.path);
-            let pos = d.content.cursor().position;
-            body = body
-                .push(
+        let mut entries = column![].spacing(1);
+        for (path, dir) in &self.files {
+            let active = self.document.as_ref().is_some_and(|d| d.path == *path);
+            let name = if self.folder.parent() == Some(path.as_path()) {
+                "↑  ..".into()
+            } else if self.file_query.is_empty() {
+                path.file_name().unwrap_or_default().to_string_lossy()
+            } else {
+                path.strip_prefix(&self.file_root)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+            };
+            entries = entries.push(
+                button(
                     row![
-                        control(icon!("folder"), self.tr("Volver"), muted, BackToFiles),
-                        space().width(Fill),
-                        control(icon!("clipboard"), self.tr("Copiar"), muted, CopyFile),
-                        button(label(
-                            self.tr("Guardar"),
-                            if d.dirty { p.base } else { muted },
-                            13
-                        ))
-                        .padding([7, 12])
-                        .style(move |_, state| button::Style {
-                            background: Some(
-                                if state == button::Status::Disabled {
-                                    alpha(fg, 0.05)
-                                } else {
-                                    accent
-                                }
-                                .into()
-                            ),
-                            border: iced::border::rounded(8),
-                            ..Default::default()
-                        })
-                        .on_press_maybe(d.dirty.then_some(SaveFile))
+                        glyph(
+                            if *dir {
+                                icon!("folder")
+                            } else {
+                                icon!("clipboard")
+                            },
+                            if *dir || active { p.accent } else { p.muted },
+                            14
+                        ),
+                        label(
+                            shorten(&name, limit),
+                            if active { p.accent } else { p.fg },
+                            12
+                        )
                     ]
-                    .align_y(Center)
-                    .spacing(5),
-                )
-                .push(label(
-                    format!("{}{}", if d.dirty { "●  " } else { "" }, path.display()),
-                    if d.dirty { accent } else { fg },
-                    13,
-                ))
-                .push(
-                    text_editor(&d.content)
-                        .font(Font::MONOSPACE)
-                        .size(13)
-                        .line_height(iced::widget::text::LineHeight::Relative(1.6))
-                        .padding(14)
-                        .height(Fill)
-                        .on_action(EditFile)
-                        .style(move |_, _| text_editor::Style {
-                            background: p.base.into(),
-                            border: iced::border::rounded(10).width(1).color(alpha(fg, 0.12)),
-                            placeholder: muted,
-                            value: fg,
-                            selection: alpha(accent, 0.32),
-                        }),
-                );
-            let mut status = row![
-                label(
-                    format!(
-                        "Ln {}  ·  Col {}   |   {} líneas",
-                        pos.line + 1,
-                        pos.column + 1,
-                        d.content.line_count()
-                    ),
-                    muted,
-                    12
-                ),
-                space().width(Fill)
-            ]
-            .align_y(Center);
-            if d.dirty {
-                status = status.push(control(
-                    icon!("rotate-ccw"),
-                    self.tr("Descartar"),
-                    muted,
-                    DiscardFile,
-                ))
-            }
-            body = body.push(status);
-        } else {
-            body = body
-                .push(label(
-                    shorten(&self.folder.to_string_lossy(), 46),
-                    muted,
-                    12,
-                ))
-                .push(
-                    row![
-                        text_input(self.tr("Buscar archivos…"), &self.file_query)
-                            .on_input(FileQuery)
-                            .on_submit(FindFiles)
-                            .style(field(p))
-                            .size(13)
-                            .padding(9),
-                        control(icon!("search"), "", accent, FindFiles),
-                        control(icon!("rotate-ccw"), "", muted, File(self.file_root.clone()))
-                    ]
+                    .spacing(8)
                     .align_y(Center),
-                );
-            let mut entries = column![].spacing(1);
-            for (path, dir) in &self.files {
-                let dir = *dir;
-                let name = if self.folder.parent() == Some(path.as_path()) {
-                    "..".into()
-                } else if self.file_query.is_empty() {
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                } else {
-                    path.strip_prefix(&self.file_root)
-                        .unwrap_or(path)
-                        .to_string_lossy()
-                };
-                entries = entries.push(
-                    button(
-                        row![
-                            glyph(
-                                if dir {
-                                    icon!("folder")
-                                } else {
-                                    icon!("clipboard")
-                                },
-                                if dir { accent } else { muted },
-                                14
-                            ),
-                            label(shorten(&name, 56), fg, 13)
-                        ]
-                        .spacing(9)
-                        .align_y(Center),
-                    )
-                    .style(style(accent, false))
-                    .padding([7, 8])
-                    .width(Fill)
-                    .on_press(File(path.clone())),
-                );
-            }
-            if self.files.is_empty() {
-                entries = entries.push(label(self.tr("Sin archivos"), muted, 13))
-            }
-            body = body.push(scrollable(entries).height(Fill))
+                )
+                .style(style(p.accent, active))
+                .padding([7, 8])
+                .width(Fill)
+                .on_press(File(path.clone())),
+            );
         }
-        if !self.notice.is_empty() {
-            body = body.push(label(self.tr(&self.notice), accent, 13))
+        if self.files.is_empty() {
+            entries = entries.push(label(self.tr("Sin archivos"), p.muted, 12));
         }
+        body = body
+            .push(label(
+                shorten(&self.folder.to_string_lossy(), limit + 4),
+                p.muted,
+                11,
+            ))
+            .push(scrollable(entries).height(Fill));
         container(body)
-            .padding(15)
             .width(width)
             .height(Fill)
-            .style(paint(p.panel))
+            .padding([2, 10])
             .into()
+    }
+    fn source<'a>(&'a self, d: &'a crate::project::Document) -> El<'a> {
+        let p = self.palette();
+        let name = d.path.file_name().unwrap_or_default().to_string_lossy();
+        let tab = column![
+            container(space().width(Fill).height(2)).style(paint(p.accent)),
+            container(
+                row![
+                    glyph(icon!("clipboard"), p.muted, 13),
+                    label(
+                        format!("{}{}", shorten(&name, 15), if d.dirty { " •" } else { "" }),
+                        if d.dirty { p.accent } else { p.fg },
+                        12
+                    ),
+                    control(icon!("x"), "", p.muted, BackToFiles)
+                ]
+                .align_y(Center)
+                .spacing(5)
+            )
+            .height(40)
+            .center_y(40)
+            .padding([0, 7])
+            .style(paint(p.base))
+        ]
+        .width(iced::Shrink);
+        let save = button(label(
+            self.tr("Guardar"),
+            if d.dirty { p.base } else { p.muted },
+            12,
+        ))
+        .padding([6, 10])
+        .on_press_maybe(d.dirty.then_some(SaveFile))
+        .style(move |_, state| button::Style {
+            background: Some(
+                match state {
+                    button::Status::Disabled => alpha(p.fg, 0.06),
+                    button::Status::Hovered => alpha(p.accent, 0.85),
+                    _ => p.accent,
+                }
+                .into(),
+            ),
+            border: iced::border::rounded(6),
+            ..Default::default()
+        });
+        let header = row![
+            tab,
+            space().width(Fill),
+            save,
+            control(icon!("clipboard"), "", p.muted, CopyFile),
+            control(icon!("x"), "", p.muted, Dismiss)
+        ]
+        .align_y(Center)
+        .spacing(3);
+        let pos = d.content.cursor().position;
+        let mut status = row![
+            label(
+                format!("Ln {}  ·  Col {}", pos.line + 1, d.cursor_column() + 1),
+                p.muted,
+                11
+            ),
+            space().width(Fill)
+        ]
+        .align_y(Center);
+        if d.dirty {
+            status = status.push(control(
+                icon!("rotate-ccw"),
+                self.tr(if d.confirm_discard {
+                    "Confirmar descarte"
+                } else {
+                    "Descartar"
+                }),
+                p.accent,
+                DiscardFile,
+            ));
+        } else {
+            status = status.push(label(self.tr("Guardado"), p.muted, 11));
+        }
+        status = status
+            .push(label(
+                format!(
+                    "{} {}",
+                    d.content.line_count(),
+                    self.tr(if d.content.line_count() == 1 {
+                        "línea"
+                    } else {
+                        "líneas"
+                    })
+                ),
+                p.muted,
+                11,
+            ))
+            .spacing(10);
+        let area = iced::widget::responsive(move |size| {
+            use crate::project::ROW;
+            let n = d.content.line_count();
+            let leading = iced::widget::text::LineHeight::Absolute(iced::Pixels(ROW));
+            let editor = text_editor(&d.content)
+                .id("source-input")
+                .font(Font::MONOSPACE)
+                .size(13)
+                .line_height(leading)
+                .padding(12)
+                .style(move |_, _| text_editor::Style {
+                    background: p.base.into(),
+                    border: Default::default(),
+                    placeholder: p.muted,
+                    value: p.fg,
+                    selection: alpha(p.accent, 0.32),
+                });
+            // Keep very large documents virtualized by the native editor.
+            if n > crate::project::NUMBERED_ROWS {
+                return editor.height(Fill).on_action(EditFile).into();
+            }
+            let height = (n as f32 * ROW + 24.).max(size.height);
+            let gutter = 24. + n.to_string().len() as f32 * 8.;
+            let margin = container(
+                text(d.line_numbers())
+                    .size(13)
+                    .color(p.muted)
+                    .font(Font::MONOSPACE)
+                    .line_height(leading)
+                    .width(Fill)
+                    .align_x(iced::Right),
+            )
+            .padding([12, 8])
+            .width(gutter)
+            .height(height)
+            .style(paint(p.panel));
+            let code = editor
+                .wrapping(iced::widget::text::Wrapping::None)
+                .width((d.longest as f32 * 8. + 32.).max(size.width - gutter))
+                .height(height)
+                .on_action(move |a| {
+                    EditorAction(a, iced::Size::new(size.width - gutter, size.height))
+                });
+            scrollable(row![
+                margin,
+                scrollable(code)
+                    .horizontal()
+                    .width(Fill)
+                    .id("source-x")
+                    .on_scroll(|v| EditorLeft(v.absolute_offset().x))
+            ])
+            .height(Fill)
+            .id("source")
+            .on_scroll(|v| EditorOffset(v.absolute_offset().y))
+            .into()
+        });
+        let mut body = column![header, line(p.fg)];
+        if let Ok(path) = d.path.strip_prefix(&self.file_root)
+            && path.components().count() > 1
+        {
+            let crumbs = path
+                .iter()
+                .map(|s| s.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" / ");
+            body = body
+                .push(container(label(shorten(&crumbs, 52), p.muted, 12)).padding([8, 16]))
+                .push(line(p.fg));
+        }
+        container(
+            body.push(area)
+                .push(line(p.fg))
+                .push(container(status).height(34).center_y(34).padding([0, 10])),
+        )
+        .width(Fill)
+        .height(Fill)
+        .into()
     }
 }

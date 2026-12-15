@@ -448,7 +448,7 @@ impl App {
                         icon!("ellipsis"),
                         tr("Gestionar pestañas", "Manage tabs"),
                         accent,
-                        Open(Panel::Menu),
+                        Manage,
                     ));
             }
             4 => {

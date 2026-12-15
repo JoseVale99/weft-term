@@ -214,6 +214,12 @@ enum Message {
     CopyFile,
     LoadSpace(String),
     MoveTab(isize),
+    PinTab,
+    Manage,
+    MenuAction(Box<Message>),
+    EditorOffset(f32),
+    EditorLeft(f32),
+    EditorAction(iced::widget::text_editor::Action, iced::Size),
     SpaceName(String),
     Send,
     Agent(chat::AgentEvent),
@@ -242,7 +248,7 @@ struct App {
     tabs: Vec<Tab>,
     index: usize,
     next: u64,
-    closed: Vec<(String, Layout)>,
+    closed: Vec<(String, Layout, bool)>,
     title_draft: String,
     choices: Vec<prompt::Choice>,
     prompt_query: String,
@@ -257,6 +263,7 @@ struct App {
     width: f32,
     themes: Vec<Palette>,
     panel: Option<Panel>,
+    menu: Option<Panel>,
     query: String,
     space: String,
     spaces: Vec<String>,
@@ -324,6 +331,7 @@ impl App {
             width: 1440.,
             themes: workspace::catalog(),
             panel: None,
+            menu: None,
             query: String::new(),
             space: String::new(),
             spaces: workspace::names(),
@@ -370,6 +378,7 @@ impl App {
     fn snapshot(&self) -> Workspace {
         Workspace {
             active: self.index,
+            pinned: self.tabs.iter().map(|t| t.pinned).collect(),
             titles: self.tabs.iter().map(|t| t.title.clone()).collect(),
             tabs: self.tabs.iter().map(Tab::layout).collect(),
         }
@@ -393,7 +402,17 @@ impl App {
         for (tab, title) in self.tabs[first..].iter_mut().zip(ws.titles) {
             tab.title = title;
         }
-        self.choose(first + ws.active);
+        let focused = self.tabs[first + ws.active].id;
+        for (tab, pinned) in self.tabs[first..].iter_mut().zip(ws.pinned) {
+            tab.pinned = pinned
+        }
+        self.tabs.sort_by_key(|t| !t.pinned);
+        self.choose(
+            self.tabs
+                .iter()
+                .position(|t| t.id == focused)
+                .unwrap_or(first),
+        );
         tasks
     }
     fn add(&mut self, layout: &Layout) -> Task<Message> {
@@ -444,7 +463,8 @@ impl App {
             return Task::none();
         }
         let tab = self.tabs.remove(index);
-        self.closed.push((tab.title.clone(), tab.layout()));
+        self.closed
+            .push((tab.title.clone(), tab.layout(), tab.pinned));
         if self.closed.len() > 12 {
             self.closed.remove(0);
         }
@@ -471,9 +491,10 @@ impl App {
             .collect()
     }
     fn stash(&mut self) {
-        if let Some(doc) = self.document.take()
+        if let Some(mut doc) = self.document.take()
             && doc.dirty
         {
+            doc.confirm_discard = false;
             self.drafts.insert(doc.path.clone(), doc);
         }
     }
@@ -514,7 +535,6 @@ impl App {
             self.set_entries(files);
             self.file_query.clear();
             self.folder = path;
-            self.stash();
         } else if path.is_file() {
             if self.document.as_ref().is_some_and(|d| d.path == path) {
                 return Ok(());
@@ -524,6 +544,13 @@ impl App {
             self.document = Some(next);
         }
         Ok(())
+    }
+    fn restore_scroll(d: &project::Document) -> Task<Message> {
+        use iced::widget::{operation::scroll_to, scrollable::AbsoluteOffset};
+        Task::batch([
+            scroll_to("source", AbsoluteOffset { x: 0., y: d.offset }),
+            scroll_to("source-x", AbsoluteOffset { x: d.left, y: 0. }),
+        ])
     }
     fn update(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
@@ -541,7 +568,31 @@ impl App {
         {
             return Task::none();
         }
+        if matches!(msg, Dismiss | Open(_) | Switch(_) | BackToFiles | File(_))
+            && let Some(d) = self.document.as_mut()
+        {
+            d.confirm_discard = false;
+        }
         match msg {
+            Open(p @ (Panel::Split | Panel::Menu)) => {
+                self.menu = if self.menu == Some(p) { None } else { Some(p) };
+            }
+            MenuAction(action) => {
+                self.menu = None;
+                return self.update(*action);
+            }
+            Dismiss if self.menu.is_some() => self.menu = None,
+            Manage => {
+                self.spaces = workspace::names();
+                self.panel = Some(Panel::Menu);
+                self.notice.clear();
+            }
+            PinTab if !self.tabs.is_empty() => {
+                let mut tab = self.tabs.remove(self.index);
+                tab.pinned = !tab.pinned;
+                self.index = self.tabs.partition_point(|t| t.pinned);
+                self.tabs.insert(self.index, tab);
+            }
             Message::Capture => {
                 self.capture = false;
                 return window::latest()
@@ -627,9 +678,12 @@ impl App {
             Switch(i) => self.choose(i),
             New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
             Reopen => {
-                if let Some((title, layout)) = self.closed.pop() {
+                if let Some((title, layout, pinned)) = self.closed.pop() {
                     let task = self.add(&layout);
                     self.active().title = title;
+                    if pinned {
+                        let _ = self.update(PinTab);
+                    }
                     return task;
                 }
             }
@@ -768,9 +822,7 @@ impl App {
                     self.section = 0;
                     self.theme_data = self.palette().export()
                 }
-                if p == Panel::Menu {
-                    self.spaces = workspace::names()
-                }
+
                 if p == Panel::Assistant {
                     self.chat.model = chat::Chat::provider().ok().map(|v| v.model);
                 }
@@ -823,6 +875,38 @@ impl App {
                 }
             }
             ChangesReady(..) => {}
+            EditorOffset(offset) => {
+                if let Some(d) = &mut self.document {
+                    d.offset = offset
+                }
+            }
+            EditorLeft(left) => {
+                if let Some(d) = &mut self.document {
+                    d.left = left
+                }
+            }
+            EditorAction(action, size) => {
+                if let Some(d) = &mut self.document {
+                    if let iced::widget::text_editor::Action::Scroll { lines } = action {
+                        return iced::widget::operation::scroll_by(
+                            "source",
+                            iced::widget::scrollable::AbsoluteOffset {
+                                x: 0.,
+                                y: lines as f32 * project::ROW,
+                            },
+                        );
+                    }
+                    d.edit(action);
+                    self.notice.clear();
+                    let top = d.follow_cursor(size.height);
+                    let left = d.follow_column(size.width);
+                    if top != d.offset || left != d.left {
+                        d.offset = top;
+                        d.left = left;
+                        return Self::restore_scroll(d);
+                    }
+                }
+            }
             EditFile(action) => {
                 if let Some(d) = &mut self.document {
                     d.edit(action);
@@ -846,8 +930,13 @@ impl App {
                 self.notice.clear()
             }
             DiscardFile => {
-                self.document = None;
-                self.notice.clear()
+                self.notice.clear();
+                if let Some(d) = &mut self.document {
+                    d.discard();
+                    if !d.dirty {
+                        return Self::restore_scroll(d);
+                    }
+                }
             }
             FileQuery(q) => self.file_query = q,
             FindFiles => {
@@ -913,6 +1002,11 @@ impl App {
                 self.notice.clear();
                 if let Err(e) = self.open_file(&path) {
                     self.notice = e.to_string()
+                } else if let Some(d) = &self.document
+                    && path == d.path
+                {
+                    return iced::widget::operation::focus("source-input")
+                        .chain(Self::restore_scroll(d));
                 }
             }
             Dismiss => self.panel = None,
@@ -1065,8 +1159,10 @@ impl App {
                     .index
                     .saturating_add_signed(direction)
                     .min(self.tabs.len() - 1);
-                self.tabs.swap(self.index, next);
-                self.index = next;
+                if self.tabs[next].pinned == self.tab().pinned {
+                    self.tabs.swap(self.index, next);
+                    self.index = next
+                }
             }
             SpaceName(n) if n.len() <= 100 => self.space = n,
             Connection(i, v) => self.chat.connection[i] = v,
@@ -1108,6 +1204,10 @@ impl App {
                 ..
             }) => {
                 let id = self.tab().active;
+                if self.menu.is_some() {
+                    self.menu = None;
+                    return Task::none();
+                }
                 if let Some(action) = self.shortcut(physical_key, modifiers) {
                     if repeat && !matches!(action, Scroll(..)) {
                         return Task::none();
@@ -1361,4 +1461,81 @@ fn desktop_labels_follow_the_current_language() {
     assert_eq!(app.tr("Guardar"), "Save");
     app.prefs.english = false;
     assert_eq!(app.tr("Guardar"), "Guardar");
+}
+#[test]
+fn opening_the_workspace_menu_preserves_the_editor_panel() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.panel = Some(Panel::Files);
+    let _ = app.update(Message::Open(Panel::Menu));
+    assert_eq!(app.panel, Some(Panel::Files));
+    assert_eq!(app.menu, Some(Panel::Menu));
+    let _ = app.update(Message::Dismiss);
+    assert_eq!(app.panel, Some(Panel::Files));
+    assert_eq!(app.menu, None);
+}
+#[test]
+fn discard_requires_confirmation_and_restores_the_original_file() {
+    let mut app = App::empty();
+    let dir = tempfile::tempdir().unwrap();
+    app.file_root = dir.path().canonicalize().unwrap();
+    let path = app.file_root.join("test.txt");
+    std::fs::write(&path, "original").unwrap();
+    app.open_file(&path).unwrap();
+    use iced::widget::text_editor::{Action, Edit};
+    let _ = app.update(Message::EditFile(Action::Edit(Edit::Insert('x'))));
+    let _ = app.update(Message::DiscardFile);
+    assert!(app.document.as_ref().unwrap().dirty);
+    let _ = app.update(Message::DiscardFile);
+    let doc = app.document.as_ref().unwrap();
+    assert!(!doc.dirty);
+    assert_eq!(doc.content.text(), "original");
+}
+
+#[test]
+fn pinning_keeps_the_active_terminal_and_groups_pinned_tabs_first() {
+    let mut app = App::empty();
+    app.tabs = (1..=3)
+        .map(|id| Tab::new(id, &Layout::initial(true)))
+        .collect();
+    app.index = 2;
+    let _ = app.update(Message::PinTab);
+    assert!(app.tabs[0].pinned);
+    assert_eq!(app.tab().id, 3);
+    let _ = app.update(Message::MoveTab(1));
+    assert_eq!(app.snapshot().pinned, vec![true, false, false]);
+}
+
+#[test]
+fn changing_folders_keeps_the_file_but_closing_cancels_discard() {
+    use iced::widget::text_editor::{Action, Edit};
+    let mut app = App::empty();
+    let dir = tempfile::tempdir().unwrap();
+    app.file_root = dir.path().canonicalize().unwrap();
+    let path = app.file_root.join("note");
+    std::fs::write(&path, "first").unwrap();
+    app.open_file(&path).unwrap();
+    let _ = app.update(Message::EditFile(Action::Edit(Edit::Insert('x'))));
+    app.open_file(&app.file_root.clone()).unwrap();
+    assert!(app.document.as_ref().unwrap().dirty);
+    let _ = app.update(Message::DiscardFile);
+    let _ = app.update(Message::BackToFiles);
+    app.open_file(&path).unwrap();
+    let _ = app.update(Message::DiscardFile);
+    assert!(app.document.as_ref().unwrap().dirty);
+}
+
+#[test]
+fn gutter_counts_the_trailing_line_and_columns_count_characters() {
+    use iced::widget::text_editor::{Action, Edit};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("note");
+    std::fs::write(&path, "a\nb\n").unwrap();
+    let mut doc = project::Document::open(&root, path).unwrap();
+    assert_eq!(doc.line_numbers(), "1\n2\n3");
+    doc.edit(Action::Edit(Edit::Insert('ñ')));
+    assert_eq!(doc.cursor_column(), 1);
+    doc.edit(Action::Edit(Edit::Enter));
+    assert_eq!(doc.line_numbers(), "1\n2\n3\n4");
 }

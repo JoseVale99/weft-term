@@ -22,6 +22,7 @@ macro_rules! icon {
 }
 mod appearance;
 mod assistant;
+mod menus;
 mod tools;
 use tools::field;
 fn alpha(color: Color, a: f32) -> Color {
@@ -177,10 +178,13 @@ impl App {
             ]
             .align_y(iced::Bottom)
         ];
-        iced::widget::stack![self.workbench(), handles]
-            .width(Fill)
-            .height(Fill)
-            .into()
+        let mut layers = iced::widget::stack![self.workbench()];
+        if let Some(kind) = self.menu {
+            layers = layers
+                .push(mouse_area(space().width(Fill).height(Fill)).on_press(Dismiss))
+                .push(self.action_menu(kind));
+        }
+        layers.push(handles).width(Fill).height(Fill).into()
     }
     fn workbench(&self) -> El<'_> {
         let p = self.palette();
@@ -211,6 +215,9 @@ impl App {
                 shorten(name, 20)
             };
             let mut entry = row![].align_y(Center);
+            if self.tabs[i].pinned && expanded {
+                entry = entry.push(label(" ◆", accent, 10));
+            }
             let close = || control(icon!("x"), "", muted, CloseTab(i));
             if expanded && self.prefs.desktop.tab_close_left {
                 entry = entry.push(close())
@@ -280,12 +287,10 @@ impl App {
                 )
                 .on_press(Window(Win::Move))
                 .on_double_click(Window(Win::Max)),
-                if settings {
-                    row![
-                        control(icon!("plus"), "", muted, New),
-                        control(icon!("columns-2"), "", muted, Open(Panel::Split))
-                    ]
-                    .spacing(4)
+                control(icon!("plus"), "", muted, New),
+                control(icon!("panel-left"), "", muted, Sidebar),
+                if settings || self.tabs.is_empty() {
+                    row![]
                 } else {
                     row![
                         control(icon!("search"), self.tr("Buscar"), fg, Open(Panel::Search)),
@@ -786,29 +791,7 @@ impl App {
         let s = self.tab().current();
         match panel {
             Panel::Rename | Panel::Prompt(_) => unreachable!("inline panels"),
-            Panel::Split => {
-                list = list
-                    .push(control(
-                        icon!("columns-2"),
-                        &format!(
-                            "{}     {}",
-                            self.tr("Dividir a la derecha"),
-                            split_hint(&self.prefs.desktop.shortcuts.split_right)
-                        ),
-                        fg,
-                        Split(Axis::Vertical),
-                    ))
-                    .push(control(
-                        icon!("rows-2"),
-                        &format!(
-                            "{}     {}",
-                            self.tr("Dividir abajo"),
-                            split_hint(&self.prefs.desktop.shortcuts.split_down)
-                        ),
-                        fg,
-                        Split(Axis::Horizontal),
-                    ));
-            }
+            Panel::Split => unreachable!("split is a popup"),
             Panel::Menu => {
                 list = list
                     .push(
@@ -908,12 +891,7 @@ impl App {
                 }
             }
             Panel::History => {
-                list = list.push(control(
-                    icon!("folder"),
-                    self.tr("Archivos"),
-                    accent,
-                    Open(Panel::Files),
-                ));
+                list = list.push(self.tool_tabs(panel));
                 for block in s
                     .term
                     .blocks
@@ -943,7 +921,7 @@ impl App {
             }
             Panel::Files => return self.explorer(),
             Panel::Search => {
-                list = list.push(
+                list = list.push(self.tool_tabs(panel)).push(
                     text_input(self.tr("Texto en las terminales…"), &self.query)
                         .size(14)
                         .padding(9)

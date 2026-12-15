@@ -232,6 +232,9 @@ impl App {
             "save_workspace" => SaveLayout,
             "settings" => Open(Panel::Settings),
             "save_file" if self.panel == Some(Panel::Files) => SaveFile,
+            "close_file" if self.panel == Some(Panel::Files) && self.document.is_some() => {
+                BackToFiles
+            }
             "close_file" if self.panel == Some(Panel::Files) => Dismiss,
             "scroll_up" if self.panel.is_none() => Scroll(id, page),
             "scroll_down" if self.panel.is_none() => Scroll(id, -page),

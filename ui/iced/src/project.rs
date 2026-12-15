@@ -22,7 +22,13 @@ pub fn search(root: &Path, query: &str) -> Result<(Vec<PathBuf>, bool), String> 
         listing.limited,
     ))
 }
+pub const ROW: f32 = 24.;
+pub const NUMBERED_ROWS: usize = 2048;
 pub struct Document {
+    pub offset: f32,
+    pub left: f32,
+    pub confirm_discard: bool,
+    pub longest: usize,
     pub path: PathBuf,
     original: String,
     pub content: text_editor::Content,
@@ -54,16 +60,96 @@ impl Document {
         }
         Ok(Self {
             path,
+            offset: 0.,
+            left: 0.,
+            confirm_discard: false,
+            longest: Self::columns(&original),
             original,
             content,
             dirty: false,
         })
     }
+    fn columns(text: &str) -> usize {
+        text.lines()
+            .map(|line| {
+                line.chars()
+                    .map(|c| match c {
+                        '\t' => 4,
+                        c if c.is_ascii() => 1,
+                        _ => 2,
+                    })
+                    .sum()
+            })
+            .max()
+            .unwrap_or_default()
+    }
+    // Borrow a prefix shared by every document, including during cursor blinks.
+    pub fn line_numbers(&self) -> &'static str {
+        static GUTTER: std::sync::OnceLock<(String, Vec<usize>)> = std::sync::OnceLock::new();
+        let (text, ends) = GUTTER.get_or_init(|| {
+            let mut text = String::new();
+            let mut ends = vec![0];
+            for n in 1..=NUMBERED_ROWS {
+                if n > 1 {
+                    text.push('\n');
+                }
+                text.push_str(&n.to_string());
+                ends.push(text.len());
+            }
+            (text, ends)
+        });
+        &text[..ends[self.content.line_count().min(NUMBERED_ROWS)]]
+    }
+    pub fn cursor_column(&self) -> usize {
+        let pos = self.content.cursor().position;
+        self.content
+            .line(pos.line)
+            .and_then(|line| {
+                line.text
+                    .get(..pos.column)
+                    .map(|prefix| prefix.chars().count())
+            })
+            .unwrap_or(pos.column)
+    }
+    pub fn follow_column(&self, width: f32) -> f32 {
+        if self.longest as f32 * 8. + 32. <= width {
+            return 0.;
+        }
+        let pos = self.content.cursor().position;
+        let x = self
+            .content
+            .line(pos.line)
+            .and_then(|line| {
+                line.text
+                    .get(..pos.column)
+                    .map(crate::typography::source_width)
+            })
+            .unwrap_or_default();
+        self.left.clamp((x + 32. - width.max(32.)).max(0.), x)
+    }
+    pub fn follow_cursor(&self, height: f32) -> f32 {
+        let y = self.content.cursor().position.line as f32 * ROW;
+        self.offset
+            .clamp((y + ROW + 24. - height.max(ROW + 24.)).max(0.), y)
+    }
+    pub fn discard(&mut self) {
+        if self.confirm_discard {
+            self.content = text_editor::Content::with_text(&self.original);
+            self.longest = Self::columns(&self.original);
+            self.dirty = false;
+            self.offset = 0.;
+            self.left = 0.;
+        }
+        self.confirm_discard = self.dirty;
+    }
     pub fn edit(&mut self, action: text_editor::Action) {
         let changed = action.is_edit();
         self.content.perform(action);
         if changed {
-            self.dirty = self.content.text() != self.original
+            self.confirm_discard = false;
+            let value = self.content.text();
+            self.longest = Self::columns(&value);
+            self.dirty = value != self.original
         }
     }
     pub fn save(&mut self, root: &Path) -> io::Result<()> {
@@ -92,6 +178,7 @@ impl Document {
             ));
         }
         temp.persist(&self.path)?;
+        self.confirm_discard = false;
         self.original = text;
         self.dirty = false;
         Ok(())

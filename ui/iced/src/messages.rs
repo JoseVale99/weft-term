@@ -89,6 +89,17 @@ impl App {
             "panel" => "pane",
             "paneles" => "panes",
             "●  En foco" => "●  Focused",
+            "Fijar sesión" => "Pin session",
+            "Desfijar sesión" => "Unpin session",
+            "Mover a la izquierda" => "Move left",
+            "Mover a la derecha" => "Move right",
+            "Instaladas" => "Installed",
+            "Carpetas" => "Folders",
+            "Ramas" => "Branches",
+            "Cambios sin guardar" => "Unsaved changes",
+            "Confirmar descarte" => "Confirm discard",
+            "línea" => "line",
+            "líneas" => "lines",
             other => other,
         }
     }

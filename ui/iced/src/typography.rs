@@ -32,16 +32,22 @@ pub fn font(family: &str) -> Font {
         .map_or(Font::MONOSPACE, |name| Font::with_name(name))
 }
 pub fn advance(family: &str, size: u16) -> f32 {
+    measure("M", font(family), size).max(1.)
+}
+pub fn source_width(text: &str) -> f32 {
+    measure(text, Font::MONOSPACE, 13)
+}
+fn measure(content: &str, font: Font, size: u16) -> f32 {
     let glyph = graphics::Paragraph::with_text(Text {
-        content: "M",
+        content,
         bounds: Size::new(f32::INFINITY, f32::INFINITY),
         size: f32::from(size).into(),
-        font: font(family),
+        font,
         line_height: Default::default(),
         align_x: Default::default(),
         align_y: iced::alignment::Vertical::Top,
         shaping: Default::default(),
         wrapping: Default::default(),
     });
-    glyph.min_width().max(1.)
+    glyph.min_width()
 }
