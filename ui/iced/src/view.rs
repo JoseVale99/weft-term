@@ -913,8 +913,29 @@ impl App {
                     accent,
                     Open(Panel::Assistant),
                 ));
+                let provider = self.chat.connection[0].as_str();
+                let mut options = vec![
+                    "openai",
+                    "opencode",
+                    "openrouter",
+                    "groq",
+                    "ollama",
+                    "custom",
+                ];
+                if !options.contains(&provider) {
+                    options.push(provider);
+                }
+                list = list.push(label(self.tr("Proveedor"), muted, 12)).push(
+                    pick_list(options, Some(provider), |name| {
+                        Connection(0, name.to_owned())
+                    })
+                    .padding(9)
+                    .width(Fill)
+                    .text_size(14)
+                    .style(appearance::selector(p))
+                    .menu_style(appearance::choices(p)),
+                );
                 for (index, label_text) in [
-                    self.tr("Proveedor"),
                     self.tr("Modelo"),
                     self.tr("URL base opcional"),
                     self.tr("Clave de sesión"),
@@ -922,6 +943,7 @@ impl App {
                 .iter()
                 .enumerate()
                 {
+                    let index = index + 1;
                     list = list.push(label(*label_text, muted, 12)).push(
                         text_input("", &self.chat.connection[index])
                             .secure(index == 3)
@@ -930,7 +952,37 @@ impl App {
                             .style(field(p)),
                     );
                 }
-                list=list.push(label("Guardar cambia la configuración compartida y reinicia el chat. Una clave vacía quita la clave de sesión para esa URL.",muted,12)).push(control(icon!("check"),self.tr("Guardar proveedor"),accent,SaveConnection)).push(control(icon!("hexagon"),self.tr("Probar configuración guardada"),fg,Probe));
+                let help = if self.prefs.english {
+                    "Saving restarts the chat. Leave the key blank to keep the session key for this URL."
+                } else {
+                    "Guardar reinicia el chat. Deja la clave en blanco para conservar la clave de sesión de esta URL."
+                };
+                list = list.push(label(help, muted, 12));
+                if self.chat.key_present {
+                    list = list.push(control(
+                        icon!("x"),
+                        if self.prefs.english {
+                            "Remove session key and save"
+                        } else {
+                            "Eliminar clave de sesión y guardar"
+                        },
+                        accent,
+                        SaveConnection(true),
+                    ));
+                }
+                list = list
+                    .push(control(
+                        icon!("check"),
+                        self.tr("Guardar proveedor"),
+                        accent,
+                        SaveConnection(false),
+                    ))
+                    .push(control(
+                        icon!("hexagon"),
+                        self.tr("Probar configuración guardada"),
+                        fg,
+                        Probe,
+                    ));
             }
             Panel::Settings => return self.appearance(),
             Panel::Changes => {

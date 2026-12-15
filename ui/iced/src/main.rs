@@ -230,7 +230,7 @@ enum Message {
     ExportToml,
     ChatInput(iced::widget::text_editor::Action),
     Connection(usize, String),
-    SaveConnection,
+    SaveConnection(bool),
     Probe,
     ProbeResult(String),
     Title(String),
@@ -603,6 +603,13 @@ impl App {
         self.prefs != self.saved || self.custom_dirty
     }
     fn update(&mut self, msg: Message) -> Task<Message> {
+        let task = self.dispatch(msg);
+        if self.panel != Some(Panel::Provider) {
+            self.chat.connection[3].clear();
+        }
+        task
+    }
+    fn dispatch(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
         if let Some(task) = self.update_transfer(&msg) {
             return task;
@@ -1372,11 +1379,11 @@ impl App {
                 }
             }
             SpaceName(n) if n.len() <= 100 => self.space = n,
-            Connection(i, v) => self.chat.connection[i] = v,
-            SaveConnection => {
+            Connection(i, v) => self.chat.edit_connection(i, v),
+            SaveConnection(remove) => {
                 self.notice = self
                     .chat
-                    .save_connection()
+                    .save_connection(remove)
                     .map_or_else(|e| e, |_| "Proveedor guardado".into())
             }
             Probe => {
