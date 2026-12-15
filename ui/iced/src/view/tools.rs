@@ -19,6 +19,81 @@ pub(super) fn field(
     }
 }
 impl App {
+    pub(super) fn unsaved(&self) -> El<'_> {
+        let p = self.palette();
+        let en = self.prefs.english;
+        let name = self
+            .document
+            .as_ref()
+            .map(|d| d.path.file_name().unwrap_or_default().to_string_lossy())
+            .unwrap_or_default();
+        let mut body = column![
+            label(
+                if en {
+                    "Save changes?"
+                } else {
+                    "¿Guardar cambios?"
+                },
+                p.fg,
+                19
+            ),
+            label(shorten(&name, 52), p.accent, 14),
+            label(
+                if en {
+                    "Discarding will lose the edits to this file."
+                } else {
+                    "Si descartas los cambios, perderás las ediciones de este archivo."
+                },
+                p.muted,
+                14
+            )
+        ]
+        .spacing(14);
+        if !self.notice.is_empty() {
+            body = body.push(label(&self.notice, p.ansi[1], 13));
+        }
+        let actions = row![
+            button(label(self.tr("Descartar"), p.ansi[1], 13))
+                .style(style(p.ansi[1], false))
+                .padding([9, 12])
+                .on_press(ResolveFile(false)),
+            space().width(Fill),
+            button(label(self.tr("Cancelar"), p.fg, 13))
+                .style(style(p.accent, false))
+                .padding([9, 12])
+                .on_press(Dismiss),
+            button(label(self.tr("Guardar"), p.base, 13))
+                .style(move |_, state| button::Style {
+                    background: Some(
+                        alpha(
+                            p.accent,
+                            if state == button::Status::Hovered {
+                                0.85
+                            } else {
+                                1.
+                            }
+                        )
+                        .into()
+                    ),
+                    border: iced::border::rounded(7),
+                    ..Default::default()
+                })
+                .padding([9, 16])
+                .on_press(ResolveFile(true))
+        ]
+        .spacing(7)
+        .align_y(Center);
+        let card = container(body.push(space().height(2)).push(actions))
+            .width(430)
+            .padding(22)
+            .style(move |_| menus::popup_style(p));
+        opaque(
+            container(card)
+                .center(Fill)
+                .style(paint(alpha(Color::BLACK, 0.48))),
+        )
+    }
+
     pub(super) fn prompt_menu(&self, kind: Kind) -> El<'_> {
         let p = self.palette();
         let s = self.tab().current();
@@ -298,11 +373,7 @@ impl App {
         if d.dirty {
             status = status.push(control(
                 icon!("rotate-ccw"),
-                self.tr(if d.confirm_discard {
-                    "Confirmar descarte"
-                } else {
-                    "Descartar"
-                }),
+                self.tr("Descartar"),
                 p.accent,
                 DiscardFile,
             ));

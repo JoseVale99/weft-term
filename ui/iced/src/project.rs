@@ -27,7 +27,6 @@ pub const NUMBERED_ROWS: usize = 2048;
 pub struct Document {
     pub offset: f32,
     pub left: f32,
-    pub confirm_discard: bool,
     pub longest: usize,
     pub path: PathBuf,
     original: String,
@@ -62,7 +61,6 @@ impl Document {
             path,
             offset: 0.,
             left: 0.,
-            confirm_discard: false,
             longest: Self::columns(&original),
             original,
             content,
@@ -133,20 +131,16 @@ impl Document {
             .clamp((y + ROW + 24. - height.max(ROW + 24.)).max(0.), y)
     }
     pub fn discard(&mut self) {
-        if self.confirm_discard {
-            self.content = text_editor::Content::with_text(&self.original);
-            self.longest = Self::columns(&self.original);
-            self.dirty = false;
-            self.offset = 0.;
-            self.left = 0.;
-        }
-        self.confirm_discard = self.dirty;
+        self.content = text_editor::Content::with_text(&self.original);
+        self.longest = Self::columns(&self.original);
+        self.dirty = false;
+        self.offset = 0.;
+        self.left = 0.;
     }
     pub fn edit(&mut self, action: text_editor::Action) {
         let changed = action.is_edit();
         self.content.perform(action);
         if changed {
-            self.confirm_discard = false;
             let value = self.content.text();
             self.longest = Self::columns(&value);
             self.dirty = value != self.original
@@ -178,7 +172,7 @@ impl Document {
             ));
         }
         temp.persist(&self.path)?;
-        self.confirm_discard = false;
+
         self.original = text;
         self.dirty = false;
         Ok(())

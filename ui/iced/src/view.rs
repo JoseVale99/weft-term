@@ -184,7 +184,11 @@ impl App {
                 .push(mouse_area(space().width(Fill).height(Fill)).on_press(Dismiss))
                 .push(self.action_menu(kind));
         }
-        layers.push(handles).width(Fill).height(Fill).into()
+        layers = layers.push(handles);
+        if self.pending_file.is_some() {
+            layers = layers.push(self.unsaved());
+        }
+        layers.width(Fill).height(Fill).into()
     }
     fn workbench(&self) -> El<'_> {
         let p = self.palette();

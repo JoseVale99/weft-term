@@ -243,6 +243,7 @@ enum Message {
     EditFile(iced::widget::text_editor::Action),
     SaveFile,
     DiscardFile,
+    ResolveFile(bool),
     ChangesReady(u64, Result<Vec<String>, String>),
     CopyString(String),
 }
@@ -266,6 +267,7 @@ struct App {
     themes: Vec<Palette>,
     panel: Option<Panel>,
     menu: Option<Panel>,
+    pending_file: Option<Box<Message>>,
     query: String,
     space: String,
     spaces: Vec<String>,
@@ -334,6 +336,7 @@ impl App {
             themes: workspace::catalog(),
             panel: None,
             menu: None,
+            pending_file: None,
             query: String::new(),
             space: String::new(),
             spaces: workspace::names(),
@@ -493,10 +496,9 @@ impl App {
             .collect()
     }
     fn stash(&mut self) {
-        if let Some(mut doc) = self.document.take()
+        if let Some(doc) = self.document.take()
             && doc.dirty
         {
-            doc.confirm_discard = false;
             self.drafts.insert(doc.path.clone(), doc);
         }
     }
@@ -570,10 +572,40 @@ impl App {
         {
             return Task::none();
         }
-        if matches!(msg, Dismiss | Open(_) | Switch(_) | BackToFiles | File(_))
-            && let Some(d) = self.document.as_mut()
+        if self.pending_file.is_some() {
+            match &msg {
+                Dismiss
+                | Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => {
+                    self.pending_file = None;
+                    self.notice.clear();
+                    return iced::widget::operation::focus("source-input");
+                }
+                Output(..) | Ended(..) | Resize(..) | Width(_) | Focused(_) | ResolveFile(_)
+                | Blink | ProbeResult(_) | Agent(_) => {}
+                _ => return Task::none(),
+            }
+        } else if let Some(doc) = &self.document
+            && doc.dirty
         {
-            d.confirm_discard = false;
+            let leaving = match &msg {
+                Window(Win::Exit) | BackToFiles | DiscardFile => true,
+                File(path) => *path != doc.path && !path.is_dir(),
+                Dismiss if self.menu.is_some() => false,
+                Open(Panel::Menu | Panel::Split) => false,
+                Dismiss | Open(_) | Switch(_) | New | Rename(_) | Reopen | Manage | CloseTab(_)
+                | LoadSpace(_) | Restore | SaveLayout => self.panel == Some(Panel::Files),
+                _ => false,
+            };
+            if leaving {
+                self.menu = None;
+                self.panel = Some(Panel::Files);
+                self.pending_file = Some(Box::new(msg));
+                self.notice.clear();
+                return Task::none();
+            }
         }
         match msg {
             Open(p @ (Panel::Split | Panel::Menu)) => {
@@ -938,15 +970,27 @@ impl App {
                 self.stash();
                 self.notice.clear()
             }
-            DiscardFile => {
-                self.notice.clear();
-                if let Some(d) = &mut self.document {
-                    d.discard();
-                    if !d.dirty {
-                        return Self::restore_scroll(d);
+            ResolveFile(save) => {
+                if let Some(next) = self.pending_file.take()
+                    && let Some(doc) = &mut self.document
+                {
+                    if save {
+                        if let Err(e) = doc.save(&self.file_root) {
+                            self.notice = e.to_string();
+                            self.pending_file = Some(next);
+                            return Task::none();
+                        }
+                    } else {
+                        doc.discard();
                     }
+                    self.notice.clear();
+                    if matches!(*next, DiscardFile) {
+                        return Self::restore_scroll(doc);
+                    }
+                    return self.update(*next);
                 }
             }
+            DiscardFile => {}
             FileQuery(q) => self.file_query = q,
             FindFiles => {
                 self.generation += 1;
@@ -1495,7 +1539,7 @@ fn discard_requires_confirmation_and_restores_the_original_file() {
     let _ = app.update(Message::EditFile(Action::Edit(Edit::Insert('x'))));
     let _ = app.update(Message::DiscardFile);
     assert!(app.document.as_ref().unwrap().dirty);
-    let _ = app.update(Message::DiscardFile);
+    let _ = app.update(Message::ResolveFile(false));
     let doc = app.document.as_ref().unwrap();
     assert!(!doc.dirty);
     assert_eq!(doc.content.text(), "original");
@@ -1528,7 +1572,10 @@ fn changing_folders_keeps_the_file_but_closing_cancels_discard() {
     app.open_file(&app.file_root.clone()).unwrap();
     assert!(app.document.as_ref().unwrap().dirty);
     let _ = app.update(Message::DiscardFile);
+    let _ = app.update(Message::Dismiss);
+    assert!(app.pending_file.is_none());
     let _ = app.update(Message::BackToFiles);
+    let _ = app.update(Message::Dismiss);
     app.open_file(&path).unwrap();
     let _ = app.update(Message::DiscardFile);
     assert!(app.document.as_ref().unwrap().dirty);
@@ -1547,4 +1594,37 @@ fn gutter_counts_the_trailing_line_and_columns_count_characters() {
     assert_eq!(doc.cursor_column(), 1);
     doc.edit(Action::Edit(Edit::Enter));
     assert_eq!(doc.line_numbers(), "1\n2\n3\n4");
+}
+
+#[test]
+fn dirty_navigation_waits_for_a_decision() {
+    use Message::*;
+    use iced::widget::text_editor::{Action, Edit};
+    let mut app = App::empty();
+    let dir = tempfile::tempdir().unwrap();
+    app.file_root = dir.path().canonicalize().unwrap();
+    let path = app.file_root.join("note");
+    let next = app.file_root.join("second");
+    std::fs::write(&path, "a").unwrap();
+    std::fs::write(&next, "b").unwrap();
+    app.panel = Some(Panel::Files);
+    app.open_file(&path).unwrap();
+    let _ = app.update(EditFile(Action::Edit(Edit::Insert('z'))));
+    let _ = app.update(File(next.clone()));
+    assert_eq!(app.document.as_ref().unwrap().path, path);
+    let _ = app.update(Dismiss);
+    assert!(app.document.as_ref().unwrap().dirty);
+    let _ = app.update(BackToFiles);
+    assert!(app.document.as_ref().is_some());
+    let _ = app.update(ResolveFile(true));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "za");
+    assert!(app.document.is_none());
+    app.open_file(&path).unwrap();
+    let _ = app.update(EditFile(Action::Edit(Edit::Insert('b'))));
+    std::fs::write(&path, "external").unwrap();
+    let _ = app.update(Window(Win::Exit));
+    let _ = app.update(ResolveFile(true));
+    assert!(app.pending_file.is_some());
+    assert!(app.document.as_ref().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
 }
