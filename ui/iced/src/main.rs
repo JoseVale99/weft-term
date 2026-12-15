@@ -86,6 +86,14 @@ fn main() -> iced::Result {
                         .map(|_| Message::Blink),
                 )
             }
+            if app.drag_tab.is_some() {
+                subs.push(iced::event::listen_with(|event, _, _| match event {
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    )) => Some(Message::DropTab),
+                    _ => None,
+                }));
+            }
             if app.dragging_files {
                 subs.push(iced::event::listen_with(|event, _, _| match event {
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -178,6 +186,10 @@ enum Message {
     Dismiss,
     New,
     Switch(usize),
+    PressTab(usize),
+    HoverTab(usize),
+    LeaveTab(usize),
+    DropTab,
     CloseTab(usize),
     Reopen,
     SaveLayout,
@@ -269,6 +281,8 @@ struct App {
     folder: PathBuf,
     file_width: Option<f32>,
     dragging_files: bool,
+    drag_tab: Option<u64>,
+    drop_tab: Option<usize>,
     idle: std::cell::OnceCell<Tab>,
     prefs: Preferences,
     saved: Preferences,
@@ -341,6 +355,8 @@ impl App {
             folder: PathBuf::new(),
             file_width: None,
             dragging_files: false,
+            drag_tab: None,
+            drop_tab: None,
             idle: Default::default(),
             saved: prefs.clone(),
             prefs,
@@ -576,6 +592,13 @@ impl App {
     }
     fn update(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
+        if matches!(
+            msg,
+            Focused(false) | Rename(_) | CloseTab(_) | New | Switch(_)
+        ) {
+            self.drag_tab = None;
+            self.drop_tab = None;
+        }
         if self.tabs.is_empty()
             && matches!(
                 msg,
@@ -757,6 +780,36 @@ impl App {
                 }
             }
             CloseTab(i) => return self.close(i),
+            PressTab(i) => {
+                let task = self.update(Switch(i));
+                if self.pending_leave.is_none() && self.index == i && i < self.tabs.len() {
+                    self.drag_tab = Some(self.tab().id);
+                }
+                return task;
+            }
+            HoverTab(i) if self.drag_tab.is_some() => {
+                self.drop_tab = Some(i).filter(|&n| {
+                    self.tabs
+                        .get(n)
+                        .is_some_and(|target| target.pinned == self.tab().pinned)
+                        && n != self.index
+                });
+            }
+            LeaveTab(i) if self.drop_tab == Some(i) => self.drop_tab = None,
+            HoverTab(_) | LeaveTab(_) => {}
+            DropTab => {
+                if let (Some(id), Some(i)) = (self.drag_tab.take(), self.drop_tab.take())
+                    && self.tab().id == id
+                    && self
+                        .tabs
+                        .get(i)
+                        .is_some_and(|t| t.pinned == self.tab().pinned)
+                {
+                    let tab = self.tabs.remove(self.index);
+                    self.tabs.insert(i, tab);
+                    self.index = i;
+                }
+            }
             Switch(i) => self.choose(i),
             New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
             Reopen => {
@@ -1778,4 +1831,29 @@ fn leaving_settings_waits_for_a_choice() {
     let _ = app.update(ResolveLeave(false));
     assert_eq!(app.panel, Some(Panel::Usage));
     assert_eq!(app.prefs, app.saved);
+}
+#[test]
+fn moving_tabs_by_pointer_preserves_identity_and_pinned_groups() {
+    use Message::*;
+    let mut app = App::empty();
+    app.tabs = (1..=3)
+        .map(|id| Tab::new(id, &Layout::initial(true)))
+        .collect();
+    let _ = app.update(PinTab);
+    let _ = app.update(PressTab(1));
+    let _ = app.update(HoverTab(0));
+    let _ = app.update(DropTab);
+    assert_eq!(app.index, 1);
+    let _ = app.update(PressTab(1));
+    let _ = app.update(HoverTab(2));
+    let _ = app.update(DropTab);
+    assert_eq!(app.index, 2);
+    assert_eq!(app.tab().id, 2);
+    assert_eq!(app.tabs[1].id, 3);
+    let _ = app.update(PressTab(2));
+    let _ = app.update(HoverTab(1));
+    let _ = app.update(LeaveTab(2));
+    let _ = app.update(DropTab);
+    assert_eq!(app.index, 1);
+    assert_eq!(app.tabs[1].id, 2);
 }

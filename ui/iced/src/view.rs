@@ -206,6 +206,23 @@ impl App {
         let mut strip = row![].spacing(4).align_y(Center);
         let names: Vec<_> = self.tabs.iter().map(|t| t.name()).collect();
         for (i, name) in names.iter().enumerate() {
+            if vertical
+                && self.prefs.sidebar
+                && (i == 0 || self.tabs[i].pinned != self.tabs[i - 1].pinned)
+            {
+                items = items.push(
+                    container(label(
+                        self.tr(if self.tabs[i].pinned {
+                            "  Fijadas"
+                        } else {
+                            "  Abiertas"
+                        }),
+                        muted,
+                        12,
+                    ))
+                    .padding([3, 0]),
+                );
+            }
             let selected = !settings && self.index == i;
             let expanded = !vertical || self.prefs.sidebar;
             let title = if !expanded {
@@ -236,8 +253,12 @@ impl App {
                 .width(Fill)
                 .padding([9, 8]),
             )
-            .interaction(iced::mouse::Interaction::Pointer)
-            .on_press(Switch(i))
+            .interaction(if self.drag_tab.is_some() {
+                iced::mouse::Interaction::Grabbing
+            } else {
+                iced::mouse::Interaction::Grab
+            })
+            .on_press(PressTab(i))
             .on_double_click(Rename(i))
             .on_right_press(Rename(i))
             .on_middle_press(CloseTab(i));
@@ -245,18 +266,30 @@ impl App {
             if expanded && !self.prefs.desktop.tab_close_left {
                 entry = entry.push(close())
             }
+            let target = self.drop_tab == Some(i);
             let entry = container(entry).style(move |_| {
                 container::background(if selected {
                     alpha(accent, 0.055)
                 } else {
                     Color::TRANSPARENT
                 })
-                .border(iced::border::rounded(7))
+                .border(
+                    iced::border::rounded(7)
+                        .width(if target { 1. } else { 0. })
+                        .color(accent),
+                )
             });
-            if vertical {
-                items = items.push(entry.width(Fill))
+            let entry = mouse_area(entry.width(if vertical {
+                Fill
             } else {
-                strip = strip.push(entry.width(171))
+                iced::Length::Fixed(171.)
+            }))
+            .on_enter(HoverTab(i))
+            .on_exit(LeaveTab(i));
+            if vertical {
+                items = items.push(entry)
+            } else {
+                strip = strip.push(entry)
             }
         }
         let top = container(
@@ -379,17 +412,15 @@ impl App {
         }
         let mut tabs = column![].spacing(9);
         if self.prefs.sidebar {
-            tabs = tabs
-                .push(
-                    row![
-                        label(self.tr("  Sesiones"), muted, 12),
-                        space().width(Fill),
-                        control(icon!("plus"), "", fg, New),
-                        control(icon!("panel-left-close"), "", muted, Sidebar)
-                    ]
-                    .align_y(Center),
-                )
-                .push(label(self.tr("  Abiertas"), muted, 12))
+            tabs = tabs.push(
+                row![
+                    label(self.tr("  Sesiones"), muted, 12),
+                    space().width(Fill),
+                    control(icon!("plus"), "", fg, New),
+                    control(icon!("panel-left-close"), "", muted, Sidebar)
+                ]
+                .align_y(Center),
+            )
         } else {
             tabs = tabs
                 .push(control(icon!("panel-left"), "", fg, Sidebar))

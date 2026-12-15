@@ -6,6 +6,7 @@ impl App {
             return message;
         }
         match message {
+            "  Fijadas" => "  Pinned",
             "  Abiertas" => "  Open",
             "  Espacios guardados" => "  Saved workspaces",
             "  Sesiones" => "  Sessions",
