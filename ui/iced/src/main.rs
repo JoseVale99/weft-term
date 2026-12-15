@@ -28,6 +28,7 @@ mod render;
 #[path = "../../shared/shell.rs"]
 mod shell;
 mod terminal;
+mod transfer;
 mod typography;
 mod view;
 mod workspace;
@@ -107,6 +108,9 @@ fn main() -> iced::Result {
                 }));
             }
             subs.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::FileDropped(path)) => {
+                    Some(Message::TransferDrop(path))
+                }
                 iced::Event::Window(window::Event::CloseRequested) => {
                     Some(Message::Window(Win::Exit))
                 }
@@ -217,7 +221,9 @@ enum Message {
     Section(usize),
     Language(&'static str),
     ImportToml,
-    Imported(Option<String>),
+    TransferEdit(iced::widget::text_editor::Action),
+    TransferAccept,
+    TransferDrop(PathBuf),
     ExportToml,
     ChatInput(iced::widget::text_editor::Action),
     Connection(usize, String),
@@ -291,6 +297,7 @@ struct App {
     panel: Option<Panel>,
     menu: Option<Panel>,
     pending_leave: Option<Box<Message>>,
+    transfer: Option<transfer::Transfer>,
     query: String,
     search: search::Search,
     space: String,
@@ -365,6 +372,7 @@ impl App {
             panel: None,
             menu: None,
             pending_leave: None,
+            transfer: None,
             query: String::new(),
             search: Default::default(),
             space: String::new(),
@@ -592,6 +600,9 @@ impl App {
     }
     fn update(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
+        if let Some(task) = self.update_transfer(&msg) {
+            return task;
+        }
         if matches!(
             msg,
             Focused(false) | Rename(_) | CloseTab(_) | New | Switch(_)
@@ -1285,27 +1296,9 @@ impl App {
                 self.notice.clear();
             }
             Language(s) => self.prefs.english = s == "English",
-            ImportToml => return iced::clipboard::read().map(Imported),
-            Imported(Some(data)) if self.panel == Some(Panel::Settings) => {
-                match workspace::import(&data, &self.themes) {
-                    Ok(mut p) => {
-                        p.restore_session = self.prefs.restore_session;
-                        self.prefs = p;
-                        self.theme_data = self.palette().export();
-                        self.invalidate();
-                        self.notice = "TOML importado. Guarda para conservarlo.".into()
-                    }
-                    Err(e) => self.notice = e,
-                }
-            }
-            Imported(None) => self.notice = "Portapapeles vacío".into(),
-            ExportToml => match workspace::export(&self.prefs) {
-                Ok(data) => {
-                    self.notice = "TOML copiado al portapapeles".into();
-                    return iced::clipboard::write(data);
-                }
-                Err(e) => self.notice = e,
-            },
+            ImportToml => return self.start_transfer(true),
+            ExportToml => return self.start_transfer(false),
+            TransferDrop(_) | TransferEdit(_) | TransferAccept => {}
             SaveSettings => {
                 if self.custom_dirty
                     && let Some(custom) = self.themes.iter().find(|p| p.name == "user-custom")

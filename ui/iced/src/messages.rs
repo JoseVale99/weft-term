@@ -116,6 +116,17 @@ impl App {
                 "Search files, commands and terminal output."
             }
             "Los bloques requieren integración del shell." => "Blocks require shell integration.",
+            "Ajustes sin cambios" => "Settings unchanged",
+            "Importar apariencia" => "Import appearance",
+            "Exportar apariencia" => "Export appearance",
+            "Pega el TOML o arrastra un archivo de hasta 64 KiB." => {
+                "Paste TOML or drop a file up to 64 KiB."
+            }
+            "Solo se incluyen los ajustes de apariencia y atajos." => {
+                "Includes appearance and keyboard shortcuts only."
+            }
+            "Cargar vista previa" => "Load preview",
+            "Copiar TOML" => "Copy TOML",
             other => other,
         }
     }

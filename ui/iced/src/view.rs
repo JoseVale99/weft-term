@@ -186,6 +186,9 @@ impl App {
                 .push(self.action_menu(kind));
         }
         layers = layers.push(handles);
+        if let Some(t) = &self.transfer {
+            layers = layers.push(self.transfer_dialog(t));
+        }
         if self.pending_leave.is_some() {
             layers = layers.push(self.unsaved());
         }

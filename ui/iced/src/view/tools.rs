@@ -19,6 +19,76 @@ pub(super) fn field(
     }
 }
 impl App {
+    pub(super) fn transfer_dialog<'a>(&'a self, t: &'a crate::transfer::Transfer) -> El<'a> {
+        let p = self.palette();
+        let title = self.tr(if t.import {
+            "Importar apariencia"
+        } else {
+            "Exportar apariencia"
+        });
+        let hint = self.tr(if t.import {
+            "Pega el TOML o arrastra un archivo de hasta 64 KiB."
+        } else {
+            "Solo se incluyen los ajustes de apariencia y atajos."
+        });
+        let editor = text_editor(&t.content)
+            .font(Font::MONOSPACE)
+            .id("transfer")
+            .on_action(TransferEdit)
+            .size(13)
+            .height(186)
+            .padding(10)
+            .style(move |_, _| text_editor::Style {
+                background: p.base.into(),
+                border: iced::border::rounded(8).width(1).color(alpha(p.fg, 0.15)),
+                placeholder: p.muted,
+                value: p.fg,
+                selection: alpha(p.accent, 0.3),
+            });
+        let mut body =
+            column![label(title, p.fg, 18), label(hint, p.muted, 13), editor].spacing(12);
+        if !t.error.is_empty() {
+            body = body.push(label(shorten(&t.error, 140), p.ansi[1], 12));
+        }
+        let accept = button(label(
+            self.tr(if t.import {
+                "Cargar vista previa"
+            } else {
+                "Copiar TOML"
+            }),
+            p.base,
+            13,
+        ))
+        .padding([9, 14])
+        .style(move |_, _| button::Style {
+            background: Some(p.accent.into()),
+            border: iced::border::rounded(7),
+            ..Default::default()
+        })
+        .on_press(TransferAccept);
+        body = body.push(
+            row![
+                space().width(Fill),
+                button(label(self.tr("Cancelar"), p.fg, 13))
+                    .padding([9, 12])
+                    .style(style(p.accent, false))
+                    .on_press(Dismiss),
+                accept
+            ]
+            .spacing(9),
+        );
+        opaque(
+            container(
+                container(body)
+                    .width(556)
+                    .padding(22)
+                    .style(move |_| menus::popup_style(p)),
+            )
+            .center(Fill)
+            .style(paint(alpha(Color::BLACK, 0.48))),
+        )
+    }
+
     pub(super) fn unsaved(&self) -> El<'_> {
         let p = self.palette();
         let en = self.prefs.english;
