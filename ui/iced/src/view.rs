@@ -534,13 +534,21 @@ impl App {
             .push(control(icon!("folder"), "", muted, Open(Panel::Files)))
             .push(control(
                 icon!("folder-open"),
-                if compact { "" } else { "Cambios locales" },
+                if compact {
+                    ""
+                } else {
+                    self.tr("Cambios locales")
+                },
                 muted,
                 Open(Panel::Changes),
             ))
             .push(control(
                 icon!("panel-right"),
-                if compact { "" } else { "Panel derecho" },
+                if compact {
+                    ""
+                } else {
+                    self.tr("Panel derecho")
+                },
                 muted,
                 Open(Panel::History),
             ));
@@ -571,12 +579,22 @@ impl App {
             .align_y(Center)
             .spacing(6);
             if let Some(reason) = &s.error {
-                header = header.push(label(reason, accent, 11))
+                header = header.push(label(self.tr(reason), accent, 11))
+            } else if s.directory_fallback {
+                header = header.push(label(
+                    self.tr("Carpeta no disponible. Se abrió la carpeta de inicio."),
+                    accent,
+                    11,
+                ));
             } else if s.offset > 0 {
                 header = header.push(
-                    button(label(format!("Historial · {}  ↓", s.offset), accent, 11))
-                        .style(style(fg, false))
-                        .on_press(Scroll(id, -(s.offset as isize))),
+                    button(label(
+                        format!("{} · {}  ↓", self.tr("Historial"), s.offset),
+                        accent,
+                        11,
+                    ))
+                    .style(style(fg, false))
+                    .on_press(Scroll(id, -(s.offset as isize))),
                 )
             } else if active {
                 header = header.push(label(self.tr("●  En foco"), accent, 11))
@@ -1060,7 +1078,7 @@ impl App {
                         head,
                         line(fg),
                         self.search_panel(panel),
-                        label(&self.notice, accent, 12)
+                        label(self.tr(&self.notice), accent, 12)
                     ]
                     .spacing(10),
                 )

@@ -74,7 +74,7 @@ impl App {
         }
         let mut body = column![periods, filters].spacing(14);
         if let Some(error) = &self.chat.error {
-            body = body.push(label(error, p.accent, 13));
+            body = body.push(label(self.tr(error), p.accent, 13));
         }
         let mut budget = column![label(
             format!(

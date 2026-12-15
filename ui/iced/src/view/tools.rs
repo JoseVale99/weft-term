@@ -71,7 +71,7 @@ impl App {
             );
         }
         if !t.error.is_empty() {
-            body = body.push(label(shorten(&t.error, 140), p.ansi[1], 12));
+            body = body.push(label(shorten(self.tr(&t.error), 140), p.ansi[1], 12));
         }
         let accept = button(label(
             self.tr(if t.import {
@@ -158,7 +158,7 @@ impl App {
         ]
         .spacing(14);
         if !self.notice.is_empty() {
-            body = body.push(label(&self.notice, p.ansi[1], 13));
+            body = body.push(label(self.tr(&self.notice), p.ansi[1], 13));
         }
         let actions = row![
             button(label(self.tr("Descartar"), p.ansi[1], 13))

@@ -717,6 +717,31 @@ mod tests {
         assert!(list.len() > 10)
     }
     #[test]
+    fn missing_directory_does_not_prevent_restoring_the_other_panes() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = dir.path().to_string_lossy().to_string();
+        let layout = Layout::Split {
+            vertical: false,
+            ratio: 0.5,
+            a: Box::new(Layout::leaf(format!("{valid}/missing"))),
+            b: Box::new(Layout::Leaf {
+                directory: valid.clone(),
+                focus: false,
+            }),
+        };
+        let mut tab = Tab::new(1, &layout);
+        for (_, screen) in tab.panes.iter_mut() {
+            screen.resolve_directory();
+        }
+        assert!(tab.current().directory_fallback);
+        assert!(Path::new(&tab.current().directory).is_dir());
+        assert!(
+            tab.panes
+                .iter()
+                .any(|(_, s)| s.directory == valid && !s.directory_fallback)
+        );
+    }
+    #[test]
     fn restores_nested_splits_and_focus() {
         let mut t = Tab::new(1, &Layout::initial(false));
         t.active = *t.panes.iter().last().unwrap().0;

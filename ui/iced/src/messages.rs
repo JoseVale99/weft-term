@@ -130,7 +130,140 @@ impl App {
             "Copiar TOML" => "Copy TOML",
             "Seleccionando archivo…" => "Selecting file…",
             "Seleccionar archivo TOML" => "Select a TOML file",
+            "Panel derecho" => "Right panel",
+            "Historial" => "History",
+            "Guardar espacio de trabajo" => "Save workspace",
+            "Guarda las pestañas de este espacio, sus divisiones y directorios. Un nombre existente actualiza ese espacio." => {
+                "Save this workspace’s tabs, splits and directories. Using an existing name updates that workspace."
+            }
+            "Un nombre vacío recupera el título del shell." => {
+                "Leave the name blank to restore the shell title."
+            }
+            "Escribe un nombre para el espacio" => "Enter a workspace name",
+            "Se guardan directorios, pestañas y divisiones. Al abrir se crean shells nuevos." => {
+                "Directories, tabs and splits are saved. Opening a workspace starts new shells."
+            }
+            "Distribución no válida" => "Invalid workspace layout",
+            "Máximo 32 paneles guardados" => "Up to 32 panes can be saved",
+            "Terminal cerrada" => "Terminal closed",
+            "Terminal no disponible" => "Terminal unavailable",
+            "Consulta interrumpida" => "Request interrupted",
+            "Resultados parciales" => "Partial results",
+            "Búsqueda interrumpida" => "Search interrupted",
+            "Consultando Git…" => "Checking Git…",
+            "Ruta no válida" => "Invalid path",
+            "Vista previa" => "Preview",
+            "Archivo fuera del proyecto o no regular" => {
+                "File outside the project or not a regular file"
+            }
+            "Demasiados cambios para mostrar" => "Too many changes to display",
+            "Directorio modificado" => "Directory changed",
+            "El archivo cambió en disco. Se conserva el borrador." => {
+                "The file changed on disk. Your draft has been kept."
+            }
+            "El texto supera los límites del editor" => "Text exceeds the editor limits",
+            "Formato de líneas incompatible" => "Unsupported line endings",
+            "No se pudo consultar el repositorio Git" => "Could not read the Git repository",
+            "Solo lectura" => "Read only",
+            "Solo texto UTF-8 de hasta 64 KiB" => "Only UTF-8 text up to 64 KiB is supported",
+            "El archivo supera los 64 KiB" => "File exceeds 64 KiB",
+            "Se requiere un archivo de texto" => "Select a text file",
+            "TOML copiado al portapapeles" => "TOML copied to clipboard",
+            "TOML importado. Guarda para conservarlo." => {
+                "TOML imported. Save to keep these changes."
+            }
+            "TOML vacío o demasiado grande" => "Empty or oversized TOML",
+            "Tema no disponible" => "Theme unavailable",
+            "Ya existe un tema con ese nombre" => "A theme with this name already exists",
+            "El nombre debe tener entre 1 y 64 caracteres" => {
+                "The name must be between 1 and 64 characters"
+            }
+            "Identificador de tema no válido" => "Invalid theme ID",
+            "Reinicia Weft para cargar los temas nuevos" => "Restart Weft to load the new themes",
+            "Ese atajo ya está en uso" => "This shortcut is already in use",
+            "Abre una terminal para iniciar el chat" => "Open a terminal to start chatting",
+            "Probando…" => "Testing…",
+            "Proveedor guardado" => "Provider saved",
+            "Agente no disponible" => "Agent unavailable",
+            "Clave no válida" => "Invalid key",
+            "Claves no disponibles" => "Keys unavailable",
+            "Contexto no disponible" => "Context unavailable",
+            "Orden con caracteres de control o herramientas desactivadas" => {
+                "Command contains control characters or tools are disabled"
+            }
+            "Prueba interrumpida" => "Test interrupted",
+            "Termina el turno antes de cambiar de proveedor" => {
+                "Finish the current turn before changing providers"
+            }
+            "Configura el modelo en Ajustes → Proveedor de IA" => {
+                "Set a model in Settings → AI provider"
+            }
+            "Indica la URL del servidor compatible" => "Enter the compatible server URL",
+            "La URL debe ser una URL base sin credenciales, parámetros ni espacios" => {
+                "Use a base URL without credentials, parameters or spaces"
+            }
+            "Usa HTTPS para servidores remotos" => "Use HTTPS for remote servers",
+            "Servidor: revisa la URL del proveedor" => "Check the provider URL",
+            "Servidor: usa una URL base válida y HTTPS para conexiones remotas" => {
+                "Use a valid base URL and HTTPS for remote connections"
+            }
+            "Credencial: la clave contiene caracteres no válidos" => {
+                "The key contains invalid characters"
+            }
+            "Servidor: no se pudo conectar o la respuesta quedó incompleta" => {
+                "Connection failed or the server response was incomplete"
+            }
+            "Servidor: la lista de modelos supera el tamaño admitido" => {
+                "The model list exceeds the size limit"
+            }
+            "Servidor: la lista de modelos no es JSON válido" => {
+                "The model list is not valid JSON"
+            }
+            "Servidor: la respuesta no contiene una lista de modelos compatible" => {
+                "The response does not contain a compatible model list"
+            }
+            "Conexión correcta. El servidor lista el modelo configurado." => {
+                "Connected. The configured model is available."
+            }
+            "Modelo: el servidor respondió, pero no lista el modelo configurado" => {
+                "The server responded but did not list the configured model"
+            }
+            "No hay ningún mensaje que reintentar" => "No message to retry",
+            "No hay ninguna orden pendiente de aprobación" => "No command awaiting approval",
+            "Administrar espacios" => "Manage workspaces",
+            "Importar espacios de Weft 0.1.x" => "Import workspaces from Weft 0.1.x",
+            "Conserva los espacios existentes. Cierra la versión anterior antes de importar." => {
+                "Existing workspaces are preserved. Close the previous version before importing."
+            }
+            "Importando espacios…" => "Importing workspaces…",
+            "No hay espacios nuevos" => "No new workspaces",
+            "No se encontró el perfil anterior" => "Previous profile not found",
+            "Espacios importados" => "Workspaces imported",
+            "Cierra Weft 0.1.x antes de importar" => "Close Weft 0.1.x before importing",
+            "Sesión terminada" => "Session ended",
+            "Carpeta no disponible. Se abrió la carpeta de inicio." => {
+                "Directory unavailable. Opened the starting directory."
+            }
             other => other,
         }
     }
+}
+
+#[test]
+fn translated_notices_follow_language_without_changing_unknown_messages() {
+    let mut app = App::empty();
+    app.prefs.english = true;
+    for (message, expected) in [
+        ("Panel derecho", "Right panel"),
+        ("Administrar espacios", "Manage workspaces"),
+        ("Solo lectura", "Read only"),
+        ("TOML copiado al portapapeles", "TOML copied to clipboard"),
+        ("Terminal cerrada", "Terminal closed"),
+        ("Vista previa", "Preview"),
+        ("user/data.txt", "user/data.txt"),
+    ] {
+        assert_eq!(app.tr(message), expected);
+    }
+    app.prefs.english = false;
+    assert_eq!(app.tr("Vista previa"), "Vista previa");
 }

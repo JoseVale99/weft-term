@@ -345,7 +345,7 @@ impl App {
         let header = row![
             title,
             space().width(Fill),
-            label(&self.notice, accent, 12),
+            label(self.tr(&self.notice), accent, 12),
             save
         ]
         .spacing(12)

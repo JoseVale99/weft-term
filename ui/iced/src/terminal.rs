@@ -30,6 +30,7 @@ pub struct Screen {
     session: Option<Session>,
     pub input: Option<std::sync::Arc<SyncSender<Vec<u8>>>>,
     pub directory: String,
+    pub directory_fallback: bool,
     pub initial_focus: bool,
     pub selection: Option<(usize, usize)>,
     pub branch: String,
@@ -55,6 +56,7 @@ impl Screen {
             session: None,
             input: None,
             directory: String::new(),
+            directory_fallback: false,
             initial_focus: false,
             selection: None,
             frozen: None,
@@ -69,12 +71,23 @@ impl Screen {
             error: None,
         }
     }
+    pub fn resolve_directory(&mut self) {
+        let path = std::path::Path::new(&self.directory);
+        if !path.is_absolute() || !path.is_dir() {
+            self.directory_fallback = !self.directory.is_empty();
+            self.directory = std::env::current_dir()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
     pub fn start(
         &mut self,
         tab: u64,
         id: Pane,
         prefs: &crate::workspace::Preferences,
     ) -> Task<Message> {
+        self.resolve_directory();
         match self.spawn(tab, id, prefs) {
             Ok(task) => task,
             Err(e) => {
@@ -201,6 +214,7 @@ impl Screen {
         if bytes.is_empty() {
             return;
         }
+        self.directory_fallback = false;
         if let Some(tx) = &self.input
             && let Err(err) = tx.try_send(bytes)
         {

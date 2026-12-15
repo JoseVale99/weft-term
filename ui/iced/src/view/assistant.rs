@@ -135,10 +135,10 @@ impl App {
         }
         page = page.push(scrollable(conversation).height(Fill).anchor_bottom());
         if !self.notice.is_empty() {
-            page = page.push(label(&self.notice, accent, 12))
+            page = page.push(label(self.tr(&self.notice), accent, 12))
         }
         if let Some(error) = &chat.error {
-            page = page.push(label(error, p.ansi[1], 13));
+            page = page.push(label(self.tr(error), p.ansi[1], 13));
             if !chat.turns.is_empty() && !chat.busy {
                 page = page.push(control(
                     icon!("rotate-ccw"),
@@ -150,7 +150,7 @@ impl App {
         }
         if let Some((command, reason)) = &chat.pending {
             page = page
-                .push(label(reason, muted, 12))
+                .push(label(self.tr(reason), muted, 12))
                 .push(mono(command, fg))
                 .push(row![
                     control(icon!("x"), tr("Rechazar", "Reject"), fg, Decide(false)),
