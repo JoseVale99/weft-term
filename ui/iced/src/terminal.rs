@@ -18,7 +18,13 @@ struct LineMatches {
     query: String,
     rows: Vec<(usize, String)>,
 }
+struct FrozenView {
+    cells: Vec<weft_term::Cell>,
+    wraps: Vec<usize>,
+    cols: usize,
+}
 pub struct Screen {
+    frozen: Option<FrozenView>,
     matches: std::cell::RefCell<LineMatches>,
     pub term: Terminal,
     session: Option<Session>,
@@ -51,6 +57,7 @@ impl Screen {
             directory: String::new(),
             initial_focus: false,
             selection: None,
+            frozen: None,
             branch: String::new(),
             node: String::new(),
             shell: String::new(),
@@ -182,6 +189,7 @@ impl Screen {
             .get_or_init(|| crate::links::visible(&self.term.grid, self.offset))
     }
     pub fn end(&mut self, reason: String) {
+        self.clear_selection();
         self.input = None;
         self.session = None;
         self.error = Some(reason);
@@ -199,7 +207,47 @@ impl Screen {
             self.error = Some(err.to_string());
         }
     }
+    pub fn select(&mut self, a: usize, b: usize) {
+        if a == b {
+            self.clear_selection();
+        } else {
+            self.selection = Some((a, b));
+        }
+    }
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+        if self.frozen.take().is_some() {
+            self.links.take();
+            self.cache.clear();
+        }
+    }
+    pub fn frozen(&self) -> bool {
+        self.frozen.is_some()
+    }
+    pub fn visible_row(&self, y: usize) -> &[weft_term::Cell] {
+        if let Some(view) = &self.frozen {
+            &view.cells[y * view.cols..(y + 1) * view.cols]
+        } else {
+            self.term.grid.view_row(y, self.offset)
+        }
+    }
     pub fn feed(&mut self, data: &[u8]) {
+        // Snapshot only the visible cells, and only if output arrives during selection.
+        if self.selection.is_some() && self.frozen.is_none() {
+            let grid = &self.term.grid;
+            let mut cells = Vec::with_capacity(grid.cols() * grid.rows());
+            let mut wraps = Vec::with_capacity(grid.rows());
+            for y in 0..grid.rows() {
+                cells.extend_from_slice(grid.view_row(y, self.offset));
+                wraps.push(grid.view_row_wrap(y, self.offset));
+            }
+            self.links();
+            self.frozen = Some(FrozenView {
+                cells,
+                wraps,
+                cols: grid.cols(),
+            });
+        }
         let reply = self.term.feed(data);
         for event in self.term.take_events() {
             match event {
@@ -223,7 +271,6 @@ impl Screen {
                 _ => {}
             }
         }
-        self.selection = None;
         if self.term.grid.cursor().y < self.term.grid.rows() {
             let y = self.term.grid.cursor().y;
             for i in (y.saturating_sub(2)..=y).rev() {
@@ -241,8 +288,10 @@ impl Screen {
         self.write(reply);
         self.offset = self.offset.min(self.term.grid.history_len());
         self.matches.get_mut().query.clear();
-        self.links.take();
-        self.cache.clear();
+        if self.frozen.is_none() {
+            self.links.take();
+            self.cache.clear();
+        }
     }
     pub fn resize(&mut self, cols: usize, rows: usize) {
         if (cols, rows) == (self.term.grid.cols(), self.term.grid.rows()) {
@@ -254,7 +303,7 @@ impl Screen {
             self.error = Some(e.to_string());
             return;
         }
-        self.selection = None;
+        self.clear_selection();
         self.term.resize(cols, rows);
         self.offset = self.offset.min(self.term.grid.history_len());
         self.matches.get_mut().query.clear();
@@ -262,7 +311,7 @@ impl Screen {
         self.cache.clear();
     }
     pub fn scroll(&mut self, n: isize) {
-        self.selection = None;
+        self.clear_selection();
         self.offset = self
             .offset
             .saturating_add_signed(n)
@@ -307,7 +356,7 @@ impl Screen {
                 continue;
             }
             let mut line = String::new();
-            for (x, c) in g.view_row(y, self.offset).iter().enumerate() {
+            for (x, c) in self.visible_row(y).iter().enumerate() {
                 let i = row + x;
                 if i + if c.wide == weft_term::Wide::Leading {
                     2
@@ -321,7 +370,12 @@ impl Screen {
                     line.push(c.ch)
                 }
             }
-            if g.view_row_wrap(y, self.offset) == 0 {
+            if self
+                .frozen
+                .as_ref()
+                .map_or_else(|| g.view_row_wrap(y, self.offset), |view| view.wraps[y])
+                == 0
+            {
                 result.push_str(line.trim_end());
                 result.push('\n')
             } else {
@@ -372,6 +426,24 @@ pub fn encode(key: Key<&str>, mods: Modifiers, text: Option<&str>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_output_preserves_only_the_selected_view_until_cleared() {
+        let mut s = Screen::new();
+        s.feed(b"first");
+        s.select(0, 5);
+        s.feed(b"\rnext!");
+        s.feed(b"\rlater");
+        assert_eq!(s.copy_text(), "first");
+        assert_eq!(s.visible_row(0)[0].ch, 'f');
+        assert_eq!(s.term.grid.view_line(0, 0), "later");
+        s.scroll(0);
+        assert!(s.frozen.is_none());
+        assert_eq!(s.visible_row(0)[0].ch, 'l');
+        s.select(1, 1);
+        s.feed(b"!");
+        assert!(s.frozen.is_none());
+    }
+
     #[test]
     fn real_vt_history_and_resize() {
         let mut s = Screen::new();

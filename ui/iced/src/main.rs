@@ -774,7 +774,7 @@ impl App {
             }
             Select(id, a, b) => {
                 if let Some(s) = self.active().panes.get_mut(id) {
-                    s.selection = Some((a, b));
+                    s.select(a, b);
                     self.active().active = id;
                     self.blink = true;
                     self.blinks_left = 6;
@@ -860,6 +860,7 @@ impl App {
             }
             Paste(tab, id, Some(value)) => {
                 if let Some(s) = self.screen(tab, id) {
+                    s.clear_selection();
                     s.prompt_ready = false;
                     let clean = value
                         .replace('\x1b', "")
@@ -935,6 +936,7 @@ impl App {
                 let bytes = format!("{}\r", choice.command).into_bytes();
                 let id = t.active;
                 if let Some(s) = self.active().panes.get_mut(id) {
+                    s.clear_selection();
                     s.prompt_ready = false;
                     s.write(bytes)
                 }
@@ -1459,11 +1461,11 @@ impl App {
                 if !bytes.is_empty()
                     && let Some(s) = self.active().panes.get_mut(id)
                 {
-                    s.selection = None;
                     if s.offset != 0 {
                         s.offset = 0;
                         s.cache.clear()
                     }
+                    s.clear_selection();
                     s.prompt_ready = false;
                     s.write(bytes)
                 }
