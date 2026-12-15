@@ -679,9 +679,24 @@ impl App {
         .spacing(6)
         .min_size(124.);
         let count = self.tab().panes.len();
+        let mut footer_items =
+            row![label(format!("Terminal  ·  {}", p.label), muted, 12)].spacing(12);
+        if self.width > 1050. && self.panel.is_none() && !current.links().is_empty() {
+            let key = if std::env::consts::OS == "macos" {
+                "⌘"
+            } else {
+                "Ctrl"
+            };
+            let hint = if self.prefs.english {
+                "click to open link"
+            } else {
+                "clic para abrir enlace"
+            };
+            footer_items = footer_items.push(label(format!("{key} + {hint}"), accent, 12));
+        }
         let footer = container(
             row![
-                label(format!("Terminal  ·  {}", p.label), muted, 12),
+                footer_items,
                 space().width(Fill),
                 label(
                     format!(

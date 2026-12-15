@@ -27,6 +27,7 @@ pub struct Screen {
     pub prompt_epoch: u64,
     pub offset: usize,
     pub cache: canvas::Cache,
+    links: std::cell::OnceCell<Vec<crate::links::Link>>,
     pub error: Option<String>,
 }
 
@@ -46,6 +47,7 @@ impl Screen {
             prompt_epoch: 0,
             offset: 0,
             cache: canvas::Cache::default(),
+            links: Default::default(),
             error: None,
         }
     }
@@ -142,10 +144,15 @@ impl Screen {
         self.session = Some(session);
         Ok(Task::stream(output))
     }
+    pub fn links(&self) -> &[crate::links::Link] {
+        self.links
+            .get_or_init(|| crate::links::visible(&self.term.grid, self.offset))
+    }
     pub fn end(&mut self, reason: String) {
         self.input = None;
         self.session = None;
         self.error = Some(reason);
+        self.links.take();
         self.cache.clear();
     }
     pub fn write(&mut self, bytes: Vec<u8>) {
@@ -199,6 +206,7 @@ impl Screen {
         }
         self.write(reply);
         self.offset = self.offset.min(self.term.grid.history_len());
+        self.links.take();
         self.cache.clear();
     }
     pub fn resize(&mut self, cols: usize, rows: usize) {
@@ -214,6 +222,7 @@ impl Screen {
         self.selection = None;
         self.term.resize(cols, rows);
         self.offset = self.offset.min(self.term.grid.history_len());
+        self.links.take();
         self.cache.clear();
     }
     pub fn scroll(&mut self, n: isize) {
@@ -222,6 +231,7 @@ impl Screen {
             .offset
             .saturating_add_signed(n)
             .min(self.term.grid.history_len());
+        self.links.take();
         self.cache.clear();
     }
 }

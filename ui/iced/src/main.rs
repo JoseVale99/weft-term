@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod chat;
+mod links;
 mod messages;
 mod shortcuts;
 struct SettingsPath(std::path::PathBuf);
@@ -147,6 +148,7 @@ enum OptionKey {
 }
 #[derive(Debug, Clone)]
 enum Message {
+    OpenUrl(url::Url),
     Output(u64, Pane, Vec<u8>),
     Ended(u64, Pane, String),
     Focus(Pane),
@@ -616,6 +618,13 @@ impl App {
                 if let Err(e) = result {
                     eprintln!("Capture: {e}")
                 }
+            }
+            OpenUrl(url) => {
+                std::thread::spawn(move || {
+                    if let Err(e) = links::open(&url) {
+                        eprintln!("Browser: {e}")
+                    }
+                });
             }
             Output(tab, id, bytes) => {
                 if let Some(s) = self.screen(tab, id) {

@@ -9,7 +9,7 @@ use iced::{
 use weft_term::{Color as Ink, Wide};
 
 use crate::workspace::{Palette, Preferences};
-fn metrics(p: &Preferences) -> (f32, f32, f32) {
+pub(crate) fn metrics(p: &Preferences) -> (f32, f32, f32) {
     let (padding, scale) = match p.density {
         0 => (8., 1.25),
         2 => (16., 1.7),
@@ -49,17 +49,61 @@ pub struct Surface<'a> {
     pub prefs: &'a Preferences,
     pub blink: bool,
 }
+#[derive(Default)]
+pub struct Pointer {
+    start: Option<usize>,
+    command: bool,
+}
+impl Surface<'_> {
+    fn link(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<&crate::links::Link> {
+        let pos = cursor.position_in(bounds)?;
+        let (width, height, padding) = metrics(self.prefs);
+        if pos.x < padding || pos.y < padding {
+            return None;
+        }
+        let x = ((pos.x - padding) / width) as usize;
+        let y = ((pos.y - padding) / height) as usize;
+        let cols = self.screen.term.grid.cols();
+        if x >= cols {
+            return None;
+        }
+        self.screen
+            .links()
+            .iter()
+            .find(|l| l.cells.contains(&(y * cols + x)))
+    }
+}
 impl canvas::Program<Message> for Surface<'_> {
-    type State = Option<usize>;
+    type State = Pointer;
+    fn mouse_interaction(
+        &self,
+        state: &Self::State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if state.command && self.link(bounds, cursor).is_some() {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
+        }
+    }
     fn update(
         &self,
-        drag: &mut Self::State,
+        state: &mut Self::State,
         event: &iced::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         let grid = &self.screen.term.grid;
         let (width, height, padding) = metrics(self.prefs);
+        match event {
+            iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+                state.command = m.command() && !m.alt() && !m.shift()
+            }
+            iced::Event::Window(iced::window::Event::Unfocused) => *state = Pointer::default(),
+            _ => {}
+        }
+        let drag = &mut state.start;
         let (cols, rows) = dimensions(bounds.size(), self.prefs);
         if let iced::Event::Mouse(event) = event {
             if let Some(pos) = cursor.position_from(bounds.position()) {
@@ -68,6 +112,15 @@ impl canvas::Program<Message> for Surface<'_> {
                 let cell = y * grid.cols() + x;
                 let inside = cursor.is_over(bounds);
                 let mode = self.screen.term.mouse();
+                if state.command
+                    && matches!(event, mouse::Event::ButtonPressed(mouse::Button::Left))
+                    && let Some(link) = self.link(bounds, cursor)
+                {
+                    *drag = None;
+                    return Some(
+                        canvas::Action::publish(Message::OpenUrl(link.url.clone())).and_capture(),
+                    );
+                }
                 if mode.active() && inside {
                     let (code, release) = match event {
                         mouse::Event::ButtonPressed(mouse::Button::Left) => {
@@ -241,6 +294,20 @@ impl canvas::Program<Message> for Surface<'_> {
                         }
                     }
                     x = end;
+                }
+            }
+            for link in self.screen.links() {
+                for y in link.cells.start / grid.cols()..=(link.cells.end - 1) / grid.cols() {
+                    let start = link.cells.start.saturating_sub(y * grid.cols());
+                    let end = (link.cells.end - y * grid.cols()).min(grid.cols());
+                    frame.fill_rectangle(
+                        Point::new(
+                            padding + start as f32 * width,
+                            padding + (y + 1) as f32 * height - 2.,
+                        ),
+                        Size::new((end - start) as f32 * width, 1.),
+                        p.accent,
+                    );
                 }
             }
         })];
