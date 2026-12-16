@@ -36,6 +36,8 @@ jobs:
           cargo clippy --release --locked --all-targets -- -D warnings
           cargo test --release --locked
           cargo build --release --locked
+      - name: Check launcher graphics overrides
+        run: bash scripts/test-native-launcher.sh
       - name: Package portable Linux desktop
         run: bash scripts/package-native.sh
       - name: Exercise the packaged launcher with three PTYs

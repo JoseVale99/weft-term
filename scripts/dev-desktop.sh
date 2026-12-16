@@ -45,7 +45,7 @@ cat > "$entry" <<EOF
 Type=Application
 Name=Weft (dev)
 Comment=Weft terminal - development build
-Exec=env WGPU_POWER_PREF=low "$exec_bin"
+Exec="$exec_bin"
 Terminal=false
 Categories=System;TerminalEmulator;
 Icon=$icon

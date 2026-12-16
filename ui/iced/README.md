@@ -11,16 +11,17 @@ Desde la raíz del repositorio se puede compilar y abrir con estos comandos.
 
 ```sh
 cargo build --release --locked --manifest-path ui/iced/Cargo.toml
-WGPU_POWER_PREF=low ./ui/iced/target/release/weft-iced
+./ui/iced/target/release/weft-iced
 ```
 
 En sesiones X11 se requiere la biblioteca de teclado XKB para X11
 (`libxkbcommon-x11-0` en Debian y Ubuntu, `libxkbcommon-x11` en Fedora).
 
 En el paquete portátil para Linux, ejecutar `./weft-iced` desde el directorio
-extraído. Conserva el lanzador y el binario juntos. El lanzador solicita
-la GPU de bajo consumo cuando está disponible. Para preferir la GPU
-de alto rendimiento se puede ejecutar `WGPU_POWER_PREF=high ./weft-iced`.
+extraído. Conserva el lanzador y el binario juntos. WGPU elige el adaptador por defecto.
+Puedes indicar una preferencia con `WGPU_POWER_PREF=low ./weft-iced` o
+`WGPU_POWER_PREF=high ./weft-iced`. Si aparece un error de superficie gráfica,
+vuelve a probar sin forzar la selección de GPU.
 La selección real depende de los controladores disponibles.
 En equipos con OpenGL compatible se puede probar `./weft-iced --opengl`.
 Para deshacer el cambio, abrir de nuevo sin esa opción. La prueba en Fedora
@@ -96,6 +97,8 @@ hasta 500 entradas por directorio. El editor conserva varios borradores en memor
 y archivos de texto UTF-8 de hasta 64 KiB. Guardar comprueba si cambió el
 contenido en disco y reemplaza el archivo mediante un temporal. Conserva
 permisos básicos. Evitar archivos con enlaces físicos o metadatos especiales.
+El botón Panel derecho abre Archivos la primera vez. Después recuerda la
+última herramienta usada entre Archivos, Bloques y Buscar.
 Arrastra el separador para cambiar el ancho del explorador. Volver conserva
 los borradores sin guardar y permite abrir otro archivo. El punto junto al
 nombre identifica los cambios pendientes. Descartar los elimina.
@@ -166,7 +169,7 @@ cargo fmt --check
 cargo clippy --release --locked --all-targets -- -D warnings
 cargo test --release --locked
 cargo build --release --locked
-WGPU_POWER_PREF=low python3 measure.py
+python3 measure.py
 ```
 
 La medición requiere un escritorio Linux y usa un perfil temporal con tres
