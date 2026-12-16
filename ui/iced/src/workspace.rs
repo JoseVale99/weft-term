@@ -68,23 +68,18 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            desktop: weft_config::Desktop {
-                vertical_tabs: true,
-                prompt_user: true,
-                prompt_node: true,
-                ..Default::default()
-            },
+            desktop: weft_config::Desktop::default(),
             theme: "weft-dark".into(),
             english: false,
             opacity: 1.,
-            font: 14,
+            font: 15,
             family: "Monospace".into(),
             density: 1,
-            advance: 8.4,
-            sidebar: true,
+            advance: 9.,
+            sidebar: false,
             restore_session: false,
             cursor: 0,
-            context: true,
+            context: false,
         }
     }
 }
@@ -581,6 +576,7 @@ pub fn names() -> Vec<String> {
 fn from_config(c: weft_config::Config) -> Preferences {
     let mut prefs = Preferences {
         english: c.desktop.language == weft_config::DesktopLanguage::En,
+        sidebar: c.desktop.vertical_tabs,
         desktop: c.desktop.clone(),
         ..Default::default()
     };
@@ -783,4 +779,18 @@ mod tests {
         assert_eq!(next.panes.len(), 3);
         assert_eq!(serde_json::to_string(&next.layout()).unwrap(), saved);
     }
+}
+
+#[test]
+fn fresh_desktop_matches_svelte_layout() {
+    let prefs = Preferences::default();
+    assert!(!prefs.desktop.vertical_tabs && !prefs.sidebar);
+    assert_eq!(
+        prefs.font,
+        weft_config::Config::default().terminal.font_size
+    );
+    assert_eq!(
+        crate::chrome::Geometry::default().settings().size,
+        iced::Size::new(1440., 900.)
+    );
 }

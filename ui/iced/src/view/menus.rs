@@ -82,6 +82,13 @@ impl App {
                     true,
                 ))
                 .push(entry("Administrar espacios", String::new(), Manage, true))
+                .push(entry("Archivos", String::new(), Open(Panel::Files), true))
+                .push(entry(
+                    "Estado de Git",
+                    String::new(),
+                    Open(Panel::Changes),
+                    true,
+                ))
                 .push(line(p.fg))
                 .push(entry(
                     "Renombrar sesión",

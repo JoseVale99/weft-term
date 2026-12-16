@@ -94,6 +94,7 @@ fn main() -> iced::Result {
             && app.panel.is_none()
             && s.error.is_none()
             && s.offset == 0
+            && s.selection.is_none()
             && s.term.grid.cursor_visible
         {
             subs.push(
@@ -1525,7 +1526,12 @@ impl App {
                     Directory => d.prompt_hide_directory = !value,
                     Git => d.prompt_hide_git = !value,
                     Icons => d.listing_icons = value,
-                    Vertical => d.vertical_tabs = value,
+                    Vertical => {
+                        d.vertical_tabs = value;
+                        if value {
+                            self.prefs.sidebar = true;
+                        }
+                    }
                     CloseLeft => d.tab_close_left = value,
                     Explorer => d.show_explorer = value,
                     RestoreSession => self.prefs.restore_session = value,
@@ -2320,4 +2326,19 @@ fn quick_settings_persist_individually_without_saving_other_drafts() {
     app.save_quick_setting(dir.path(), QuickSetting::Language);
     assert_ne!(app.saved.english, app.prefs.english);
     assert!(!app.notice.is_empty());
+}
+
+#[test]
+fn vertical_tabs_preview_expands_sessions_and_discard_restores_sidebar() {
+    use Message::*;
+    let mut app = App::empty();
+    app.prefs.sidebar = false;
+    app.prefs.desktop.vertical_tabs = false;
+    app.saved = app.prefs.clone();
+    let _ = app.update(Open(Panel::Settings));
+    let _ = app.update(OptionChanged(OptionKey::Vertical, true));
+    assert!(app.prefs.sidebar && app.prefs.desktop.vertical_tabs);
+    let _ = app.update(Open(Panel::Usage));
+    let _ = app.update(ResolveLeave(false));
+    assert!(!app.prefs.sidebar && !app.prefs.desktop.vertical_tabs);
 }
