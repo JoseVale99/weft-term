@@ -1,7 +1,7 @@
 use crate::Message;
 use iced::{
     Task,
-    futures::{SinkExt, channel::mpsc},
+    futures::{SinkExt, Stream, StreamExt, channel::mpsc, stream},
     keyboard::{Key, Modifiers, key::Named},
     widget::{canvas, pane_grid::Pane},
 };
@@ -13,6 +13,30 @@ use std::{
 };
 use weft_term::{Session, Terminal};
 
+type PtyData = Result<Vec<u8>, String>;
+
+// Drain already queued reads only. Never delay an interactive keystroke for a batch.
+fn batches(rx: mpsc::Receiver<PtyData>) -> impl Stream<Item = PtyData> {
+    stream::unfold((rx, None), |(mut rx, mut pending)| async move {
+        let mut item = match pending.take() {
+            Some(e) => Err(e),
+            None => rx.next().await?,
+        };
+        if let Ok(bytes) = &mut item {
+            for _ in 1..4 {
+                match rx.try_recv() {
+                    Ok(Ok(chunk)) => bytes.extend_from_slice(&chunk),
+                    Ok(Err(e)) => {
+                        pending = Some(e);
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        Some((item, (rx, pending)))
+    })
+}
 #[derive(Default)]
 struct LineMatches {
     query: String,
@@ -171,8 +195,7 @@ impl Screen {
             .spawn(move || {
                 for bytes in rx {
                     if let Err(e) = writer.write_all(&bytes) {
-                        let _ =
-                            block_on(errors.send(Message::Ended(tab, id, epoch, e.to_string())));
+                        let _ = block_on(errors.send(Err(e.to_string())));
                         break;
                     }
                 }
@@ -185,9 +208,7 @@ impl Screen {
                     match reader.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            if block_on(tx.send(Message::Output(tab, id, epoch, buf[..n].to_vec())))
-                                .is_err()
-                            {
+                            if block_on(tx.send(Ok(buf[..n].to_vec()))).is_err() {
                                 return;
                             }
                         }
@@ -195,13 +216,15 @@ impl Screen {
                         Err(_) => break,
                     }
                 }
-                let _ =
-                    block_on(tx.send(Message::Ended(tab, id, epoch, "Sesión terminada".into())));
+                let _ = block_on(tx.send(Err("Sesión terminada".into())));
             })?;
         self.input = Some(std::sync::Arc::new(input));
         self.session = Some(session);
         self.started_with = Some(prefs.into());
-        Ok(Task::stream(output))
+        Ok(Task::stream(batches(output).map(move |item| match item {
+            Ok(bytes) => Message::Output(tab, id, epoch, bytes),
+            Err(e) => Message::Ended(tab, id, epoch, e),
+        })))
     }
     // Repainting the panel or expanding a block should not rescan scrollback.
     pub fn matching_lines(&self, needle: &str) -> std::cell::Ref<'_, [(usize, String)]> {
@@ -313,7 +336,10 @@ impl Screen {
                 _ => {}
             }
         }
-        if self.term.grid.cursor().y < self.term.grid.rows() {
+        if self.prompt_ready
+            && !self.term.grid.alt_active()
+            && self.term.grid.cursor().y < self.term.grid.rows()
+        {
             let y = self.term.grid.cursor().y;
             for i in (y.saturating_sub(2)..=y).rev() {
                 let line = self.term.grid.view_line(i, 0);
@@ -495,6 +521,27 @@ mod tests {
         assert_eq!(s.term.grid.view_line(0, s.offset), "one");
         s.scroll(-100);
         assert_eq!(s.term.grid.view_line(1, s.offset), "three");
+    }
+    #[test]
+    fn coalesces_ready_chunks_but_never_waits_or_loses_the_exit() {
+        let (mut tx, rx) = mpsc::channel(8);
+        tx.try_send(Ok(b"first".to_vec())).unwrap();
+        tx.try_send(Ok(b"second".to_vec())).unwrap();
+        tx.try_send(Err("exit".into())).unwrap();
+        let mut stream = Box::pin(batches(rx));
+        assert_eq!(block_on(stream.next()), Some(Ok(b"firstsecond".to_vec())));
+        assert_eq!(block_on(stream.next()), Some(Err("exit".into())));
+        tx.try_send(Ok(b"one".to_vec())).unwrap();
+        assert_eq!(block_on(stream.next()), Some(Ok(b"one".to_vec())));
+    }
+    #[test]
+    fn a_command_cannot_change_the_node_prompt_badge() {
+        let mut screen = Screen::new();
+        screen.feed(b"\x1b]133;A\x07Node v22.");
+        screen.feed(b"1.0\r\n> ");
+        assert_eq!(screen.node, "v22.1.0");
+        screen.feed(b"\x1b]133;C\x07Node v11.0.0\r\n");
+        assert_eq!(screen.node, "v22.1.0");
     }
     #[test]
     fn session_metadata_is_isolated() {
