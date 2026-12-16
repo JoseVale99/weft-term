@@ -70,6 +70,11 @@ Usarla solo en sesiones sin datos privados.
 | Abrir el asistente | Ctrl Mayús A |
 | Ocultar el panel derecho | Esc |
 
+Sin preferencias previas, Weft abre una ventana de 1440 × 900 con pestañas
+horizontales, barra lateral contraída y texto de 15 px. Para ver las sesiones,
+pulsa el botón de la barra lateral. Al activar las pestañas verticales en
+Apariencia, la lista de sesiones se expande automáticamente.
+
 Las preferencias iniciales proceden de `WEFT_CONFIG` o de `config.toml` en
 el directorio de datos de Weft. Ajustes permite guardar tema, tipografía,
 tamaño, cursor, densidad y opacidad. La versión nativa guarda sus preferencias
@@ -117,10 +122,14 @@ esos paneles. Puedes cancelar para seguir trabajando sin interrumpirlos.
 El clic derecho sobre la terminal abre Copiar y Pegar. Si un programa captura
 el ratón, mantén Mayús para seleccionar texto o desplazarte por el historial.
 La selección conserva las filas visibles mientras llegan datos nuevos.
+El aviso inferior muestra el atajo configurado para copiar. Si estás leyendo
+el historial, pulsa el contador de líneas para volver a la salida actual.
 Pulsa Esc para volver a ver la salida actual.
 El cursor deja de parpadear después de seis intervalos sin interacción.
 
-La cabecera muestra la rama y si hay cambios locales. Se actualiza al
+Pulsa la ruta de la cabecera para abrir Archivos. El menú de tres puntos
+también ofrece Archivos y Estado de Git.
+En un repositorio, la cabecera muestra la rama y si hay cambios locales. Se actualiza al
 cambiar de panel o directorio, al volver el prompt integrado, al guardar un
 archivo y al recuperar el foco. Los cambios externos pueden tardar hasta la
 siguiente interacción en aparecer. Pulsa el estado de Git para consultar

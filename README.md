@@ -7,7 +7,7 @@
 <p align="center">
   A modern, Rust-powered terminal workspace.
   <br>
-  Built with Rust, Iced, and WGPU. No Electron.
+  Built with Rust, Iced, and WGPU.
 </p>
 
 <p align="center">
@@ -34,12 +34,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft desktop workspace">
+  <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft 0.1.5 desktop workspace">
+  <br>
+  <sub>Stable desktop · v0.1.5</sub>
 </p>
 
 Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brings terminal sessions, project files, structured command history, and an optional AI assistant into a single desktop application.
 
-The terminal engine, PTY sessions, persistence, and agent tools are powered by Rust. This branch runs the native Iced desktop. See the [native guide](ui/iced/README.md) for supported features, keyboard shortcuts and differences from the stable release.
+This branch builds the native desktop with [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
+
+The features below describe the current source tree. The [published native preview](https://github.com/JoseVale99/weft-term/releases/tag/native-0.2.0-alpha.3) predates the new prompt menus, session restoration, and editor updates.
 
 ---
 
@@ -50,12 +54,12 @@ The terminal engine, PTY sessions, persistence, and agent tools are powered by R
     <td width="50%" valign="top">
       <h3>Terminal</h3>
       <ul>
-        <li>Multiple terminal tabs and resizable split panes</li>
-        <li>Persistent workspaces</li>
-        <li>Native shell sessions powered by Rust</li>
-        <li>Mouse selection, copy, and paste</li>
-        <li>Clickable URLs with Ctrl/Cmd-click</li>
-        <li>Working directory inheritance when splitting panes</li>
+        <li>Rename, close, and reopen terminal tabs</li>
+        <li>Split panes horizontally or vertically</li>
+        <li>Resize panes by dragging their dividers</li>
+        <li>Start new panes in the current working directory</li>
+        <li>Switch directories, Git branches, and Node.js versions from the prompt</li>
+        <li>Select, copy, and paste terminal text</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -64,8 +68,8 @@ The terminal engine, PTY sessions, persistence, and agent tools are powered by R
         <li>Structured command history</li>
         <li>Exit codes and execution duration</li>
         <li>Working directory tracking</li>
-        <li>Search through previous commands</li>
-        <li>Copy individual command outputs</li>
+        <li>Search terminal output and scrollback</li>
+        <li>Copy commands from the block history</li>
         <li>Shell integration for Bash, Zsh, and Fish</li>
       </ul>
     </td>
@@ -74,18 +78,18 @@ The terminal engine, PTY sessions, persistence, and agent tools are powered by R
     <td width="50%" valign="top">
       <h3>Workspace</h3>
       <ul>
-        <li>Integrated file explorer</li>
-        <li>Built-in text editor</li>
-        <li>Browse files alongside terminal sessions</li>
+        <li>Resizable file explorer with project search</li>
+        <li>Built-in UTF-8 editor with multiple drafts</li>
+        <li>Named workspaces and optional session restoration</li>
         <li>Horizontal and vertical tab layouts</li>
         <li>Configurable keyboard shortcuts</li>
-        <li>Command palette accessible with <code>F1</code></li>
+        <li>Local Git changes alongside the terminal</li>
       </ul>
     </td>
     <td width="50%" valign="top">
       <h3>AI Assistant</h3>
       <ul>
-        <li>Optional AI integration</li>
+        <li>Dedicated chat view with multiline input</li>
         <li>OpenAI-compatible providers</li>
         <li>Command approval before execution</li>
         <li>Integrated agent tools</li>
@@ -98,23 +102,23 @@ The terminal engine, PTY sessions, persistence, and agent tools are powered by R
     <td width="50%" valign="top">
       <h3>Customization</h3>
       <ul>
-        <li>Light, dark, and custom themes</li>
+        <li>Searchable theme gallery and RGB palette editor</li>
         <li>Configurable fonts and cursors</li>
         <li>Custom shell prompts</li>
         <li>File and folder icons in shell listings</li>
-        <li>Configurable tab controls</li>
-        <li>Desktop-aware window controls</li>
+        <li>Tab orientation and close button placement</li>
+        <li>Theme-aware buttons, selectors, and sliders</li>
       </ul>
     </td>
     <td width="50%" valign="top">
       <h3>Desktop Experience</h3>
       <ul>
-        <li>Linux, macOS, and Windows support</li>
+        <li>Linux, Intel macOS, and Windows builds</li>
         <li>Rust-powered terminal engine</li>
         <li>Native Iced widgets and WGPU</li>
-        <li>No bundled Chromium runtime</li>
-        <li>Separate development and production profiles</li>
-        <li>Native desktop installation packages</li>
+        <li>Window resizing from edges and corners</li>
+        <li>Separate native workspace profile</li>
+        <li>Portable desktop archives</li>
       </ul>
     </td>
   </tr>
@@ -145,11 +149,31 @@ The screenshots below show the stable 0.1.5 design reference.
 
 ## Download & Install
 
-The native preview is built by [CI](https://github.com/JoseVale99/weft-term/actions/workflows/ci.yml?query=branch%3Acodex%2Fnative-desktop).
-On Linux, extract the archive and run `./weft-iced`. Try `./weft-iced --opengl` for compatible GPUs.
-The preview uses a separate workspace profile. See the [native guide](ui/iced/README.md) before switching.
+Choose the [stable release](https://github.com/JoseVale99/weft-term/releases/latest) for the previous desktop or the [native preview](https://github.com/JoseVale99/weft-term/releases/tag/native-0.2.0-alpha.3) to try Iced. The native preview keeps its own session data and can run alongside the stable desktop.
 
-The [stable packages](https://github.com/JoseVale99/weft-term/releases/latest) still contain the previous desktop.
+### Linux
+
+Extract the Linux x86-64 archive and keep `weft-iced` and `weft-iced-bin` together. Run the launcher from the extracted directory.
+
+```bash
+./weft-iced
+```
+
+The launcher prefers a low-power GPU when available. Use `./weft-iced --opengl` to try OpenGL on compatible hardware.
+
+### macOS
+
+Extract the experimental macOS x86-64 archive on an Intel Mac and run `./weft-iced` from the extracted directory.
+
+### Windows
+
+Extract the experimental Windows x86-64 ZIP archive and run `weft-iced.exe`.
+
+### Integrity Verification
+
+Download `SHA256SUMS` from the same release as your archive. Compare the matching entry with the SHA-256 digest from `sha256sum` on Linux, `shasum -a 256` on macOS, or `Get-FileHash` in PowerShell.
+
+---
 
 ## Terminal Integration
 
@@ -157,60 +181,93 @@ Weft extends traditional terminal sessions with structured command blocks, custo
 
 ### Command Blocks
 
-With shell integration enabled, each executed command includes:
-
-- Command output
-- Working directory
-- Exit code
-- Execution duration
-
-Command history can be searched and individual outputs can be copied directly from the workspace.
+With Bash, Zsh, or Fish integration enabled, Weft groups commands with their output, working directory, exit code, and duration. Open **Blocks** to copy a command or press `Ctrl+Shift+F` to search terminal output and scrollback.
 
 ### Shell Customization
 
-Navigate to **Settings > Appearance > Terminal customization** to configure:
+Open **Settings > Appearance > Customize terminal** to choose which details appear in the prompt. You can display the user, host, directory, Git branch, Node.js version, and time.
 
-- System or Weft shell prompt
-- Prompt information and input symbol
-- File and directory icons
-- Interactive directory listings with `ls`, `ls -la`, and `ll`
-
-Prompt customization supports Bash, Zsh, Fish, and PowerShell.
-
-On Windows, Weft uses PowerShell for these features when no explicit shell is configured.
+At an empty prompt, select a control in the focused pane to search for a directory, switch local branches with `git switch`, or choose an installed Node.js version. The Node.js selector requires NVM. In Bash and Zsh, switching versions affects the selected shell and preserves the default alias.
 
 ### Workspace Layout
 
-Navigate to **Settings > Appearance > Tabs** to configure horizontal or vertical tabs and customize the position of tab controls.
+Weft starts with one terminal by default. Double-click a tab to rename it. Closing the last tab leaves the window open. Use **Settings > Appearance > Tabs** to choose horizontal or vertical tabs and position the close button.
 
-See the [User Guide](docs/USER_GUIDE.md) for additional configuration options.
+| Action | Default shortcut |
+| :--- | :--- |
+| Open a tab | `Ctrl+Shift+T` |
+| Reopen the last closed tab | `Ctrl+Alt+Shift+T` |
+| Split right or down | `Ctrl+Shift+→` or `Ctrl+Shift+↓` |
+| Close the focused pane | `Ctrl+Alt+Shift+W` |
+| Close the entire tab | `Ctrl+Shift+W` |
+| Save a workspace | `Ctrl+Alt+Shift+S` |
+| Toggle the file explorer | `Ctrl+Alt+Shift+E` |
+
+Enable **Settings > Appearance > Panes > Restore tabs and panes at startup** to save up to 32 panes when the window closes. Weft restores tab names, working directories, splits, and focus. Each pane starts a fresh shell. Previous commands, running processes, and scrollback stay out of the saved layout.
+
+Drag the divider to resize the **File Explorer**. Open UTF-8 files up to 64 KiB, use **Back** to keep a draft in memory while browsing, and press `Ctrl+S` to save. The editor checks for changes on disk before replacing a file.
 
 ---
 
 ## AI Assistant
 
-Weft includes an optional AI assistant that integrates directly with the terminal workspace.
+Open **Assistant** from the sidebar or press `Ctrl+Shift+A` to chat in the main workspace. Choose **Configure provider** to connect an OpenAI-compatible model. Press `Enter` to send or `Shift+Enter` to add a line.
 
-Connect an OpenAI-compatible provider to use the assistant with your preferred model.
+Chat works without project tools. Enabling tools starts a new conversation and lets the provider request project files, Git status, recent commands, and terminal text. Proposed commands require your approval before they run in the original pane.
 
-Proposed commands require explicit user approval before execution. Token consumption and estimated costs are available within the application.
-
-The assistant is optional. Terminal sessions, file management, and workspace functionality remain available without an AI provider.
+Open **AI usage** to review token counts and estimated costs when pricing is available. All terminal and file features work without an AI provider.
 
 ---
 
 ## Building from Source
 
-Install Rust stable and the platform build tools. Linux dependencies are listed in
-[the native workflow](.github/workflows/native.yml).
+### Requirements
 
-```sh
+- Stable Rust and Cargo
+- Platform build tools and graphics drivers
+- On Linux, the system libraries listed in the [native workflow](.github/workflows/native.yml)
+
+The native desktop builds with Cargo. Node.js and npm are only needed for projects or benchmarks that use them.
+
+### Clone the Repository
+
+```bash
 git clone --branch codex/native-desktop https://github.com/JoseVale99/weft-term.git
 cd weft-term
+```
+
+### Desktop Development
+
+Run the native desktop from the repository root.
+
+```bash
 cargo run --release --locked --manifest-path ui/iced/Cargo.toml
 ```
 
-To produce the portable Linux archive, run `bash scripts/package-native.sh` after building.
+Append a launch option after `--` to choose a startup layout or open settings.
+
+| Option | Behavior |
+| :--- | :--- |
+| `--single` | Start one terminal and bypass session restoration |
+| `--three` | Open the three-pane layout used in performance tests |
+| `--settings` | Open the Appearance page |
+
+### Windows Development
+
+Run the same Cargo command in PowerShell. The release executable is `ui/iced/target/release/weft-iced.exe`.
+
+### Build Desktop Packages
+
+Build and package the portable Linux desktop from the repository root.
+
+```bash
+cargo build --release --locked --manifest-path ui/iced/Cargo.toml
+bash scripts/package-native.sh
+```
+
+The archive is written to `ui/iced/target/`. The [release workflow](.github/workflows/release.yml) packages the Linux, macOS, and Windows builds after validation.
+
+---
 
 ## Command-Line Interface
 
@@ -220,13 +277,13 @@ Weft also provides an optional standalone CLI, built separately from the desktop
 cargo run -p weft --
 ```
 
-Execute a command:
+Run a command with the CLI.
 
 ```bash
 cargo run -p weft -- run 'git status'
 ```
 
-Display available commands:
+List the available commands.
 
 ```bash
 cargo run -p weft -- help
@@ -247,7 +304,8 @@ Weft separates terminal functionality from the desktop presentation layer throug
 | `weft-store` | Persistence and command history |
 | `weft-agent` | AI integration and agent tools |
 | `weft` | Standalone command-line interface |
-| `ui/iced` | Native terminal desktop |
+| `ui/iced` | Native window, terminal panes, editor, settings, and chat |
+| `ui/shared` | Shell integration, theme catalog, file browsing, and agent support |
 
 The terminal engine operates independently of the desktop interface.
 
@@ -258,10 +316,9 @@ The recorded PTY corpus provides reproducible validation of terminal parsing and
 | Layer | Technology |
 | :--- | :--- |
 | Core | Rust |
-| Desktop runtime | Iced |
-| Frontend | Rust |
+| Desktop interface | Iced |
 | Rendering | WGPU |
-| Terminal sessions | PTY |
+| Terminal sessions | PTY and ConPTY |
 | Build tooling | Cargo |
 
 Read more in the [Architecture](docs/ARCHITECTURE.md) and
@@ -271,14 +328,14 @@ Read more in the [Architecture](docs/ARCHITECTURE.md) and
 
 ## Development & Testing
 
-Run the Rust workspace tests:
+Run the Rust workspace tests.
 
 ```bash
 cargo test
 cargo xtask gate
 ```
 
-Validate terminal parsing and rendering:
+Validate terminal parsing and rendering.
 
 ```bash
 cargo xtask parity
@@ -293,7 +350,7 @@ cargo clippy --locked --release --all-targets -- -D warnings
 cargo test --locked --release
 ```
 
-CI checks Linux, Intel macOS and Windows. The Linux job launches the portable package with three PTYs under Xvfb.
+CI checks Linux, Intel macOS, and Windows. The Linux job launches the portable package with three PTYs under Xvfb.
 
 [Continuous Integration](.github/workflows/ci.yml) ·
 [Release Workflow](.github/workflows/release.yml)
@@ -304,6 +361,7 @@ CI checks Linux, Intel macOS and Windows. The Linux job launches the portable pa
 
 | Resource | Description |
 | :--- | :--- |
+| [Native Desktop Guide](ui/iced/README.md) | Native settings, shortcuts, and Linux memory and CPU measurements (Spanish) |
 | [User Guide](docs/USER_GUIDE.md) | Application usage, shell integration, and CLI |
 | [Architecture](docs/ARCHITECTURE.md) | Internal architecture and component design |
 | [Technology Stack](docs/STACK.md) | Technologies and implementation details |
@@ -319,7 +377,7 @@ Contributions, bug reports, and feature suggestions are welcome.
 - [Suggest a feature](https://github.com/JoseVale99/weft-term/issues/new)
 - [Submit a pull request](https://github.com/JoseVale99/weft-term/pulls)
 
-Before submitting changes, run the relevant Rust and frontend validation checks.
+Before submitting changes, run the Rust workspace and native desktop checks.
 
 ---
 
