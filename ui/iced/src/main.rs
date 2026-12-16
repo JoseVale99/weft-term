@@ -225,6 +225,7 @@ enum Message {
     OptionChanged(OptionKey, bool),
     Marker(&'static str),
     SaveSettings,
+    ExitWithoutSession,
     AskRestart,
     RestartShells,
     ThemeSearch(String),
@@ -317,6 +318,7 @@ struct App {
     menu: Option<Panel>,
     pending_leave: Option<Box<Message>>,
     confirm_restart: bool,
+    session_error: Option<String>,
     transfer: Option<transfer::Transfer>,
     query: String,
     search: search::Search,
@@ -397,6 +399,7 @@ impl App {
             menu: None,
             pending_leave: None,
             confirm_restart: false,
+            session_error: None,
             transfer: None,
             query: String::new(),
             search: Default::default(),
@@ -470,6 +473,15 @@ impl App {
             ws.tabs.push(tab.layout());
         }
         ws
+    }
+    fn finish_exit(&mut self, path: &Path) -> Task<Message> {
+        if self.saved.restore_session
+            && let Err(error) = self.save_session(path)
+        {
+            self.session_error = Some(error.to_string());
+            return Task::none();
+        }
+        iced::exit()
     }
     fn save_session(&self, path: &Path) -> std::io::Result<()> {
         if self.tabs.is_empty() {
@@ -752,6 +764,23 @@ impl App {
         {
             return Task::none();
         }
+        if self.session_error.is_some() {
+            match &msg {
+                Dismiss
+                | Window(Win::Exit)
+                | Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => {
+                    self.session_error = None;
+                    return Task::none();
+                }
+                ExitWithoutSession => return iced::exit(),
+                Output(..) | Ended(..) | Resize(..) | Focused(_) | Blink | ProbeResult(_)
+                | ImportedSpaces(_) | Agent(_) => {}
+                _ => return Task::none(),
+            }
+        }
         if self.confirm_restart {
             match &msg {
                 Dismiss
@@ -1027,12 +1056,7 @@ impl App {
                 if let Err(e) = workspace::save(&profile().join("window.json"), &self.geometry) {
                     eprintln!("Cannot save window geometry: {e}");
                 }
-                if self.saved.restore_session
-                    && let Err(e) = self.save_session(&profile().join("last-session.json"))
-                {
-                    eprintln!("Cannot save session: {e}");
-                }
-                return iced::exit();
+                return self.finish_exit(&profile().join("last-session.json"));
             }
             Window(w) => {
                 return window::latest().and_then(move |id| match w {
@@ -2144,4 +2168,23 @@ fn right_panel_defaults_to_files_and_remembers_the_last_tool() {
     let _ = app.update(Message::Dismiss);
     let _ = app.update(app.toggle_tools());
     assert_eq!(app.panel, Some(Panel::History));
+}
+
+#[cfg(test)]
+#[test]
+fn failed_session_save_keeps_the_window_open_until_explicit_exit() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.saved.restore_session = true;
+    let dir = tempfile::tempdir().unwrap();
+    let _ = app.finish_exit(dir.path());
+    assert!(app.session_error.is_some());
+    let _ = app.update(Message::CloseTab(0));
+    assert_eq!(app.tabs.len(), 1);
+    let _ = app.update(Message::Dismiss);
+    assert!(app.session_error.is_none());
+    assert_eq!(app.update(Message::ExitWithoutSession).units(), 0);
+    let file = dir.path().join("session.json");
+    let _ = app.finish_exit(&file);
+    assert_eq!(Workspace::read(&file).unwrap().tabs.len(), 1);
 }

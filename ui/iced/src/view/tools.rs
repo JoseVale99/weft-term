@@ -112,37 +112,66 @@ impl App {
         )
     }
 
-    pub(super) fn restart_dialog(&self) -> El<'_> {
+    pub(super) fn confirmation_dialog(&self) -> El<'_> {
         let p = self.palette();
-        let count = self.outdated_shells();
-        let (title, hint, action) = if self.prefs.english {
+        let (title, detail, hint, action, glyph, message) = if let Some(error) = &self.session_error
+        {
+            let (title, hint, action) = if self.prefs.english {
+                (
+                    "Could not save the session",
+                    "If you quit now, the current layout will not be restored. Cancel to keep working and try again.",
+                    "Quit without saving",
+                )
+            } else {
+                (
+                    "No se pudo guardar la sesión",
+                    "Si sales ahora, se perderá la distribución actual. Cancela para seguir trabajando y volver a intentarlo.",
+                    "Salir sin guardar",
+                )
+            };
             (
-                "Restart terminals?",
-                "This stops running processes and clears scrollback in the affected panes. Other panes stay open.",
-                "Restart",
+                title,
+                self.tr(error).to_owned(),
+                hint,
+                action,
+                icon!("x"),
+                ExitWithoutSession,
             )
         } else {
+            let count = self.outdated_shells();
+            let (title, hint, action) = if self.prefs.english {
+                (
+                    "Restart terminals?",
+                    "This stops running processes and clears scrollback in the affected panes. Other panes stay open.",
+                    "Restart",
+                )
+            } else {
+                (
+                    "¿Reiniciar terminales?",
+                    "Se detendrán los procesos en ejecución y se borrará el historial visible de los paneles afectados. Los demás seguirán abiertos.",
+                    "Reiniciar",
+                )
+            };
             (
-                "¿Reiniciar terminales?",
-                "Se detendrán los procesos en ejecución y se borrará el historial visible de los paneles afectados. Los demás seguirán abiertos.",
-                "Reiniciar",
-            )
-        };
-        let body = column![
-            label(title, p.fg, 19),
-            label(
+                title,
                 format!(
                     "{count} {}",
                     self.tr(if count == 1 { "panel" } else { "paneles" })
                 ),
-                p.accent,
-                14
-            ),
+                hint,
+                action,
+                icon!("rotate-ccw"),
+                RestartShells,
+            )
+        };
+        let body = column![
+            label(title, p.fg, 19),
+            label(detail, p.accent, 14),
             label(hint, p.muted, 14),
             row![
                 space().width(Fill),
                 control(icon!("x"), self.tr("Cancelar"), p.fg, Dismiss),
-                control(icon!("rotate-ccw"), action, p.ansi[1], RestartShells)
+                control(glyph, action, p.ansi[1], message)
             ]
             .spacing(10)
         ]

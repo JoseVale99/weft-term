@@ -67,7 +67,10 @@ se añaden pestañas con procesos nuevos, directorios, divisiones y foco.
 En Ajustes → Apariencia → Paneles puedes activar la restauración al iniciar.
 Al cerrar la ventana se guarda la última distribución (hasta 32 paneles) en
 `iced/last-session.json`. Los comandos anteriores, el historial y los procesos
-no se recuperan. Cerrar la última pestaña deja la ventana abierta. El menú de tres puntos
+no se recuperan. Si Weft no puede guardar la distribución, puedes cancelar
+el cierre para corregir el problema o elegir **Salir sin guardar**.
+
+Cerrar la última pestaña deja la ventana abierta. El menú de tres puntos
 permite nombrar y mover pestañas, además de guardar varios espacios con
 nombre en `iced/spaces`.
 
