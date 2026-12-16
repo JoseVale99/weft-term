@@ -1,9 +1,21 @@
-# Weft nativo 0.2.0-alpha.3
+# Weft nativo 0.2.0-alpha.4
 
 Aplicación experimental en Rust, Iced y WGPU con el motor de terminal de Weft.
 Es el único escritorio de esta rama. Se puede ejecutar junto a la versión 0.1.5
 con un perfil independiente. La importación opcional lee una copia de la base
 de datos de la versión anterior.
+
+## Novedades de esta versión
+
+- Restauración de hasta 64 pestañas. Solo se inician los procesos de las pestañas que visitas.
+- Explorador con editor, borradores y confirmación antes de descartar cambios.
+- Menús de Git y Node.js, estado del repositorio y enlaces web en la terminal.
+- Vista previa del prompt, perfiles de color, preferencias de ventana y atajos traducidos.
+- Asistente con controles de herramientas, filtros de consumo y presupuesto mensual.
+
+Los paquetes son portátiles para Linux, Windows y macOS Intel (x86-64).
+Extrae el archivo de tu sistema y abre `weft-iced` o `weft-iced.exe`.
+El archivo `SHA256SUMS` permite comprobar las descargas.
 
 ## Ejecución
 
@@ -139,6 +151,10 @@ Desde Ajustes o con `./weft-iced --opengl --settings` se abre la página
 central de Apariencia. Es posible buscar por nombre o identificador, filtrar
 las paletas y previsualizar los cambios antes de guardarlos. El primer arranque
 sin preferencias usa Carbon. Los perfiles existentes mantienen su tema.
+El idioma se guarda al seleccionarlo. La opacidad se guarda al soltar el
+control o tras una pausa al ajustarla con el teclado. Ambas opciones se
+guardan por separado, sin confirmar las demás modificaciones de apariencia.
+
 En Importar TOML puedes elegir un archivo con el selector del sistema,
 arrastrarlo o pegar el texto. El límite es de 64 KiB. Pulsa Cargar vista
 previa y, si quieres conservarla, Guardar cambios. Exportar TOML permite
