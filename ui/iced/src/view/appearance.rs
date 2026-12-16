@@ -512,7 +512,11 @@ impl App {
                         .menu_style(choices(p))
                         .text_size(14)
                         .padding([9, 12])
-                        .menu_height(290)
+                        .menu_height(if matches <= 8 {
+                            iced::Length::Shrink
+                        } else {
+                            iced::Length::Fixed(290.)
+                        })
                         .width(Fill),
                     )
                     .push(label(format!("{} px", self.prefs.font), fg, 14))
@@ -581,7 +585,6 @@ impl App {
                                 .menu_style(choices(p))
                                 .text_size(14)
                                 .padding([9, 12])
-                                .menu_height(290)
                         ]
                         .align_y(Center),
                     )
