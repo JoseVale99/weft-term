@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod chat;
+mod chrome;
 mod links;
 mod messages;
 mod search;
@@ -41,90 +42,92 @@ use iced::{
 use std::path::{Path, PathBuf};
 use workspace::{Layout, Palette, Preferences, Tab, Workspace, profile};
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
-        .title("Weft")
-        .window(window::Settings {
-            size: iced::Size::new(1440., 860.),
-            min_size: Some(iced::Size::new(780., 470.)),
-            decorations: false,
-            exit_on_close_request: false,
-            transparent: true,
-            ..Default::default()
-        })
-        .theme(|app: &App| {
-            if app.palette().base.r > 0.55 {
-                Theme::Light
-            } else {
-                Theme::Dark
-            }
-        })
-        .style(|app, _| iced::theme::Style {
-            background_color: Color {
-                a: app.prefs.opacity,
-                ..app.palette().base
-            },
-            text_color: app.palette().fg,
-        })
-        .subscription(|app: &App| {
-            let mut subs = vec![keyboard::listen().map(Message::Keyboard)];
-            if app.panel == Some(Panel::Search) && app.search.pending.is_some() {
-                subs.push(iced::time::every(search::DELAY).map(|_| Message::SearchDue));
-            }
-            if app.capture {
-                subs.push(
-                    iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::Capture),
-                )
-            }
-            let s = app.tab().current();
-            if app.blinks_left > 0
-                && app.focused
-                && app.panel.is_none()
-                && s.error.is_none()
-                && s.offset == 0
-                && s.term.grid.cursor_visible
-            {
-                subs.push(
-                    iced::time::every(std::time::Duration::from_millis(530))
-                        .map(|_| Message::Blink),
-                )
-            }
-            if app.drag_tab.is_some() {
-                subs.push(iced::event::listen_with(|event, _, _| match event {
-                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                        iced::mouse::Button::Left,
-                    )) => Some(Message::DropTab),
-                    _ => None,
-                }));
-            }
-            if app.dragging_files {
-                subs.push(iced::event::listen_with(|event, _, _| match event {
-                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-                        Some(Message::FileWidth(position.x))
-                    }
-                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(_))
-                    | iced::Event::Window(window::Event::Unfocused) => {
-                        Some(Message::FileDrag(false))
-                    }
-                    _ => None,
-                }));
-            }
+    let geometry = chrome::Geometry::load();
+    iced::application(
+        move || {
+            let (mut app, task) = App::new();
+            app.width = geometry.settings().size.width;
+            app.geometry = geometry;
+            app.controls = chrome::controls();
+            (app, task)
+        },
+        App::update,
+        App::view,
+    )
+    .title("Weft")
+    .window(geometry.settings())
+    .theme(|app: &App| {
+        if app.palette().base.r > 0.55 {
+            Theme::Light
+        } else {
+            Theme::Dark
+        }
+    })
+    .style(|app, _| iced::theme::Style {
+        background_color: Color {
+            a: app.prefs.opacity,
+            ..app.palette().base
+        },
+        text_color: app.palette().fg,
+    })
+    .subscription(|app: &App| {
+        let mut subs = vec![keyboard::listen().map(Message::Keyboard)];
+        if app.panel == Some(Panel::Search) && app.search.pending.is_some() {
+            subs.push(iced::time::every(search::DELAY).map(|_| Message::SearchDue));
+        }
+        if app.capture {
+            subs.push(
+                iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::Capture),
+            )
+        }
+        let s = app.tab().current();
+        if app.blinks_left > 0
+            && app.focused
+            && app.panel.is_none()
+            && s.error.is_none()
+            && s.offset == 0
+            && s.term.grid.cursor_visible
+        {
+            subs.push(
+                iced::time::every(std::time::Duration::from_millis(530)).map(|_| Message::Blink),
+            )
+        }
+        if app.drag_tab.is_some() {
             subs.push(iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Window(window::Event::FileDropped(path)) => {
-                    Some(Message::TransferDrop(path))
-                }
-                iced::Event::Window(window::Event::CloseRequested) => {
-                    Some(Message::Window(Win::Exit))
-                }
-                iced::Event::Window(window::Event::Resized(size)) => {
-                    Some(Message::Width(size.width))
-                }
-                iced::Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
-                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Message::DropTab),
                 _ => None,
             }));
-            iced::Subscription::batch(subs)
-        })
-        .run()
+        }
+        if app.dragging_files {
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::FileWidth(position.x))
+                }
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(_))
+                | iced::Event::Window(window::Event::Unfocused) => Some(Message::FileDrag(false)),
+                _ => None,
+            }));
+        }
+        subs.push(iced::event::listen_with(|event, _, id| match event {
+            iced::Event::Window(window::Event::FileDropped(path)) => {
+                Some(Message::TransferDrop(path))
+            }
+            iced::Event::Window(window::Event::CloseRequested) => Some(Message::Window(Win::Exit)),
+            iced::Event::Window(window::Event::Resized(size)) => {
+                Some(Message::Bounds(id, Some(size), None))
+            }
+            iced::Event::Window(window::Event::Moved(pos)) => {
+                Some(Message::Bounds(id, None, Some(pos)))
+            }
+            iced::Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
+            iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
+            _ => None,
+        }));
+        iced::Subscription::batch(subs)
+    })
+    .run()
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Panel {
@@ -187,7 +190,9 @@ enum Message {
     Save(window::Screenshot),
     Blink,
     Focused(bool),
-    Width(f32),
+    Bounds(window::Id, Option<iced::Size>, Option<iced::Point>),
+    Geometry(Option<iced::Size>, Option<iced::Point>, bool),
+    Controls(chrome::Controls),
     Window(Win),
     Open(Panel),
     Dismiss,
@@ -301,6 +306,8 @@ struct App {
     prefs: Preferences,
     saved: Preferences,
     width: f32,
+    geometry: chrome::Geometry,
+    controls: chrome::Controls,
     themes: Vec<Palette>,
     panel: Option<Panel>,
     last_tool: Panel,
@@ -378,6 +385,8 @@ impl App {
             saved: prefs.clone(),
             prefs,
             width: 1440.,
+            geometry: Default::default(),
+            controls: Default::default(),
             themes: workspace::catalog(),
             panel: None,
             last_tool: Panel::Files,
@@ -665,10 +674,37 @@ impl App {
         if matches!(self.menu, Some(Panel::ClipboardAt(..)))
             && matches!(
                 msg,
-                Focused(false) | Switch(_) | CloseTab(_) | New | Close(_) | Resize(..) | Width(_)
+                Focused(false) | Switch(_) | CloseTab(_) | New | Close(_) | Resize(..) | Bounds(..)
             )
         {
             self.menu = None;
+        }
+        match msg {
+            Bounds(id, size, position) => {
+                if let Some(s) = size {
+                    self.width = s.width;
+                }
+                return window::is_maximized(id).map(move |m| Geometry(size, position, m));
+            }
+            Geometry(size, position, maximized) => {
+                self.geometry.record(size, position, maximized);
+                return Task::none();
+            }
+            Controls(c) => {
+                self.controls = c;
+                return Task::none();
+            }
+            Focused(true) if !self.focused && std::env::consts::OS == "linux" => {
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(chrome::controls());
+                });
+                return Task::batch([
+                    self.dispatch(msg),
+                    Task::perform(async move { rx.await.unwrap_or_default() }, Controls),
+                ]);
+            }
+            _ => {}
         }
         let task = self.dispatch(msg);
         if let Some(tool @ (Panel::Files | Panel::History | Panel::Search)) = self.panel {
@@ -722,7 +758,7 @@ impl App {
                     self.notice.clear();
                     return iced::widget::operation::focus("source-input");
                 }
-                Output(..) | Ended(..) | Resize(..) | Width(_) | Focused(_) | ResolveLeave(_)
+                Output(..) | Ended(..) | Resize(..) | Bounds(..) | Focused(_) | ResolveLeave(_)
                 | Blink | ProbeResult(_) | ImportedSpaces(_) | Agent(_) => {}
                 _ => return Task::none(),
             }
@@ -963,6 +999,9 @@ impl App {
                 self.notice = "Guarda o descarta el borrador antes de salir".into();
             }
             Window(Win::Exit) => {
+                if let Err(e) = workspace::save(&profile().join("window.json"), &self.geometry) {
+                    eprintln!("Cannot save window geometry: {e}");
+                }
                 if self.saved.restore_session
                     && let Err(e) = self.save_session(&profile().join("last-session.json"))
                 {
@@ -983,7 +1022,7 @@ impl App {
                 self.blinks_left = self.blinks_left.saturating_sub(1);
                 self.blink = self.blinks_left.is_multiple_of(2);
             }
-            Width(w) => self.width = w,
+
             Focused(f) => {
                 self.focused = f;
                 self.blink = true;

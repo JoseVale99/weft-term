@@ -300,15 +300,31 @@ impl App {
                 strip = strip.push(entry)
             }
         }
+        let controls = |buttons: &[crate::chrome::Control]| {
+            use crate::chrome::Control;
+            let mut strip = row![].align_y(Center).spacing(4);
+            for item in buttons {
+                let widget = match item {
+                    Control::Close => control(icon!("x"), "", muted, Window(Win::Exit)),
+                    Control::Minimize => button(label("−", muted, 16))
+                        .padding([3, 9])
+                        .style(style(fg, false))
+                        .on_press(Window(Win::Min))
+                        .into(),
+                    Control::Maximize => control(icon!("square"), "", muted, Window(Win::Max)),
+                };
+                strip = strip.push(widget);
+            }
+            strip
+        };
         let top = container(
             row![
-                control(icon!("x"), "", muted, Window(Win::Exit)),
-                button(label("−", muted, 16))
-                    .padding([3, 9])
-                    .style(style(fg, false))
-                    .on_press(Window(Win::Min)),
-                control(icon!("square"), "", muted, Window(Win::Max)),
-                container(space().width(1).height(32)).style(paint(alpha(fg, 0.03))),
+                controls(&self.controls.left),
+                if self.controls.left.is_empty() {
+                    space().width(0).into()
+                } else {
+                    El::from(container(space().width(1).height(32)).style(paint(alpha(fg, 0.09))))
+                },
                 space().width(4),
                 container(glyph(icon!("square-terminal"), p.base, 16))
                     .padding(5)
@@ -349,7 +365,8 @@ impl App {
                         control(icon!("ellipsis"), "", fg, Open(Panel::Menu))
                     ]
                     .spacing(4)
-                }
+                },
+                controls(&self.controls.right)
             ]
             .padding([2, 12])
             .spacing(4)

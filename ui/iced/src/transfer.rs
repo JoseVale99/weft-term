@@ -137,7 +137,7 @@ impl App {
                 self.notice = self.tr("TOML copiado al portapapeles").into();
                 return Some(iced::clipboard::write(data));
             }
-            Output(..) | Ended(..) | Resize(..) | Width(_) | Focused(_) | Blink
+            Output(..) | Ended(..) | Resize(..) | Bounds(..) | Focused(_) | Blink
             | ProbeResult(_) | ImportedSpaces(_) | Agent(_) => return None,
             _ => {}
         }
