@@ -345,6 +345,16 @@ impl App {
         let header = row![
             title,
             space().width(Fill),
+            if !dirty && self.outdated_shells() > 0 {
+                control(
+                    icon!("rotate-ccw"),
+                    tr("Reiniciar terminales…", "Restart terminals…"),
+                    accent,
+                    AskRestart,
+                )
+            } else {
+                space().into()
+            },
             label(self.tr(&self.notice), accent, 12),
             save
         ]
@@ -583,8 +593,8 @@ impl App {
                     )
                     .push(label(
                         tr(
-                            "El prompt se actualiza en las terminales nuevas.",
-                            "Prompt settings apply to new terminals.",
+                            "Guarda para usar el prompt en terminales nuevas. Puedes reiniciar las abiertas después.",
+                            "Save to use this prompt in new terminals. You can restart open terminals afterwards.",
                         ),
                         muted,
                         12,

@@ -194,6 +194,9 @@ impl App {
         if let Some(t) = &self.transfer {
             layers = layers.push(self.transfer_dialog(t));
         }
+        if self.confirm_restart {
+            layers = layers.push(self.restart_dialog());
+        }
         if self.pending_leave.is_some() {
             layers = layers.push(self.unsaved());
         }

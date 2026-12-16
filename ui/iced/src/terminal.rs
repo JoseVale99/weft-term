@@ -38,6 +38,8 @@ pub struct Screen {
     pub shell: String,
     pub prompt_ready: bool,
     pub prompt_epoch: u64,
+    pub epoch: u64,
+    pub started_with: Option<crate::shell_settings::Options>,
     pub offset: usize,
     pub cache: canvas::Cache,
     links: std::cell::OnceCell<Vec<crate::links::Link>>,
@@ -65,6 +67,8 @@ impl Screen {
             shell: String::new(),
             prompt_ready: false,
             prompt_epoch: 0,
+            epoch: 0,
+            started_with: None,
             offset: 0,
             cache: canvas::Cache::default(),
             links: Default::default(),
@@ -95,6 +99,26 @@ impl Screen {
                 Task::none()
             }
         }
+    }
+    pub fn outdated(&self, settings: crate::shell_settings::Options) -> bool {
+        self.input.is_some() && self.started_with.is_some_and(|s| s != settings)
+    }
+    pub fn restart(
+        &mut self,
+        tab: u64,
+        id: Pane,
+        prefs: &crate::workspace::Preferences,
+    ) -> io::Result<Task<Message>> {
+        let mut next = Screen::new();
+        next.directory = self.directory.clone();
+        next.epoch = self.epoch + 1;
+        next.prompt_epoch = self.prompt_epoch + 1;
+        next.term
+            .resize(self.term.grid.cols(), self.term.grid.rows());
+        // Keep the old session alive until its replacement has opened successfully.
+        let task = next.spawn(tab, id, prefs)?;
+        *self = next;
+        Ok(task)
     }
     fn spawn(
         &mut self,
@@ -130,8 +154,8 @@ impl Screen {
         let session = Session::spawn_stamped_in(
             &shell,
             &args,
-            80,
-            24,
+            self.term.grid.cols(),
+            self.term.grid.rows(),
             &init.env,
             dir.is_absolute().then_some(dir),
         )?;
@@ -141,12 +165,14 @@ impl Screen {
         let (input, rx) = sync_channel::<Vec<u8>>(128);
         let (mut tx, output) = mpsc::channel(8);
         let mut errors = tx.clone();
+        let epoch = self.epoch;
         thread::Builder::new()
             .name("iced-input".into())
             .spawn(move || {
                 for bytes in rx {
                     if let Err(e) = writer.write_all(&bytes) {
-                        let _ = block_on(errors.send(Message::Ended(tab, id, e.to_string())));
+                        let _ =
+                            block_on(errors.send(Message::Ended(tab, id, epoch, e.to_string())));
                         break;
                     }
                 }
@@ -159,7 +185,7 @@ impl Screen {
                     match reader.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            if block_on(tx.send(Message::Output(tab, id, buf[..n].to_vec())))
+                            if block_on(tx.send(Message::Output(tab, id, epoch, buf[..n].to_vec())))
                                 .is_err()
                             {
                                 return;
@@ -169,10 +195,12 @@ impl Screen {
                         Err(_) => break,
                     }
                 }
-                let _ = block_on(tx.send(Message::Ended(tab, id, "Sesión terminada".into())));
+                let _ =
+                    block_on(tx.send(Message::Ended(tab, id, epoch, "Sesión terminada".into())));
             })?;
         self.input = Some(std::sync::Arc::new(input));
         self.session = Some(session);
+        self.started_with = Some(prefs.into());
         Ok(Task::stream(output))
     }
     // Repainting the panel or expanding a block should not rescan scrollback.

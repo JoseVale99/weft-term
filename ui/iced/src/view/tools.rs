@@ -112,6 +112,51 @@ impl App {
         )
     }
 
+    pub(super) fn restart_dialog(&self) -> El<'_> {
+        let p = self.palette();
+        let count = self.outdated_shells();
+        let (title, hint, action) = if self.prefs.english {
+            (
+                "Restart terminals?",
+                "This stops running processes and clears scrollback in the affected panes. Other panes stay open.",
+                "Restart",
+            )
+        } else {
+            (
+                "¿Reiniciar terminales?",
+                "Se detendrán los procesos en ejecución y se borrará el historial visible de los paneles afectados. Los demás seguirán abiertos.",
+                "Reiniciar",
+            )
+        };
+        let body = column![
+            label(title, p.fg, 19),
+            label(
+                format!(
+                    "{count} {}",
+                    self.tr(if count == 1 { "panel" } else { "paneles" })
+                ),
+                p.accent,
+                14
+            ),
+            label(hint, p.muted, 14),
+            row![
+                space().width(Fill),
+                control(icon!("x"), self.tr("Cancelar"), p.fg, Dismiss),
+                control(icon!("rotate-ccw"), action, p.ansi[1], RestartShells)
+            ]
+            .spacing(10)
+        ]
+        .spacing(16);
+        let card = container(body)
+            .padding(24)
+            .width(448)
+            .style(move |_| menus::popup_style(p));
+        opaque(
+            container(card)
+                .center(Fill)
+                .style(paint(alpha(Color::BLACK, 0.48))),
+        )
+    }
     pub(super) fn unsaved(&self) -> El<'_> {
         let p = self.palette();
         let en = self.prefs.english;

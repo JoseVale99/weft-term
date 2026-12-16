@@ -244,6 +244,8 @@ impl App {
             "Carpeta no disponible. Se abrió la carpeta de inicio." => {
                 "Directory unavailable. Opened the starting directory."
             }
+            "Terminales reiniciadas" => "Terminals restarted",
+            "No se pudieron reiniciar todas las terminales" => "Some terminals could not restart",
             other => other,
         }
     }

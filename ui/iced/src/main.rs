@@ -4,6 +4,7 @@ mod chrome;
 mod links;
 mod messages;
 mod search;
+mod shell_settings;
 mod shortcuts;
 struct SettingsPath(std::path::PathBuf);
 mod session {
@@ -171,8 +172,8 @@ enum OptionKey {
 #[derive(Debug, Clone)]
 enum Message {
     OpenUrl(url::Url),
-    Output(u64, Pane, Vec<u8>),
-    Ended(u64, Pane, String),
+    Output(u64, Pane, u64, Vec<u8>),
+    Ended(u64, Pane, u64, String),
     Focus(Pane),
     Resize(Pane, usize, usize),
     Scroll(Pane, isize),
@@ -224,6 +225,8 @@ enum Message {
     OptionChanged(OptionKey, bool),
     Marker(&'static str),
     SaveSettings,
+    AskRestart,
+    RestartShells,
     ThemeSearch(String),
     Filter(usize),
     Section(usize),
@@ -313,6 +316,7 @@ struct App {
     last_tool: Panel,
     menu: Option<Panel>,
     pending_leave: Option<Box<Message>>,
+    confirm_restart: bool,
     transfer: Option<transfer::Transfer>,
     query: String,
     search: search::Search,
@@ -392,6 +396,7 @@ impl App {
             last_tool: Panel::Files,
             menu: None,
             pending_leave: None,
+            confirm_restart: false,
             transfer: None,
             query: String::new(),
             search: Default::default(),
@@ -747,6 +752,22 @@ impl App {
         {
             return Task::none();
         }
+        if self.confirm_restart {
+            match &msg {
+                Dismiss
+                | Window(Win::Exit)
+                | Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => {
+                    self.confirm_restart = false;
+                    return Task::none();
+                }
+                RestartShells | Output(..) | Ended(..) | Resize(..) | Focused(_) | Blink
+                | ProbeResult(_) | ImportedSpaces(_) | Agent(_) => {}
+                _ => return Task::none(),
+            }
+        }
         if self.pending_leave.is_some() {
             match &msg {
                 Dismiss
@@ -862,13 +883,17 @@ impl App {
                     }
                 });
             }
-            Output(tab, id, bytes) => {
-                if let Some(s) = self.screen(tab, id) {
+            Output(tab, id, epoch, bytes) => {
+                if let Some(s) = self.screen(tab, id)
+                    && s.epoch == epoch
+                {
                     s.feed(&bytes)
                 }
             }
-            Ended(tab, id, err) => {
-                if let Some(s) = self.screen(tab, id) {
+            Ended(tab, id, epoch, err) => {
+                if let Some(s) = self.screen(tab, id)
+                    && s.epoch == epoch
+                {
                     s.end(err)
                 }
             }
@@ -1443,6 +1468,14 @@ impl App {
             ImportToml => return self.start_transfer(true),
             ExportToml => return self.start_transfer(false),
             TransferDrop(_) | TransferEdit(_) | TransferAccept | PickToml | TomlPicked(..) => {}
+            AskRestart
+                if self.panel == Some(Panel::Settings)
+                    && !self.appearance_dirty()
+                    && self.outdated_shells() > 0 =>
+            {
+                self.confirm_restart = true
+            }
+            RestartShells => return self.restart_shells(),
             SaveSettings => {
                 if self.custom_dirty
                     && let Err(e) =
@@ -1689,11 +1722,11 @@ mod tests {
             .map(|n| Tab::new(n, &Layout::initial(true)))
             .collect();
         let pane = app.tabs[1].active;
-        let _ = app.update(Message::Output(2, pane, b"background".to_vec()));
+        let _ = app.update(Message::Output(2, pane, 0, b"background".to_vec()));
         assert!(app.tabs[1].current().copy_text().contains("background"));
         assert!(!app.tab().current().copy_text().contains("background"));
         let _ = app.update(Message::CloseTab(1));
-        let _ = app.update(Message::Ended(2, pane, "late".into()));
+        let _ = app.update(Message::Ended(2, pane, 0, "late".into()));
         assert!(app.tab().current().error.is_none());
     }
     #[test]
@@ -1821,6 +1854,7 @@ fn a_stale_choice_never_runs_in_a_new_prompt() {
     let _ = app.update(Message::Output(
         1,
         pane,
+        0,
         b"\x1b]133;C\x07\x1b]133;A\x07".to_vec(),
     ));
     let _ = app.update(Message::RunChoice(0));
@@ -1840,7 +1874,7 @@ fn session_snapshot_preserves_titles_and_focus_without_commands() {
     app.index = 1;
     app.active().title = "API".into();
     let pane = app.tab().active;
-    let _ = app.update(Message::Output(2, pane, b"private-output".to_vec()));
+    let _ = app.update(Message::Output(2, pane, 0, b"private-output".to_vec()));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("last.json");
     app.save_session(&path).unwrap();
