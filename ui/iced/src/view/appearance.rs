@@ -477,42 +477,19 @@ impl App {
                     .push(container(gallery).height(386).width(Fill));
             }
             1 => {
-                let filter = self.font_query.trim().to_lowercase();
-                let fonts = crate::typography::families()
-                    .iter()
-                    .filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter))
-                    .map(String::as_str)
-                    .collect::<Vec<_>>();
-                let matches = fonts.len();
                 content = content
                     .push(
-                        row![
-                            text_input(tr("Buscar fuente…", "Find font…"), &self.font_query)
-                                .style(field(p))
-                                .size(13)
-                                .padding(9)
-                                .on_input(FontQuery)
-                                .on_submit_maybe(
-                                    fonts.first().map(|name| Family(name.to_string()))
-                                ),
-                            label(matches.to_string(), muted, 12)
-                        ]
-                        .align_y(Center)
-                        .spacing(10),
-                    )
-                    .push(
-                        pick_list(fonts, Some(self.prefs.family.as_str()), |v| {
-                            Family(v.to_string())
-                        })
-                        .style(selector(p))
+                        iced::widget::combo_box(
+                            &self.font_selector,
+                            tr("Buscar fuente…", "Find font…"),
+                            Some(&self.prefs.family),
+                            Family,
+                        )
+                        .input_style(field(p))
                         .menu_style(choices(p))
-                        .text_size(14)
+                        .size(14)
                         .padding([9, 12])
-                        .menu_height(if matches <= 8 {
-                            iced::Length::Shrink
-                        } else {
-                            iced::Length::Fixed(290.)
-                        })
+                        .menu_height(iced::Length::Fixed(290.))
                         .width(Fill),
                     )
                     .push(label(format!("{} px", self.prefs.font), fg, 14))

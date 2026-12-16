@@ -238,7 +238,6 @@ enum Message {
     Jump(usize, Pane, usize),
     Font(u16),
     Family(String),
-    FontQuery(String),
     Density(u8),
     Opacity(u16),
     OpacityReleased,
@@ -368,7 +367,7 @@ struct App {
     theme_data: String,
     swatch: usize,
     theme_search: String,
-    font_query: String,
+    font_selector: iced::widget::combo_box::State<String>,
     custom_dirty: bool,
     filter: usize,
     section: usize,
@@ -452,7 +451,7 @@ impl App {
             theme_data: String::new(),
             swatch: 0,
             theme_search: String::new(),
-            font_query: String::new(),
+            font_selector: iced::widget::combo_box::State::new(typography::families().to_vec()),
             custom_dirty: false,
             filter: 0,
             section: 0,
@@ -1517,9 +1516,7 @@ impl App {
                 self.prefs.density = value.min(2);
                 self.invalidate();
             }
-            FontQuery(q) => self.font_query = q,
             Family(name) => {
-                self.font_query.clear();
                 self.prefs.family = name;
                 self.prefs.advance = typography::advance(&self.prefs.family, self.prefs.font);
                 self.invalidate();
