@@ -549,8 +549,12 @@ impl App {
                 } else {
                     self.tr("Panel derecho")
                 },
-                muted,
-                Open(Panel::History),
+                if self.panel == Some(self.last_tool) {
+                    accent
+                } else {
+                    muted
+                },
+                self.toggle_tools(),
             ));
         let context = container(crumbs)
             .padding([8, 12])

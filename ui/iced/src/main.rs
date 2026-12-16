@@ -303,6 +303,7 @@ struct App {
     width: f32,
     themes: Vec<Palette>,
     panel: Option<Panel>,
+    last_tool: Panel,
     menu: Option<Panel>,
     pending_leave: Option<Box<Message>>,
     transfer: Option<transfer::Transfer>,
@@ -379,6 +380,7 @@ impl App {
             width: 1440.,
             themes: workspace::catalog(),
             panel: None,
+            last_tool: Panel::Files,
             menu: None,
             pending_leave: None,
             transfer: None,
@@ -648,6 +650,16 @@ impl App {
     fn appearance_dirty(&self) -> bool {
         self.prefs != self.saved || self.custom_dirty
     }
+    fn toggle_tools(&self) -> Message {
+        if matches!(
+            self.panel,
+            Some(Panel::Files | Panel::Search | Panel::History)
+        ) {
+            Message::Dismiss
+        } else {
+            Message::Open(self.last_tool)
+        }
+    }
     fn update(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
         if matches!(self.menu, Some(Panel::ClipboardAt(..)))
@@ -659,6 +671,9 @@ impl App {
             self.menu = None;
         }
         let task = self.dispatch(msg);
+        if let Some(tool @ (Panel::Files | Panel::History | Panel::Search)) = self.panel {
+            self.last_tool = tool;
+        }
         if self.panel != Some(Panel::Provider) {
             self.chat.connection[3].clear();
         }
@@ -2039,4 +2054,21 @@ fn save_dialog_rejects_blank_names_and_uses_active_group() {
     assert!(!app.notice.is_empty());
     let _ = app.update(Message::Dismiss);
     assert_eq!(app.tab().name(), "Server");
+}
+
+#[test]
+fn right_panel_defaults_to_files_and_remembers_the_last_tool() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    let _ = app.update(app.toggle_tools());
+    assert_eq!(app.panel, Some(Panel::Files));
+    let _ = app.update(Message::Open(Panel::Search));
+    let _ = app.update(app.toggle_tools());
+    assert_eq!(app.panel, None);
+    let _ = app.update(app.toggle_tools());
+    assert_eq!(app.panel, Some(Panel::Search));
+    let _ = app.update(Message::Open(Panel::History));
+    let _ = app.update(Message::Dismiss);
+    let _ = app.update(app.toggle_tools());
+    assert_eq!(app.panel, Some(Panel::History));
 }
