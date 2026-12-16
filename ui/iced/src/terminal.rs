@@ -72,10 +72,13 @@ pub struct Screen {
 
 impl Screen {
     pub fn new() -> Self {
+        Self::with_size(80, 24)
+    }
+    pub(super) fn with_size(cols: usize, rows: usize) -> Self {
         Self {
             matches: Default::default(),
             term: {
-                let mut t = Terminal::new(80, 24);
+                let mut t = Terminal::new(cols, rows);
                 t.enable_block_output();
                 t
             },

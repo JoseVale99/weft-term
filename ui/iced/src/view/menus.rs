@@ -55,13 +55,13 @@ impl App {
                     "Dividir a la derecha",
                     split_hint(&keys.split_right),
                     Split(Axis::Vertical),
-                    true,
+                    tab.panes.len() < crate::workspace::MAX_PANES,
                 ))
                 .push(entry(
                     "Dividir abajo",
                     split_hint(&keys.split_down),
                     Split(Axis::Horizontal),
-                    true,
+                    tab.panes.len() < crate::workspace::MAX_PANES,
                 ));
             if tab.panes.len() > 1 {
                 menu = menu.push(line(p.fg)).push(entry(

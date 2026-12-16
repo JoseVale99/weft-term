@@ -144,7 +144,8 @@ impl App {
                 "Directories, tabs and splits are saved. Opening a workspace starts new shells."
             }
             "Distribución no válida" => "Invalid workspace layout",
-            "Máximo 32 paneles guardados" => "Up to 32 panes can be saved",
+            "Máximo 32 paneles por pestaña" => "Up to 32 panes per tab",
+            "Máximo 64 pestañas por distribución" => "Up to 64 tabs per layout",
             "Terminal cerrada" => "Terminal closed",
             "Terminal no disponible" => "Terminal unavailable",
             "Consulta interrumpida" => "Request interrupted",

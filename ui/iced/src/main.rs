@@ -490,15 +490,18 @@ impl App {
                 result => result,
             };
         }
-        let ws = self.snapshot();
-        if ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
-            return Err(std::io::Error::other("Máximo 32 paneles guardados"));
-        }
-        workspace::save(path, &ws)
+        self.snapshot().save(path)
     }
     fn restore(&mut self, ws: Workspace, name: Option<String>) -> Task<Message> {
+        let index = self.restore_tabs(ws, name);
+        self.choose(index)
+    }
+    fn restore_tabs(&mut self, ws: Workspace, name: Option<String>) -> usize {
         let first = self.tabs.len();
-        let tasks = Task::batch(ws.tabs.iter().map(|l| self.add(l)));
+        for layout in &ws.tabs {
+            self.next += 1;
+            self.tabs.push(Tab::deferred(self.next, layout));
+        }
         // Opening the same saved workspace twice creates independent groups.
         let mut ids = std::collections::HashMap::new();
         for (i, tab) in self.tabs[first..].iter_mut().enumerate() {
@@ -521,13 +524,10 @@ impl App {
             tab.pinned = pinned
         }
         self.tabs.sort_by_key(|t| !t.pinned);
-        self.choose(
-            self.tabs
-                .iter()
-                .position(|t| t.id == focused)
-                .unwrap_or(first),
-        );
-        tasks
+        self.tabs
+            .iter()
+            .position(|t| t.id == focused)
+            .expect("restored tab remains after sorting")
     }
     fn add(&mut self, layout: &Layout) -> Task<Message> {
         self.next += 1;
@@ -540,15 +540,20 @@ impl App {
                 id: self.next,
                 name: String::new(),
             });
-        let task = Task::batch(
-            tab.panes
-                .iter_mut()
-                .map(|(&id, s)| s.start(self.next, id, &self.prefs)),
-        );
         self.index = self.tabs.len();
         self.tabs.push(tab);
         self.panel = None;
-        task
+        self.start_tab()
+    }
+    fn start_tab(&mut self) -> Task<Message> {
+        let tab = &mut self.tabs[self.index];
+        let deferred = std::mem::take(&mut tab.deferred);
+        Task::batch(tab.panes.iter_mut().map(|(&id, s)| {
+            if deferred {
+                s.term.resize(80, 24);
+            }
+            s.start(tab.id, id, &self.prefs)
+        }))
     }
     fn screen(&mut self, tab: u64, id: Pane) -> Option<&mut terminal::Screen> {
         self.tabs
@@ -559,6 +564,9 @@ impl App {
     }
     fn split(&mut self, axis: Axis) -> Task<Message> {
         self.panel = None;
+        if self.tab().panes.len() >= workspace::MAX_PANES {
+            return Task::none();
+        }
         let mut screen = terminal::Screen::new();
         screen.directory = self.tab().current().directory.clone();
         let prefs = self.prefs.clone();
@@ -573,12 +581,16 @@ impl App {
         }
         Task::none()
     }
-    fn choose(&mut self, index: usize) {
+    fn choose(&mut self, index: usize) -> Task<Message> {
         if index < self.tabs.len() {
             self.index = index;
             self.panel = None;
-            self.blink = true
+            self.blink = true;
+            if self.tab().deferred {
+                return self.start_tab();
+            }
         }
+        Task::none()
     }
     fn close(&mut self, index: usize) -> Task<Message> {
         if index >= self.tabs.len() {
@@ -600,8 +612,7 @@ impl App {
             self.index - 1
         } else {
             self.index.min(self.tabs.len() - 1)
-        });
-        Task::none()
+        })
     }
     fn set_entries(&mut self, files: Vec<PathBuf>) {
         self.files = files
@@ -1004,7 +1015,7 @@ impl App {
                     self.index = i;
                 }
             }
-            Switch(i) => self.choose(i),
+            Switch(i) => return self.choose(i),
             New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
             Reopen => {
                 if let Some((title, layout, pinned, group)) = self.closed.pop() {
@@ -1421,12 +1432,13 @@ impl App {
                 }
             }
             Jump(tab, id, offset) => {
-                self.choose(tab);
+                let task = self.choose(tab);
                 if let Some(s) = self.active().panes.get_mut(id) {
                     s.scroll(-(s.offset as isize));
                     s.scroll(offset as isize);
                     self.active().active = id
                 }
+                return task;
             }
             Density(value) => {
                 self.prefs.density = value.min(2);
@@ -1523,30 +1535,26 @@ impl App {
                     return Task::none();
                 }
                 let ws = self.workspace_snapshot();
-                self.notice = if ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
-                    "Máximo 32 paneles guardados".into()
-                } else {
-                    match workspace::save(&workspace::workspace_file(&self.space), &ws) {
-                        Ok(()) => {
-                            let group = self.tab().group.id;
-                            for g in self
-                                .tabs
-                                .iter_mut()
-                                .map(|t| &mut t.group)
-                                .chain(self.closed.iter_mut().map(|c| &mut c.3))
-                            {
-                                if g.id == group {
-                                    g.name = self.space.trim().to_owned();
-                                }
+                self.notice = match ws.save(&workspace::workspace_file(&self.space)) {
+                    Ok(()) => {
+                        let group = self.tab().group.id;
+                        for g in self
+                            .tabs
+                            .iter_mut()
+                            .map(|t| &mut t.group)
+                            .chain(self.closed.iter_mut().map(|c| &mut c.3))
+                        {
+                            if g.id == group {
+                                g.name = self.space.trim().to_owned();
                             }
-                            self.spaces = workspace::names();
-                            if self.panel == Some(Panel::SaveSpace) {
-                                self.panel = None;
-                            }
-                            "Espacio guardado".into()
                         }
-                        Err(e) => e.to_string(),
+                        self.spaces = workspace::names();
+                        if self.panel == Some(Panel::SaveSpace) {
+                            self.panel = None;
+                        }
+                        "Espacio guardado".into()
                     }
+                    Err(e) => e.to_string(),
                 };
             }
             ImportSpaces if !self.importing_spaces => {
@@ -1595,12 +1603,15 @@ impl App {
                 Err(e) => self.notice = e.to_string(),
             },
             Rename(index) if index < self.tabs.len() => {
-                self.choose(index);
+                let task = self.choose(index);
                 self.notice.clear();
                 self.title_draft = self.tab().name();
                 self.panel = Some(Panel::Rename);
-                return iced::widget::operation::focus("rename")
-                    .chain(iced::widget::operation::select_all("rename"));
+                return Task::batch([
+                    task,
+                    iced::widget::operation::focus("rename")
+                        .chain(iced::widget::operation::select_all("rename")),
+                ]);
             }
             DraftTitle(t) => self.title_draft = t.chars().take(128).collect(),
             AcceptTitle if self.panel == Some(Panel::Rename) => {
@@ -2187,4 +2198,47 @@ fn failed_session_save_keeps_the_window_open_until_explicit_exit() {
     let file = dir.path().join("session.json");
     let _ = app.finish_exit(&file);
     assert_eq!(Workspace::read(&file).unwrap().tabs.len(), 1);
+}
+
+#[test]
+fn full_sized_workspace_round_trips_without_launching_background_shells() {
+    let mut app = App::empty();
+    let mut layout = Layout::initial(true);
+    for _ in 1..16 {
+        layout = Layout::Split {
+            vertical: true,
+            ratio: 0.5,
+            a: Box::new(layout),
+            b: Box::new(Layout::Leaf {
+                directory: "/example".into(),
+                focus: false,
+            }),
+        };
+    }
+    for id in 1..=64 {
+        app.tabs.push(Tab::deferred(id, &layout));
+    }
+    app.index = 60;
+    app.tabs[60].title = "Active".into();
+    app.tabs[1].pinned = true;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.json");
+    app.save_session(&path).unwrap();
+    let ws = Workspace::read(&path).unwrap();
+    let mut restored = App::empty();
+    let index = restored.restore_tabs(ws, None);
+    assert_eq!(restored.tabs[index].name(), "Active");
+    assert!(restored.tabs[0].pinned);
+    assert!(restored.tabs.iter().all(|t| {
+        t.panes.len() == 16
+            && t.panes
+                .iter()
+                .all(|(_, s)| s.input.is_none() && s.term.grid.cols() == 1)
+    }));
+    restored.index = index;
+    restored.save_session(&path).unwrap();
+    assert_eq!(Workspace::read(&path).unwrap().tabs.len(), 64);
+    restored.tabs.push(Tab::deferred(65, &layout));
+    assert!(restored.save_session(&path).is_err());
+    assert_eq!(Workspace::read(&path).unwrap().tabs.len(), 64);
 }

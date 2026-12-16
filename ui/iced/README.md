@@ -65,7 +65,7 @@ y una distribución en `iced/settings.json` e `iced/workspace.json` dentro de
 `WEFT_DATA_DIR` o del directorio de datos habitual de Weft. Al restaurar,
 se añaden pestañas con procesos nuevos, directorios, divisiones y foco.
 En Ajustes → Apariencia → Paneles puedes activar la restauración al iniciar.
-Al cerrar la ventana se guarda la última distribución (hasta 32 paneles) en
+Al cerrar la ventana se guarda la última distribución en
 `iced/last-session.json`. Los comandos anteriores, el historial y los procesos
 no se recuperan. Si Weft no puede guardar la distribución, puedes cancelar
 el cierre para corregir el problema o elegir **Salir sin guardar**.
@@ -86,7 +86,10 @@ y elige **⋯ → Administrar espacios → Importar espacios de Weft 0.1.x**.
 La importación crea una copia temporal de `weft.redb` y omite los nombres
 que ya existen en el perfil nativo. Los espacios importados aparecen en la
 barra lateral. Ábrelos desde allí para iniciar los nuevos procesos.
-Cada distribución admite hasta 32 paneles.
+Cada distribución admite hasta 64 pestañas con hasta 32 paneles por pestaña.
+Al restaurar se inician solo los procesos de la pestaña activa. Las otras
+pestañas conservan sus directorios y divisiones. Sus shells se abren al
+seleccionarlas por primera vez y siguen activos al cambiar de pestaña.
 
 Al cerrar la ventana, Weft guarda el tamaño y el estado maximizado en
 `iced/window.json`. También guarda la posición cuando el escritorio la

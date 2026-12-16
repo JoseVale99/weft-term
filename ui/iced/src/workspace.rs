@@ -383,10 +383,14 @@ impl Layout {
             b: Box::new(other),
         }
     }
-    fn build(&self) -> Configuration<Screen> {
+    fn build(&self, deferred: bool) -> Configuration<Screen> {
         match self {
             Self::Leaf { directory, focus } => {
-                let mut s = Screen::new();
+                let mut s = if deferred {
+                    Screen::with_size(1, 1)
+                } else {
+                    Screen::new()
+                };
                 s.directory = directory.clone();
                 s.initial_focus = *focus;
                 Configuration::Pane(s)
@@ -403,8 +407,8 @@ impl Layout {
                     Axis::Horizontal
                 },
                 ratio: ratio.clamp(0.05, 0.95),
-                a: Box::new(a.build()),
-                b: Box::new(b.build()),
+                a: Box::new(a.build(deferred)),
+                b: Box::new(b.build(deferred)),
             },
         }
     }
@@ -421,6 +425,7 @@ pub struct Group {
     pub name: String,
 }
 pub struct Tab {
+    pub deferred: bool,
     pub group: Group,
     pub pinned: bool,
     pub title: String,
@@ -430,7 +435,15 @@ pub struct Tab {
 }
 impl Tab {
     pub fn new(id: u64, layout: &Layout) -> Self {
-        let panes = pane_grid::State::with_configuration(layout.build());
+        Self::from_layout(id, layout, false)
+    }
+    // Retain every directory and split for search and snapshots, but allocate
+    // full grids and PTYs only when the user first visits the restored tab.
+    pub fn deferred(id: u64, layout: &Layout) -> Self {
+        Self::from_layout(id, layout, true)
+    }
+    fn from_layout(id: u64, layout: &Layout, deferred: bool) -> Self {
+        let panes = pane_grid::State::with_configuration(layout.build(deferred));
         let active = *panes
             .iter()
             .find(|(_, s)| s.initial_focus)
@@ -439,6 +452,7 @@ impl Tab {
             .0;
         Self {
             id,
+            deferred,
             panes,
             active,
             title: String::new(),
@@ -497,13 +511,30 @@ pub struct Workspace {
     pub tabs: Vec<Layout>,
     pub active: usize,
 }
+pub const MAX_TABS: usize = 64;
+// Older native files can have all 32 panes in a single tab.
+pub const MAX_PANES: usize = 32;
 impl Workspace {
+    pub fn validate(&self) -> io::Result<()> {
+        if self.active >= self.tabs.len() {
+            return Err(io::Error::other("Distribución no válida"));
+        }
+        if self.tabs.len() > MAX_TABS {
+            return Err(io::Error::other("Máximo 64 pestañas por distribución"));
+        }
+        if self.tabs.iter().any(|layout| layout.count() > MAX_PANES) {
+            return Err(io::Error::other("Máximo 32 paneles por pestaña"));
+        }
+        Ok(())
+    }
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.validate()?;
+        save(path, self)
+    }
     pub fn read(path: &Path) -> io::Result<Self> {
         let data = fs::read(path)?;
         let ws: Self = serde_json::from_slice(&data)?;
-        if ws.active >= ws.tabs.len() || ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
-            return Err(io::Error::other("Distribución no válida"));
-        }
+        ws.validate()?;
         Ok(ws)
     }
 }

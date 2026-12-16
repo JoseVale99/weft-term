@@ -27,7 +27,7 @@ fn translate(node: LayoutNode, tab: &LayoutPane, focus: usize) -> Layout {
 }
 fn convert(record: &str) -> Option<Workspace> {
     let old = WindowLayout::decode(record)?;
-    if old.tabs.is_empty() || old.tabs.len() > 32 {
+    if old.tabs.is_empty() || old.tabs.len() > super::MAX_TABS {
         return None;
     }
     let mut ws = Workspace {
@@ -37,7 +37,6 @@ fn convert(record: &str) -> Option<Workspace> {
         titles: vec![],
         pinned: vec![],
     };
-    let mut count = 0;
     for tab in old.tabs {
         let tree = match &tab.layout {
             Some(layout) => SplitTree::decode(layout)?,
@@ -48,8 +47,7 @@ fn convert(record: &str) -> Option<Workspace> {
             ),
         };
         let leaves = tree.leaves();
-        count += leaves.len();
-        if count > 32 {
+        if leaves.len() > super::MAX_PANES {
             return None;
         }
         let focus = tab
@@ -121,6 +119,12 @@ mod tests {
             focus: 0,
             sidebar: false,
         };
+        let full = WindowLayout {
+            tabs: vec![data.tabs[0].clone(); 64],
+            focus: 63,
+            sidebar: false,
+        };
+        assert_eq!(convert(&full.encode()).unwrap().active, 63);
         old.save_workspace("Démo", &data.encode()).unwrap();
         drop(old);
         let db = root.path().join("weft.redb");
