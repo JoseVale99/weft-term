@@ -412,6 +412,7 @@ impl App {
             self.tool_tabs(Panel::Files),
             row![
                 text_input(self.tr("Buscar archivos…"), &self.file_query)
+                    .id("file-search")
                     .on_input(FileQuery)
                     .on_submit(FindFiles)
                     .style(field(p))

@@ -722,7 +722,7 @@ impl App {
                     accent,
                     11,
                 ));
-            } else if active {
+            } else if active && self.terminal_input_enabled() {
                 header = header.push(label(self.tr("●  En foco"), accent, 12))
             }
             if self.tab().panes.len() > 1 {
@@ -742,7 +742,7 @@ impl App {
             let surface = canvas(Surface {
                 screen: s,
                 id,
-                active: active && self.focused && self.panel.is_none(),
+                active: active && self.focused && self.terminal_input_enabled(),
                 palette: p,
                 prefs: &self.prefs,
                 blink: self.blink,
