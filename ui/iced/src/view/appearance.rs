@@ -658,7 +658,9 @@ impl App {
                     .push(
                         row![
                             label("10 %", muted, 12),
-                            slider(10..=100, pct, Opacity).style(range_style(p)),
+                            slider(10..=100, pct, Opacity)
+                                .on_release(OpacityReleased)
+                                .style(range_style(p)),
                             label("100 %", muted, 12)
                         ]
                         .spacing(12)

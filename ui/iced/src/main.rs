@@ -77,6 +77,12 @@ fn main() -> iced::Result {
         if app.panel == Some(Panel::Search) && app.search.pending.is_some() {
             subs.push(iced::time::every(search::DELAY).map(|_| Message::SearchDue));
         }
+        if app.opacity_changed.is_some() && app.pending_leave.is_none() && app.transfer.is_none() {
+            subs.push(
+                iced::time::every(std::time::Duration::from_millis(400))
+                    .map(|_| Message::OpacityDue),
+            );
+        }
         if app.capture {
             subs.push(
                 iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::Capture),
@@ -219,6 +225,8 @@ enum Message {
     FontQuery(String),
     Density(u8),
     Opacity(u16),
+    OpacityReleased,
+    OpacityDue,
     Cursor(u8),
     Palette(String),
     Context(bool),
@@ -293,7 +301,13 @@ enum Message {
     ChangesReady(u64, Result<Vec<String>, String>),
     CopyString(String),
 }
+enum QuickSetting {
+    Language,
+    Opacity,
+}
+
 struct App {
+    opacity_changed: Option<std::time::Instant>,
     tabs: Vec<Tab>,
     index: usize,
     next: u64,
@@ -376,6 +390,7 @@ impl App {
     fn empty() -> Self {
         let prefs = Preferences::load();
         Self {
+            opacity_changed: None,
             tabs: vec![],
             index: 0,
             next: 0,
@@ -687,6 +702,26 @@ impl App {
             scroll_to("source", AbsoluteOffset { x: 0., y: d.offset }),
             scroll_to("source-x", AbsoluteOffset { x: d.left, y: 0. }),
         ])
+    }
+    // Apply only the control the user touched. Other fields may be an unsaved TOML preview.
+    fn save_quick_setting(&mut self, path: &Path, setting: QuickSetting) {
+        let mut next = self.saved.clone();
+        match setting {
+            QuickSetting::Language => next.english = self.prefs.english,
+            QuickSetting::Opacity => {
+                self.opacity_changed = None;
+                next.opacity = self.prefs.opacity;
+            }
+        }
+        if next != self.saved {
+            match workspace::save(path, &next) {
+                Ok(()) => {
+                    self.saved = next;
+                    self.notice.clear();
+                }
+                Err(error) => self.notice = error.to_string(),
+            }
+        }
     }
     fn appearance_dirty(&self) -> bool {
         self.prefs != self.saved || self.custom_dirty
@@ -1301,6 +1336,7 @@ impl App {
                             return Task::none();
                         }
                     } else {
+                        self.opacity_changed = None;
                         self.prefs = self.saved.clone();
                         if self.custom_dirty {
                             self.themes = workspace::catalog();
@@ -1460,7 +1496,18 @@ impl App {
                 self.prefs.font = n;
                 self.invalidate()
             }
-            Opacity(n) => self.prefs.opacity = f32::from(n) / 100.,
+            Opacity(n) => {
+                self.prefs.opacity = f32::from(n) / 100.;
+                self.opacity_changed = Some(std::time::Instant::now());
+            }
+            OpacityReleased | OpacityDue
+                if self.opacity_changed.is_some_and(|at| {
+                    matches!(msg, OpacityReleased)
+                        || at.elapsed() >= std::time::Duration::from_millis(400)
+                }) =>
+            {
+                self.save_quick_setting(&profile().join("settings.json"), QuickSetting::Opacity)
+            }
             Bind(i, key) => {
                 self.notice = shortcuts::change(&mut self.prefs.desktop.shortcuts, i, key)
                     .err()
@@ -1504,7 +1551,10 @@ impl App {
                 self.section = i;
                 self.notice.clear();
             }
-            Language(s) => self.prefs.english = s == "English",
+            Language(s) => {
+                self.prefs.english = s == "English";
+                self.save_quick_setting(&profile().join("settings.json"), QuickSetting::Language);
+            }
             ImportToml => return self.start_transfer(true),
             ExportToml => return self.start_transfer(false),
             TransferDrop(_) | TransferEdit(_) | TransferAccept | PickToml | TomlPicked(..) => {}
@@ -1517,6 +1567,7 @@ impl App {
             }
             RestartShells => return self.restart_shells(),
             SaveSettings => {
+                self.opacity_changed = None;
                 if self.custom_dirty
                     && let Err(e) =
                         workspace::save_custom(&profile().join("custom.json"), &self.themes)
@@ -2245,4 +2296,28 @@ fn full_sized_workspace_round_trips_without_launching_background_shells() {
     restored.tabs.push(Tab::deferred(65, &layout));
     assert!(restored.save_session(&path).is_err());
     assert_eq!(Workspace::read(&path).unwrap().tabs.len(), 64);
+}
+
+#[test]
+fn quick_settings_persist_individually_without_saving_other_drafts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut app = App::empty();
+    let before = app.saved.clone();
+    app.prefs.font = if before.font == 14 { 16 } else { 14 };
+    app.prefs.english = !before.english;
+    app.prefs.opacity = if before.opacity == 0.45 { 0.75 } else { 0.45 };
+    app.save_quick_setting(&path, QuickSetting::Language);
+    assert_eq!(app.saved.opacity, before.opacity);
+    assert_eq!(app.saved.english, app.prefs.english);
+    app.save_quick_setting(&path, QuickSetting::Opacity);
+    let stored: Preferences = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored.font, before.font);
+    assert_eq!(stored.opacity, app.prefs.opacity);
+    assert_eq!(stored.english, app.prefs.english);
+    assert!(app.appearance_dirty());
+    app.prefs.english = before.english;
+    app.save_quick_setting(dir.path(), QuickSetting::Language);
+    assert_ne!(app.saved.english, app.prefs.english);
+    assert!(!app.notice.is_empty());
 }
