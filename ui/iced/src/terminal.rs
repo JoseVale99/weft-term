@@ -629,7 +629,7 @@ mod tests {
             init.env.retain(|(key, _)| *key != "WEFT_USER_ZDOTDIR_SET");
             init.env.push(("WEFT_USER_ZDOTDIR_SET", "0".into()));
             let mut args: Vec<_> = init.args.iter().map(String::as_str).collect();
-            args.extend(["-c", "ls; ll"]);
+            args.extend(["-c", "ls; ll; ls .; ls -lh .; ls | cat"]);
             let session =
                 Session::spawn_stamped_in(shell, &args, 100, 24, &init.env, Some(dir.path()))
                     .unwrap();
@@ -640,11 +640,13 @@ mod tests {
             screen.feed(&bytes);
             let text = screen.copy_text();
             assert!(
-                text.contains("📁 shell-startup/") && text.contains("📄 sample.txt"),
+                text.matches("📁 shell-startup/").count() == 2
+                    && text.matches("📄 sample.txt").count() == 2
+                    && text.lines().any(|line| line == "sample.txt"),
                 "{shell}: {text}"
             );
             assert!(
-                text.contains("📁 d") && text.contains("📄 -"),
+                text.matches("📁 d").count() >= 4 && text.matches("📄 -").count() == 2,
                 "{shell}: {text}"
             );
         }
