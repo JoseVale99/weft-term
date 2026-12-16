@@ -85,6 +85,17 @@ que ya existen en el perfil nativo. Los espacios importados aparecen en la
 barra lateral. Ábrelos desde allí para iniciar los nuevos procesos.
 Cada distribución admite hasta 32 paneles.
 
+Al cerrar la ventana, Weft guarda el tamaño y el estado maximizado en
+`iced/window.json`. También guarda la posición cuando el escritorio la
+proporciona. En Linux consulta el orden de los botones de la ventana al
+iniciar y al recuperar el foco.
+
+En **Ajustes → Apariencia → Personalizar terminal**, guarda los cambios para
+aplicarlos a las terminales nuevas. Para actualizar también los paneles
+abiertos, elige **Reiniciar terminales…**. El aviso indica cuántos paneles
+cambiarán. Confirmar detiene sus procesos y borra el historial visible de
+esos paneles. Puedes cancelar para seguir trabajando sin interrumpirlos.
+
 El clic derecho sobre la terminal abre Copiar y Pegar. Si un programa captura
 el ratón, mantén Mayús para seleccionar texto o desplazarte por el historial.
 La selección conserva las filas visibles mientras llegan datos nuevos.
@@ -182,3 +193,9 @@ npm en una copia temporal sin .env, en puertos de bucle local. Usar solo
 proyectos de confianza. La copia conserva enlaces simbólicos. La prueba
 comprueba ambos puertos, mide PSS durante diez segundos y cierra los procesos
 de prueba. No hace peticiones de negocio ni mide el uso de la GPU.
+
+Para incluir OpenCode en el tercer panel, usa
+`python3 measure_project.py /ruta/al/proyecto --opencode`. Requiere el
+ejecutable `opencode` en el PATH. La prueba usa un directorio personal
+temporal, comprueba que el proceso siga abierto durante el muestreo y
+no envía mensajes al modelo. Mide la interfaz en espera.
