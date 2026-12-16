@@ -35,6 +35,8 @@ impl App {
             "Buscar carpetas" => "Search folders",
             "Buscar en el espacio" => "Search workspace",
             "Buscar ramas locales" => "Search local branches",
+            "Árbol limpio" => "Clean working tree",
+            "Estado de Git" => "Git status",
             "Cambios locales" => "Local changes",
             "Cancelar" => "Cancel",
             "Cancelar selección de terminal" => "Clear terminal selection",

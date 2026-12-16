@@ -614,25 +614,42 @@ impl App {
         ]
         .align_y(Center)
         .spacing(6);
-        if !current.branch.is_empty() {
-            crumbs = crumbs.push(control(
-                icon!("git-branch"),
-                &shorten(&current.branch, 26),
-                accent,
-                Open(Panel::Prompt(Kind::Branch)),
+        let status = self.git.status.as_ref();
+        let branch = status.map_or(current.branch.as_str(), |s| s.branch.as_str());
+        if !branch.is_empty() {
+            crumbs = crumbs.push(tip(
+                control(
+                    icon!("git-branch"),
+                    &shorten(branch, 26),
+                    accent,
+                    Open(Panel::Prompt(Kind::Branch)),
+                ),
+                branch,
+                p,
+                tooltip::Position::Bottom,
             ))
         }
+        let changes = self.tr(match status {
+            Some(s) if s.dirty => "Cambios locales",
+            Some(_) => "Árbol limpio",
+            None => "Estado de Git",
+        });
         crumbs = crumbs
             .push(control(icon!("folder"), "", muted, Open(Panel::Files)))
-            .push(control(
-                icon!("folder-open"),
-                if compact {
-                    ""
-                } else {
-                    self.tr("Cambios locales")
-                },
-                muted,
-                Open(Panel::Changes),
+            .push(tip(
+                control(
+                    icon!("folder-open"),
+                    if compact || status.is_none() {
+                        ""
+                    } else {
+                        changes
+                    },
+                    muted,
+                    Open(Panel::Changes),
+                ),
+                changes,
+                p,
+                tooltip::Position::Bottom,
             ))
             .push(control(
                 icon!("panel-right"),

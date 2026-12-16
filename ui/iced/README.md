@@ -108,7 +108,11 @@ La selección conserva las filas visibles mientras llegan datos nuevos.
 Pulsa Esc para volver a ver la salida actual.
 El cursor deja de parpadear después de seis intervalos sin interacción.
 
-Cambios locales consulta Git al abrirse y muestra hasta 300 entradas.
+La cabecera muestra la rama y si hay cambios locales. Se actualiza al
+cambiar de panel o directorio, al volver el prompt integrado, al guardar un
+archivo y al recuperar el foco. Los cambios externos pueden tardar hasta la
+siguiente interacción en aparecer. Pulsa el estado de Git para consultar
+el repositorio y ver hasta 300 entradas.
 Panel derecho permite copiar comandos de los bloques del shell y explorar
 hasta 500 entradas por directorio. El editor conserva varios borradores en memoria
 y archivos de texto UTF-8 de hasta 64 KiB. Guardar comprueba si cambió el

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod chat;
 mod chrome;
+mod git_context;
 mod links;
 mod messages;
 mod search;
@@ -52,7 +53,7 @@ fn main() -> iced::Result {
             app.controls = chrome::controls();
             (app, task)
         },
-        App::update,
+        App::handle,
         App::view,
     )
     .title("Weft")
@@ -288,6 +289,7 @@ enum Message {
     SaveFile,
     DiscardFile,
     ResolveLeave(bool),
+    GitContext(Option<git_context::Status>),
     ChangesReady(u64, Result<Vec<String>, String>),
     CopyString(String),
 }
@@ -338,6 +340,7 @@ struct App {
     filter: usize,
     section: usize,
     document: Option<project::Document>,
+    git: git_context::Tracker,
     generation: u64,
     changes: Vec<String>,
     capture: bool,
@@ -419,6 +422,7 @@ impl App {
             filter: 0,
             section: 0,
             document: None,
+            git: Default::default(),
             generation: 0,
             changes: vec![],
             capture: std::env::args().any(|a| a == "--capture"),
