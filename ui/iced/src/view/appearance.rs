@@ -130,6 +130,7 @@ impl App {
         let span = |value: &str, color| {
             label(value, color, prefs.font.into())
                 .font(font)
+                .shaping(iced::widget::text::Shaping::Advanced)
                 .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
                     height,
                 )))
