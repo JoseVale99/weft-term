@@ -91,14 +91,30 @@ fn main() -> iced::Result {
         let s = app.tab().current();
         if app.blinks_left > 0
             && app.focused
-            && app.panel.is_none()
+            && app.terminal_input_enabled()
             && s.error.is_none()
             && s.offset == 0
+            && s.selection.is_none()
             && s.term.grid.cursor_visible
         {
             subs.push(
                 iced::time::every(std::time::Duration::from_millis(530)).map(|_| Message::Blink),
             )
+        }
+        // Text inputs consume their own keystrokes. Track focus changes too so
+        // unhandled control keys never leak from file search into the shell.
+        if app.panel == Some(Panel::Files) {
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                    iced::mouse::Button::Left,
+                ))
+                | iced::Event::Touch(iced::touch::Event::FingerPressed { .. })
+                | iced::Event::Keyboard(keyboard::Event::KeyReleased {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => Some(Message::CheckFileFocus),
+                _ => None,
+            }));
         }
         if app.drag_tab.is_some() {
             subs.push(iced::event::listen_with(|event, _, _| match event {
@@ -285,6 +301,8 @@ enum Message {
     Stop,
     ClearChat,
     File(PathBuf),
+    CheckFileFocus,
+    FileSearchFocused(bool),
     FileQuery(String),
     FindFiles,
     Found(u64, Result<(Vec<PathBuf>, bool), String>),
@@ -345,6 +363,7 @@ struct App {
     chat: chat::Chat,
     files: Vec<(PathBuf, bool)>,
     file_root: PathBuf,
+    file_search_focused: bool,
     file_query: String,
     theme_data: String,
     swatch: usize,
@@ -428,6 +447,7 @@ impl App {
             chat: Default::default(),
             files: vec![],
             file_root: PathBuf::new(),
+            file_search_focused: false,
             file_query: String::new(),
             theme_data: String::new(),
             swatch: 0,
@@ -451,6 +471,12 @@ impl App {
             .iter()
             .find(|p| p.name == self.prefs.theme)
             .unwrap_or(&self.themes[0])
+    }
+    fn terminal_input_enabled(&self) -> bool {
+        self.panel.is_none()
+            || (self.panel == Some(Panel::Files)
+                && self.document.is_none()
+                && !self.file_search_focused)
     }
     fn tab(&self) -> &Tab {
         self.tabs.get(self.index).unwrap_or_else(|| {
@@ -774,6 +800,9 @@ impl App {
             _ => {}
         }
         let task = self.dispatch(msg);
+        if self.panel != Some(Panel::Files) {
+            self.file_search_focused = false;
+        }
         if let Some(tool @ (Panel::Files | Panel::History | Panel::Search)) = self.panel {
             self.last_tool = tool;
         }
@@ -1370,6 +1399,10 @@ impl App {
                 }
             }
             DiscardFile => {}
+            CheckFileFocus => {
+                return iced::widget::operation::is_focused("file-search").map(FileSearchFocused);
+            }
+            FileSearchFocused(focused) => self.file_search_focused = focused,
             FileQuery(q) => self.file_query = q,
             FindFiles => {
                 self.generation += 1;
@@ -1525,7 +1558,12 @@ impl App {
                     Directory => d.prompt_hide_directory = !value,
                     Git => d.prompt_hide_git = !value,
                     Icons => d.listing_icons = value,
-                    Vertical => d.vertical_tabs = value,
+                    Vertical => {
+                        d.vertical_tabs = value;
+                        if value {
+                            self.prefs.sidebar = true;
+                        }
+                    }
                     CloseLeft => d.tab_close_left = value,
                     Explorer => d.show_explorer = value,
                     RestoreSession => self.prefs.restore_session = value,
@@ -1756,7 +1794,7 @@ impl App {
                 {
                     return self.update(Switch((self.index + 1) % self.tabs.len()));
                 }
-                if self.tabs.is_empty() || self.panel.is_some() {
+                if self.tabs.is_empty() || !self.terminal_input_enabled() {
                     return Task::none();
                 }
                 let bytes = terminal::encode(key.as_ref(), modifiers, text.as_deref());
@@ -2320,4 +2358,54 @@ fn quick_settings_persist_individually_without_saving_other_drafts() {
     app.save_quick_setting(dir.path(), QuickSetting::Language);
     assert_ne!(app.saved.english, app.prefs.english);
     assert!(!app.notice.is_empty());
+}
+
+#[test]
+fn vertical_tabs_preview_expands_sessions_and_discard_restores_sidebar() {
+    use Message::*;
+    let mut app = App::empty();
+    app.prefs.sidebar = false;
+    app.prefs.desktop.vertical_tabs = false;
+    app.saved = app.prefs.clone();
+    let _ = app.update(Open(Panel::Settings));
+    let _ = app.update(OptionChanged(OptionKey::Vertical, true));
+    assert!(app.prefs.sidebar && app.prefs.desktop.vertical_tabs);
+    let _ = app.update(Open(Panel::Usage));
+    let _ = app.update(ResolveLeave(false));
+    assert!(!app.prefs.sidebar && !app.prefs.desktop.vertical_tabs);
+}
+
+#[test]
+fn startup_explorer_keeps_terminal_input_and_modal_panels_block_it() {
+    use iced::keyboard::{
+        Key, Location, Modifiers,
+        key::{Code, Physical},
+    };
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    let id = app.tab().active;
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    app.active().panes.get_mut(id).unwrap().input = Some(std::sync::Arc::new(tx));
+    let key = Message::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Character("a".into()),
+        modified_key: Key::Character("a".into()),
+        physical_key: Physical::Code(Code::KeyA),
+        location: Location::Standard,
+        modifiers: Modifiers::empty(),
+        text: Some("a".into()),
+        repeat: false,
+    });
+    let _ = app.update(Message::Open(Panel::Files));
+    let _ = app.update(key.clone());
+    assert_eq!(rx.try_recv().unwrap(), b"a");
+    assert_eq!(app.panel, Some(Panel::Files));
+    let _ = app.update(Message::FileSearchFocused(true));
+    let _ = app.update(key.clone());
+    assert!(rx.try_recv().is_err());
+    let _ = app.update(Message::FileSearchFocused(false));
+    let _ = app.update(key.clone());
+    assert_eq!(rx.try_recv().unwrap(), b"a");
+    let _ = app.update(Message::Open(Panel::Settings));
+    let _ = app.update(key);
+    assert!(rx.try_recv().is_err());
 }

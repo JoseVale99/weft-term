@@ -222,7 +222,7 @@ impl Default for Geometry {
     fn default() -> Self {
         Self {
             width: 1440.,
-            height: 860.,
+            height: 900.,
             position: None,
             maximized: false,
         }

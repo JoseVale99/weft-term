@@ -142,6 +142,10 @@ impl App {
             "Seleccionar archivo TOML" => "Select a TOML file",
             "Panel derecho" => "Right panel",
             "Historial" => "History",
+            "Selección" => "Selection",
+            "Clic derecho o" => "Right-click or",
+            "para copiar" => "to copy",
+            "volver" => "return",
             "Guardar espacio de trabajo" => "Save workspace",
             "Guarda las pestañas de este espacio, sus divisiones y directorios. Un nombre existente actualiza ese espacio." => {
                 "Save this workspace’s tabs, splits and directories. Using an existing name updates that workspace."

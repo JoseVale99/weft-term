@@ -248,64 +248,77 @@ impl App {
         );
         let vertical = self.prefs.desktop.vertical_tabs;
         let mut items = column![].spacing(3);
-        let mut strip = row![].spacing(4).align_y(Center);
+        let mut strip = row![].spacing(4).align_y(Center).height(42);
         let names: Vec<_> = self.tabs.iter().map(|t| t.name()).collect();
         let numbers = session_numbers(&names);
-        for (i, name) in names.iter().enumerate() {
-            if vertical
-                && self.prefs.sidebar
-                && (i == 0 || self.tabs[i].pinned != self.tabs[i - 1].pinned)
-            {
-                items = items.push(
-                    container(label(
-                        self.tr(if self.tabs[i].pinned {
-                            "  Fijadas"
-                        } else {
-                            "  Abiertas"
-                        }),
-                        muted,
-                        12,
-                    ))
-                    .padding([3, 0]),
-                );
-            }
-            let selected = !settings && self.index == i;
-            let expanded = !vertical || self.prefs.sidebar;
-            let title = if expanded {
-                shorten(name, if numbers[i].is_some() { 15 } else { 20 })
-            } else {
-                (i + 1).to_string()
-            };
-            let mut caption = row![
-                label(title, if selected { accent } else { fg }, 13)
-                    .wrapping(iced::widget::text::Wrapping::None)
-            ]
-            .align_y(Center)
-            .spacing(5);
-            if expanded && let Some(n) = numbers[i] {
-                caption = caption.push(label(format!("#{n}"), muted, 11));
-            }
-            let mut entry = row![].align_y(Center);
-            if self.tabs[i].pinned && expanded {
-                entry = entry.push(label(" ◆", accent, 10));
-            }
-            let position = if vertical {
-                tooltip::Position::Right
-            } else {
-                tooltip::Position::Bottom
-            };
-            let close = || {
-                tip(
-                    control(icon!("x"), "", muted, CloseTab(i)),
-                    self.tr("Cerrar sesión"),
-                    p,
-                    position,
+        // Horizontal tabs also appear in the expanded sessions list.
+        for vertical in
+            std::iter::once(vertical).chain((!vertical && self.prefs.sidebar).then_some(true))
+        {
+            for (i, name) in names.iter().enumerate() {
+                if vertical
+                    && self.prefs.sidebar
+                    && (i == 0 || self.tabs[i].pinned != self.tabs[i - 1].pinned)
+                {
+                    items = items.push(
+                        container(label(
+                            self.tr(if self.tabs[i].pinned {
+                                "  Fijadas"
+                            } else {
+                                "  Abiertas"
+                            }),
+                            muted,
+                            12,
+                        ))
+                        .padding([3, 0]),
+                    );
+                }
+                let selected = !settings && self.index == i;
+                let expanded = !vertical || self.prefs.sidebar;
+                let title = if expanded {
+                    shorten(name, if numbers[i].is_some() { 15 } else { 20 })
+                } else {
+                    (i + 1).to_string()
+                };
+                let mut caption = row![
+                    label(title, if selected { accent } else { fg }, 13)
+                        .font(Font {
+                            weight: iced::font::Weight::Semibold,
+                            ..Default::default()
+                        })
+                        .wrapping(iced::widget::text::Wrapping::None)
+                ]
+                .align_y(Center)
+                .spacing(5);
+                if expanded && let Some(n) = numbers[i] {
+                    caption = caption.push(label(format!("#{n}"), muted, 11));
+                }
+                let mut entry = row![].align_y(Center);
+                if self.tabs[i].pinned && expanded {
+                    entry = entry.push(label(" ◆", accent, 10));
+                }
+                let position = if vertical {
+                    tooltip::Position::Right
+                } else {
+                    tooltip::Position::Bottom
+                };
+                let close = || {
+                    tip(
+                        control(icon!("x"), "", muted, CloseTab(i)),
+                        self.tr("Cerrar sesión"),
+                        p,
+                        position,
+                    )
+                };
+                if expanded && self.prefs.desktop.tab_close_left {
+                    entry = entry.push(close())
+                }
+                let tab = mouse_area(
+                    container(caption)
+                        .clip(true)
+                        .width(Fill)
+                        .padding([if vertical { 9 } else { 7 }, 8]),
                 )
-            };
-            if expanded && self.prefs.desktop.tab_close_left {
-                entry = entry.push(close())
-            }
-            let tab = mouse_area(container(caption).clip(true).width(Fill).padding([9, 8]))
                 .interaction(if self.drag_tab.is_some() {
                     iced::mouse::Interaction::Grabbing
                 } else {
@@ -315,40 +328,46 @@ impl App {
                 .on_double_click(Rename(i))
                 .on_right_press(Rename(i))
                 .on_middle_press(CloseTab(i));
-            let directory = &self.tabs[i].current().directory;
-            let hint = if directory.is_empty() {
-                name.clone()
-            } else {
-                format!("{name}\n{directory}")
-            };
-            entry = entry.push(tip(tab, hint, p, position));
-            if expanded && !self.prefs.desktop.tab_close_left {
-                entry = entry.push(close())
-            }
-            let target = self.drop_tab == Some(i);
-            let entry = container(entry).style(move |_| {
-                container::background(if selected {
-                    alpha(accent, 0.055)
+                let directory = &self.tabs[i].current().directory;
+                let hint = if directory.is_empty() {
+                    name.clone()
                 } else {
-                    Color::TRANSPARENT
-                })
-                .border(
-                    iced::border::rounded(7)
-                        .width(if target { 1. } else { 0. })
-                        .color(accent),
-                )
-            });
-            let entry = mouse_area(entry.width(if vertical {
-                Fill
-            } else {
-                iced::Length::Fixed(171.)
-            }))
-            .on_enter(HoverTab(i))
-            .on_exit(LeaveTab(i));
-            if vertical {
-                items = items.push(entry)
-            } else {
-                strip = strip.push(entry)
+                    format!("{name}\n{directory}")
+                };
+                entry = entry.push(tip(tab, hint, p, position));
+                if expanded && !self.prefs.desktop.tab_close_left {
+                    entry = entry.push(close())
+                }
+                let target = self.drop_tab == Some(i);
+                let entry = container(entry).style(move |_| {
+                    container::background(if selected {
+                        alpha(accent, 0.055)
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .border(
+                        iced::border::rounded(7)
+                            .width(if target { 1. } else { 0. })
+                            .color(accent),
+                    )
+                });
+                let entry = mouse_area(entry.width(if vertical {
+                    Fill
+                } else {
+                    iced::Length::Fixed(
+                        (name.chars().take(20).count() as f32 * 8.
+                            + 48.
+                            + if numbers[i].is_some() { 24. } else { 0. })
+                        .min(220.),
+                    )
+                }))
+                .on_enter(HoverTab(i))
+                .on_exit(LeaveTab(i));
+                if vertical {
+                    items = items.push(entry)
+                } else {
+                    strip = strip.push(entry)
+                }
             }
         }
         let controls = |buttons: &[crate::chrome::Control]| {
@@ -376,7 +395,6 @@ impl App {
                 } else {
                     El::from(container(space().width(1).height(32)).style(paint(alpha(fg, 0.09))))
                 },
-                space().width(4),
                 container(glyph(icon!("square-terminal"), p.base, 16))
                     .padding(5)
                     .style(move |_| container::background(accent).border(iced::border::rounded(6))),
@@ -389,15 +407,11 @@ impl App {
                 } else {
                     El::from(scrollable(strip).horizontal().height(42).width(Fill))
                 },
-                mouse_area(
-                    space()
-                        .height(if settings { 37 } else { 42 })
-                        .width(if vertical {
-                            Fill
-                        } else {
-                            iced::Length::Fixed(35.)
-                        })
-                )
+                mouse_area(space().height(47).width(if vertical {
+                    Fill
+                } else {
+                    iced::Length::Fixed(35.)
+                }))
                 .on_press(Window(Win::Move))
                 .on_double_click(Window(Win::Max)),
                 control(icon!("plus"), "", muted, New),
@@ -406,21 +420,31 @@ impl App {
                     row![]
                 } else {
                     row![
-                        control(icon!("search"), self.tr("Buscar"), fg, Open(Panel::Search)),
+                        control(
+                            icon!("search"),
+                            self.tr("Buscar"),
+                            muted,
+                            Open(Panel::Search)
+                        ),
                         control(
                             icon!("columns-2"),
                             self.tr("Dividir"),
-                            fg,
+                            muted,
                             Open(Panel::Split)
                         ),
-                        control(icon!("ellipsis"), "", fg, Open(Panel::Menu))
+                        control(icon!("ellipsis"), "", muted, Open(Panel::Menu))
                     ]
-                    .spacing(4)
+                    .spacing(12)
+                },
+                if self.controls.right.is_empty() {
+                    space().width(0).into()
+                } else {
+                    El::from(container(space().width(1).height(32)).style(paint(alpha(fg, 0.06))))
                 },
                 controls(&self.controls.right)
             ]
-            .padding([2, 12])
-            .spacing(4)
+            .padding([2, 8])
+            .spacing(6)
             .align_y(Center),
         )
         .style(paint(alpha(p.panel, 0.85)));
@@ -459,15 +483,15 @@ impl App {
                                 13
                             )
                         ]
-                        .spacing(8)
+                        .spacing(if self.prefs.sidebar { 8 } else { 0 })
                         .align_y(Center),
                     )
                     .width(Fill)
                     .padding(10)
                     .on_press(Dismiss)
                     .style(move |_, _| button::Style {
-                        background: Some(alpha(accent, 0.05).into()),
-                        border: iced::border::rounded(7).color(accent).width(1.5),
+                        background: Some(alpha(accent, 0.12).into()),
+                        border: iced::border::rounded(7),
                         ..Default::default()
                     }),
                 );
@@ -505,21 +529,6 @@ impl App {
                 .push(control(icon!("panel-left"), "", fg, Sidebar))
                 .push(control(icon!("plus"), "", fg, New))
         }
-        if !self.prefs.desktop.vertical_tabs {
-            tabs = column![
-                control(
-                    icon!("plus"),
-                    if self.prefs.sidebar {
-                        self.tr("Nueva pestaña")
-                    } else {
-                        ""
-                    },
-                    muted,
-                    New
-                ),
-                control(icon!("panel-left"), "", muted, Sidebar)
-            ];
-        }
         let side_scroll = || {
             scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new()
@@ -553,12 +562,17 @@ impl App {
                         .height((self.spaces.len().min(4) * 31) as f32),
                 );
         } else if !self.prefs.sidebar {
-            tabs = tabs.push(tip(
+            let folder = tip(
                 control(icon!("folder-open"), "", muted, Sidebar),
                 self.tr("Espacios guardados"),
                 p,
                 tooltip::Position::Right,
-            ));
+            );
+            tabs = if vertical {
+                tabs.push(folder)
+            } else {
+                column![folder, space().height(Fill)]
+            };
         }
         let sidebar = container(tabs.push(line(fg)).push(tools))
             .padding([10, 6])
@@ -608,9 +622,14 @@ impl App {
                 )
             });
         let mut crumbs = row![
-            container(mono(shorten(&current.directory, 46), muted))
-                .clip(true)
-                .width(Fill)
+            button(
+                container(mono(shorten(&current.directory, 46), muted))
+                    .clip(true)
+                    .width(Fill)
+            )
+            .padding(0)
+            .style(style(fg, false))
+            .on_press(Open(Panel::Files))
         ]
         .align_y(Center)
         .spacing(6);
@@ -634,40 +653,44 @@ impl App {
             Some(_) => "Árbol limpio",
             None => "Estado de Git",
         });
-        crumbs = crumbs
-            .push(control(icon!("folder"), "", muted, Open(Panel::Files)))
-            .push(tip(
+        if status.is_some() || !branch.is_empty() {
+            crumbs = crumbs.push(tip(
                 control(
                     icon!("folder-open"),
-                    if compact || status.is_none() {
-                        ""
-                    } else {
-                        changes
-                    },
+                    if compact { "" } else { changes },
                     muted,
                     Open(Panel::Changes),
                 ),
                 changes,
                 p,
                 tooltip::Position::Bottom,
-            ))
-            .push(control(
-                icon!("panel-right"),
-                if compact {
-                    ""
-                } else {
-                    self.tr("Panel derecho")
-                },
-                if self.panel == Some(self.last_tool) {
-                    accent
-                } else {
-                    muted
-                },
-                self.toggle_tools(),
             ));
+        }
+        let open = self.panel == Some(self.last_tool);
+        let toggle: El<'_> = if compact {
+            control(
+                icon!("panel-right"),
+                "",
+                if open { accent } else { muted },
+                self.toggle_tools(),
+            )
+        } else {
+            button(label(
+                self.tr("Panel derecho"),
+                if open { accent } else { muted },
+                13,
+            ))
+            .padding([6, 10])
+            .style(style(accent, open))
+            .on_press(self.toggle_tools())
+            .into()
+        };
+        crumbs = crumbs.push(toggle);
         let context = container(crumbs)
-            .padding([8, 12])
-            .style(paint(alpha(p.panel, 0.38)));
+            .height(46)
+            .align_y(Center)
+            .padding([0, 12])
+            .style(paint(p.base));
         let mut root = self.tab().panes.layout();
         while let pane_grid::Node::Split { a, .. } = root {
             root = a;
@@ -690,7 +713,7 @@ impl App {
                 space().width(Fill)
             ]
             .align_y(Center)
-            .spacing(6);
+            .spacing(8);
             if let Some(reason) = &s.error {
                 header = header.push(label(self.tr(reason), accent, 11))
             } else if s.directory_fallback {
@@ -699,40 +722,57 @@ impl App {
                     accent,
                     11,
                 ));
-            } else if s.offset > 0 {
-                header = header.push(
-                    button(label(
-                        format!("{} · {}  ↓", self.tr("Historial"), s.offset),
-                        accent,
-                        11,
-                    ))
-                    .style(style(fg, false))
-                    .on_press(Scroll(id, -(s.offset as isize))),
-                )
-            } else if active {
-                header = header.push(label(self.tr("●  En foco"), accent, 11))
+            } else if active && self.terminal_input_enabled() {
+                header = header.push(label(self.tr("●  En foco"), accent, 12))
             }
             if self.tab().panes.len() > 1 {
-                header = header.push(control(icon!("x"), "", muted, Close(id)));
+                header = header.push(
+                    button(glyph(icon!("x"), muted, 14))
+                        .padding(4)
+                        .style(style(fg, false))
+                        .on_press(Close(id)),
+                );
             }
-            let head = container(header)
-                .padding([2, 8])
-                .style(paint(alpha(p.panel, 0.8)));
+            let head = container(header).padding([3, 8]).style(paint(p.base));
             let edge = container(space().height(2).width(Fill)).style(paint(if active {
                 accent
             } else {
-                alpha(muted, 0.13)
+                p.base
             }));
             let surface = canvas(Surface {
                 screen: s,
                 id,
-                active,
+                active: active && self.focused && self.terminal_input_enabled(),
                 palette: p,
                 prefs: &self.prefs,
-                blink: self.blink || self.panel.is_some(),
+                blink: self.blink,
             })
             .width(Fill)
             .height(Fill);
+            let mut surface = iced::widget::stack![surface];
+            if s.selection.is_some() || s.offset > 0 {
+                let mut hints = row![].spacing(12).align_y(Center);
+                if s.selection.is_some() {
+                    hints = hints.push(label(self.selection_hint(), Color::WHITE, 12));
+                }
+                if s.offset > 0 {
+                    hints = hints.push(
+                        button(label(self.history_hint(s.offset), Color::WHITE, 12))
+                            .padding(0)
+                            .style(style(Color::WHITE, false))
+                            .on_press(Scroll(id, -(s.offset as isize))),
+                    );
+                }
+                let badge = container(hints.wrap()).padding([6, 12]).style(|_| {
+                    container::background(alpha(Color::BLACK, 0.7)).border(iced::border::rounded(6))
+                });
+                surface = surface.push(
+                    container(badge)
+                        .align_right(Fill)
+                        .align_bottom(Fill)
+                        .padding(12),
+                );
+            }
             let mut pane = column![edge, head, line(fg)];
             if active && let Some(Panel::Prompt(kind)) = self.panel {
                 let offset =
@@ -828,14 +868,7 @@ impl App {
                     );
                 }
             }
-            pane_grid::Content::new(pane).style(move |_| container::Style {
-                border: iced::Border {
-                    width: 1.,
-                    color: alpha(fg, 0.052),
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
+            pane_grid::Content::new(pane)
         })
         .style(move |theme| {
             let mut g = pane_grid::default(theme);
@@ -854,8 +887,7 @@ impl App {
         .spacing(6)
         .min_size(124.);
         let count = self.tab().panes.len();
-        let mut footer_items =
-            row![label(format!("Terminal  ·  {}", p.label), muted, 12)].spacing(12);
+        let mut footer_items = row![mono(format!("Terminal · {}", p.label), muted)].spacing(12);
         if self.width > 1050. && self.panel.is_none() && !current.links().is_empty() {
             let key = if std::env::consts::OS == "macos" {
                 "⌘"
@@ -892,7 +924,7 @@ impl App {
             .align_y(Center),
         )
         .padding([4, 9])
-        .style(paint(alpha(p.panel, 0.58)));
+        .style(paint(p.base));
         let content = column![context, line(fg), grid, line(fg), footer].width(Fill);
         let mut body = row![
             sidebar,
@@ -1290,4 +1322,39 @@ fn shortcut_labels_are_localized_without_changing_physical_codes() {
     app.prefs.english = true;
     assert_eq!(app.tr("Ctrl Alt Shift"), "Ctrl Alt Shift");
     assert_eq!(app.tr("Cerrar sesión"), "Close session");
+}
+
+impl App {
+    fn selection_hint(&self) -> String {
+        format!(
+            "{} · {} {} {}",
+            self.tr("Selección"),
+            self.tr("Clic derecho o"),
+            split_hint(&self.prefs.desktop.shortcuts.copy, self.tr("Ctrl Shift")),
+            self.tr("para copiar")
+        )
+    }
+    fn history_hint(&self, offset: usize) -> String {
+        format!(
+            "{} · {offset} {} · {} {} ↓",
+            self.tr("Historial"),
+            self.tr("líneas"),
+            key_label(&self.prefs.desktop.shortcuts.return_live),
+            self.tr("volver")
+        )
+    }
+}
+
+#[test]
+fn terminal_hints_follow_language_and_remapped_keys() {
+    let mut app = App::empty();
+    app.prefs.desktop.shortcuts.copy = "KeyY".into();
+    app.prefs.desktop.shortcuts.return_live = "Escape".into();
+    app.prefs.english = false;
+    assert_eq!(
+        app.selection_hint(),
+        "Selección · Clic derecho o Ctrl Mayús Y para copiar"
+    );
+    app.prefs.english = true;
+    assert_eq!(app.history_hint(12), "History · 12 lines · Esc return ↓");
 }

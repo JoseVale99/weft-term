@@ -71,7 +71,7 @@ fn card<'a>(t: &Colors, p: &Colors) -> El<'a> {
     }
     button(column![preview, caption].spacing(11))
         .padding(12)
-        .height(128)
+        .height(131)
         .width(Fill)
         .on_press(Palette(t.name.clone()))
         .style(move |_, state| button::Style {
@@ -333,7 +333,7 @@ impl App {
                 Open(Panel::Provider),
             ));
         let nav = container(rail)
-            .padding([20, 12])
+            .padding([24, 12])
             .width(222)
             .height(Fill)
             .style(paint(p.panel));
@@ -368,7 +368,7 @@ impl App {
         ]
         .spacing(12)
         .align_y(Center);
-        let edge = alpha(fg, 0.095);
+        let edge = alpha(fg, 0.035);
         let language = container(
             row![
                 label(tr("Idioma", "Language"), fg, 14),
@@ -480,7 +480,7 @@ impl App {
                     }
                     scrollable(
                         container(cards)
-                            .padding(iced::Padding::from([4, 6]))
+                            .padding(iced::Padding::from([10, 6]))
                             .width(Fill),
                     )
                     .direction(scrollable::Direction::Vertical(
@@ -492,7 +492,7 @@ impl App {
                 content = content
                     .push(current)
                     .push(bar)
-                    .push(container(gallery).height(380).width(Fill));
+                    .push(container(gallery).height(386).width(Fill));
             }
             1 => {
                 let filter = self.font_query.trim().to_lowercase();
@@ -890,9 +890,13 @@ impl App {
         ]
         .spacing(15);
         let main = scrollable(
-            container(column![header, language, body, space().height(2), actions].spacing(15))
-                .width(Fill)
-                .padding([24, 40]),
+            container(
+                container(column![header, language, body, space().height(2), actions].spacing(16))
+                    .width(Fill)
+                    .max_width(1024)
+                    .padding([24, 40]),
+            )
+            .center_x(Fill),
         )
         .direction(scrollable::Direction::Vertical(
             scrollable::Scrollbar::new().width(3).scroller_width(3),

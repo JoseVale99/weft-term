@@ -289,9 +289,6 @@ impl Screen {
             self.cache.clear();
         }
     }
-    pub fn frozen(&self) -> bool {
-        self.frozen.is_some()
-    }
     pub fn visible_row(&self, y: usize) -> &[weft_term::Cell] {
         if let Some(view) = &self.frozen {
             &view.cells[y * view.cols..(y + 1) * view.cols]
@@ -413,31 +410,36 @@ fn branch(directory: &str) -> String {
     String::new()
 }
 impl Screen {
+    // Selection endpoints are exclusive cell offsets. Include the whole glyph
+    // when either boundary cuts through a double-width character.
+    pub fn selected_rows(&self) -> impl Iterator<Item = (usize, std::ops::Range<usize>)> + '_ {
+        let g = &self.term.grid;
+        let cols = g.cols();
+        let limit = cols * g.rows();
+        let (a, b) = self.selection.unwrap_or((0, limit));
+        let start = a.min(b).min(limit);
+        let end = a.max(b).min(limit);
+        (start / cols..end.div_ceil(cols)).map(move |y| {
+            let row = self.visible_row(y);
+            let mut left = start.saturating_sub(y * cols).min(row.len());
+            let mut right = (end - y * cols).min(cols).min(row.len());
+            if left > 0 && left < row.len() && row[left].wide == weft_term::Wide::Trailing {
+                left -= 1;
+            }
+            if right < row.len() && row[right].wide == weft_term::Wide::Trailing {
+                right += 1;
+            }
+            (y, left..right)
+        })
+    }
     pub fn copy_text(&self) -> String {
         let g = &self.term.grid;
-        let (a, b) = self
-            .selection
-            .filter(|(a, b)| a != b)
-            .unwrap_or((0, g.rows() * g.cols()));
-        let (start, end) = (a.min(b), a.max(b));
         let mut result = String::new();
-        for y in 0..g.rows() {
-            let row = y * g.cols();
-            if row >= end || row + g.cols() <= start {
-                continue;
-            }
-            let mut line = String::new();
-            for (x, c) in self.visible_row(y).iter().enumerate() {
-                let i = row + x;
-                if i + if c.wide == weft_term::Wide::Leading {
-                    2
-                } else {
-                    1
-                } > start
-                    && i < end
-                    && c.wide != weft_term::Wide::Trailing
-                    && !c.attrs.hidden
-                {
+        let mut line = String::new();
+        for (y, range) in self.selected_rows() {
+            line.clear();
+            for c in &self.visible_row(y)[range] {
+                if c.wide != weft_term::Wide::Trailing && !c.attrs.hidden {
                     line.push(c.ch)
                 }
             }
@@ -453,7 +455,8 @@ impl Screen {
                 result.push_str(&line)
             }
         }
-        result.trim_end_matches('\n').to_owned()
+        result.truncate(result.trim_end_matches('\n').len());
+        result
     }
 }
 pub fn encode(key: Key<&str>, mods: Modifiers, text: Option<&str>) -> Vec<u8> {
@@ -492,6 +495,20 @@ pub fn encode(key: Key<&str>, mods: Modifiers, text: Option<&str>) -> Vec<u8> {
     } else {
         value.as_bytes().to_vec()
     }
+}
+
+#[test]
+fn highlight_matches_copy_for_either_half_of_a_wide_character() {
+    let mut s = Screen::new();
+    s.feed("a界b".as_bytes());
+    for (a, b) in [(1, 2), (3, 2)] {
+        s.select(a, b);
+        assert_eq!(s.selected_rows().collect::<Vec<_>>(), vec![(0, 1..3)]);
+        assert_eq!(s.copy_text(), "界");
+    }
+    let cols = s.term.grid.cols();
+    s.select(cols + 2, cols);
+    assert_eq!(s.selected_rows().collect::<Vec<_>>(), vec![(1, 0..2)]);
 }
 
 #[cfg(test)]

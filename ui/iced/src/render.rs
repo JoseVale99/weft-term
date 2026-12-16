@@ -340,29 +340,22 @@ impl canvas::Program<Message> for Surface<'_> {
                 }
             }
         })];
-        if let Some((a, b)) = self.screen.selection
-            && a != b
-        {
+        if self.screen.selection.is_some() {
             let mut frame = Frame::new(renderer, bounds.size());
-            for y in 0..grid.rows() {
-                let start = a.min(b).saturating_sub(y * grid.cols()).min(grid.cols());
-                let end = a.max(b).saturating_sub(y * grid.cols()).min(grid.cols());
-                if end > start {
-                    frame.fill_rectangle(
-                        Point::new(padding + start as f32 * width, padding + y as f32 * height),
-                        Size::new((end - start) as f32 * width, height),
-                        Color {
-                            a: 0.28,
-                            ..p.accent
-                        },
-                    );
-                }
+            for (y, range) in self.screen.selected_rows() {
+                frame.fill_rectangle(
+                    Point::new(
+                        padding + range.start as f32 * width,
+                        padding + y as f32 * height,
+                    ),
+                    Size::new(range.len() as f32 * width, height),
+                    Color { a: 0.25, ..p.fg },
+                );
             }
             layers.push(frame.into_geometry());
         }
-        if self.active
-            && self.blink
-            && !self.screen.frozen()
+        if (!self.active || self.blink)
+            && self.screen.selection.is_none()
             && grid.cursor_visible
             && self.screen.offset == 0
             && self.screen.error.is_none()
@@ -381,7 +374,7 @@ impl canvas::Program<Message> for Surface<'_> {
                 ),
                 Size::new(w, h),
                 Color {
-                    a: if self.prefs.cursor == 2 { 0.5 } else { 1. },
+                    a: cursor_alpha(self.active, self.prefs.cursor == 2),
                     ..p.accent
                 },
             );
@@ -486,8 +479,31 @@ mod tests {
             Color::from_rgb8(238, 238, 238)
         );
         assert_eq!(
-            dimensions(Size::new(696., 528.), &Preferences::default()),
+            dimensions(
+                Size::new(696., 528.),
+                &Preferences {
+                    font: 14,
+                    advance: 8.4,
+                    ..Default::default()
+                }
+            ),
+            (80, 24)
+        );
+        assert_eq!(
+            dimensions(Size::new(744., 552.), &Preferences::default()),
             (80, 24)
         );
     }
+}
+
+fn cursor_alpha(active: bool, block: bool) -> f32 {
+    let opacity = if active { 0.8 } else { 0.35 };
+    if block { opacity * 0.48 } else { opacity }
+}
+
+#[test]
+fn inactive_cursor_is_dim_and_block_keeps_text_visible() {
+    assert_eq!(cursor_alpha(false, false), 0.35);
+    assert_eq!(cursor_alpha(true, false), 0.8);
+    assert!((cursor_alpha(true, true) - 0.384).abs() < 0.001);
 }

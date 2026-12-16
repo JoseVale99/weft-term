@@ -221,8 +221,8 @@ impl App {
                 Focus(panes[(pos + 1) % panes.len()])
             }
             "search" => Open(Panel::Search),
-            "copy" if self.panel.is_none() => Copy(id),
-            "paste" if self.panel.is_none() => Clipboard(id),
+            "copy" if self.terminal_input_enabled() => Copy(id),
+            "paste" if self.terminal_input_enabled() => Clipboard(id),
             "reopen_tab" => Reopen,
             "close_pane" => Close(id),
             "rename_tab" => Rename(self.index),
@@ -236,12 +236,12 @@ impl App {
                 BackToFiles
             }
             "close_file" if self.panel == Some(Panel::Files) => Dismiss,
-            "scroll_up" if self.panel.is_none() => Scroll(id, page),
-            "scroll_down" if self.panel.is_none() => Scroll(id, -page),
-            "return_live" if self.panel.is_none() && screen.offset != 0 => {
+            "scroll_up" if self.terminal_input_enabled() => Scroll(id, page),
+            "scroll_down" if self.terminal_input_enabled() => Scroll(id, -page),
+            "return_live" if self.terminal_input_enabled() && screen.offset != 0 => {
                 Scroll(id, -(screen.offset as isize))
             }
-            "clear_selection" if self.panel.is_none() && screen.selection.is_some() => {
+            "clear_selection" if self.terminal_input_enabled() && screen.selection.is_some() => {
                 Scroll(id, 0)
             }
             _ => return None,
