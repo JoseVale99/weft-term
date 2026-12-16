@@ -605,6 +605,51 @@ mod tests {
         assert!((0..24).any(|y| screen.term.grid.view_line(y, 0).contains("received:a")));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn listing_icons_reach_the_terminal_for_ls_and_ll() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = crate::shell::ShellIntegration::new(dir.path().join("config.toml"));
+        std::fs::write(dir.path().join("sample.txt"), "").unwrap();
+        for shell in ["/bin/bash", "/bin/zsh"] {
+            if !std::path::Path::new(shell).exists() {
+                continue;
+            }
+            let mut init = hooks
+                .startup(
+                    shell,
+                    &weft_config::Desktop {
+                        listing_icons: true,
+                        terminal_context: false,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            init.env.push(("HOME", dir.path().display().to_string()));
+            init.env.retain(|(key, _)| *key != "WEFT_USER_ZDOTDIR_SET");
+            init.env.push(("WEFT_USER_ZDOTDIR_SET", "0".into()));
+            let mut args: Vec<_> = init.args.iter().map(String::as_str).collect();
+            args.extend(["-c", "ls; ll"]);
+            let session =
+                Session::spawn_stamped_in(shell, &args, 100, 24, &init.env, Some(dir.path()))
+                    .unwrap();
+            let mut reader = session.try_clone_master().unwrap();
+            let mut bytes = Vec::new();
+            let _ = reader.read_to_end(&mut bytes);
+            let mut screen = Screen::new();
+            screen.feed(&bytes);
+            let text = screen.copy_text();
+            assert!(
+                text.contains("📁 shell-startup/") && text.contains("📄 sample.txt"),
+                "{shell}: {text}"
+            );
+            assert!(
+                text.contains("📁 d") && text.contains("📄 -"),
+                "{shell}: {text}"
+            );
+        }
+    }
+
     #[test]
     fn input() {
         assert_eq!(encode(Key::Character("c"), Modifiers::CTRL, None), [3]);

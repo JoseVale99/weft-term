@@ -8,7 +8,7 @@ function global:WeftList {
     $name = @{
         Label = 'Name'
         Expression = {
-            $icon = if ($_.PSIsContainer) { [char]0x25B8 } else { [char]0x25AA }
+            $icon = if ($_.PSIsContainer) { [char]::ConvertFromUtf32(0x1F4C1) } else { [char]::ConvertFromUtf32(0x1F4C4) }
             "$icon " + ($_.Name -replace '[\x00-\x1f\x7f]', '?')
         }
     }

@@ -179,17 +179,13 @@ impl App {
         };
         sample = sample.push(row![span(marker, p.accent), span(cmd, p.fg)].spacing(advance));
         if self.section == 2 {
-            let folder = if d.listing_icons {
-                row![
-                    glyph(icon!("folder"), p.ansi[4], 14),
-                    span("src", p.ansi[4])
-                ]
-                .spacing(5)
+            let (folder, file) = if d.listing_icons {
+                ("📁 src/", "📄 Cargo.toml")
             } else {
-                row![span("src", p.ansi[4])]
+                ("src", "Cargo.toml")
             };
             sample = sample.push(
-                row![folder.align_y(Center), span("Cargo.toml", p.fg)]
+                row![span(folder, p.ansi[4]), span(file, p.fg)]
                     .align_y(Center)
                     .spacing(18),
             );
@@ -557,11 +553,7 @@ impl App {
                     (Git, tr("Rama Git", "Git branch"), !d.prompt_hide_git),
                     (Node, "Node.js", d.prompt_node),
                     (Time, tr("Hora", "Time"), d.prompt_time),
-                    (
-                        Icons,
-                        tr("Iconos en ls y ll", "Icons in ls and ll"),
-                        d.listing_icons,
-                    ),
+                    (Icons, tr("Iconos", "Icons"), d.listing_icons),
                 ] {
                     toggles = toggles.push(
                         iced::widget::toggler(on)
@@ -590,8 +582,8 @@ impl App {
                     )
                     .push(label(
                         tr(
-                            "Guarda para usar el prompt en terminales nuevas. Puedes reiniciar las abiertas después.",
-                            "Save to use this prompt in new terminals. You can restart open terminals afterwards.",
+                            "Guarda los cambios y abre una terminal nueva o reinicia las abiertas para aplicar el prompt y los iconos.",
+                            "Save changes and open a new terminal or restart existing ones to apply the prompt and icons.",
                         ),
                         muted,
                         12,
