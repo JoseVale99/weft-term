@@ -12,7 +12,7 @@ reviews:
   path_instructions:
     - path: "crates/weft-term/**"
       instructions: "Check PTY lifecycle, terminal parsing, Unicode, and regressions in the headless corpus. Keep the engine independent of the UI."
-    - path: "ui/src-tauri/**"
-      instructions: "Check session cleanup, IPC boundaries, persistence, and behavior across Linux, macOS, and Windows."
-    - path: "ui/src/**"
-      instructions: "Check terminal rendering, keyboard focus, accessibility, and Svelte state updates. Look for behavior tests."
+    - path: "ui/shared/**"
+      instructions: "Check session cleanup, shell integration, persistence, and behavior across Linux, macOS, and Windows."
+    - path: "ui/iced/**"
+      instructions: "Check terminal rendering, keyboard focus, accessibility, and Iced state updates. Look for behavior tests."

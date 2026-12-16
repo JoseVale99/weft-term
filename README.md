@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="ui/src-tauri/icons/128x128.png" width="112" height="112" alt="Weft logo">
+  <img src="ui/iced/icons-app/128x128.png" width="112" height="112" alt="Weft logo">
 </p>
 
 <h1 align="center">Weft</h1>
@@ -7,7 +7,7 @@
 <p align="center">
   A modern, Rust-powered terminal workspace.
   <br>
-  Built with Rust, Tauri, and Svelte. No Electron.
+  Built with Rust, Iced, and WGPU. No Electron.
 </p>
 
 <p align="center">
@@ -39,7 +39,7 @@
 
 Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brings terminal sessions, project files, structured command history, and an optional AI assistant into a single desktop application.
 
-The terminal engine, PTY sessions, persistence, and agent tools are powered by Rust. The desktop interface is built with Svelte and Tauri, using the system WebView instead of a bundled browser runtime.
+The terminal engine, PTY sessions, persistence, and agent tools are powered by Rust. This branch runs the native Iced desktop. See the [native guide](ui/iced/README.md) for supported features, keyboard shortcuts and differences from the stable release.
 
 ---
 
@@ -111,7 +111,7 @@ The terminal engine, PTY sessions, persistence, and agent tools are powered by R
       <ul>
         <li>Linux, macOS, and Windows support</li>
         <li>Rust-powered terminal engine</li>
-        <li>System WebView through Tauri</li>
+        <li>Native Iced widgets and WGPU</li>
         <li>No bundled Chromium runtime</li>
         <li>Separate development and production profiles</li>
         <li>Native desktop installation packages</li>
@@ -123,6 +123,8 @@ The terminal engine, PTY sessions, persistence, and agent tools are powered by R
 ---
 
 ## Screenshots
+
+The screenshots below show the stable 0.1.5 design reference.
 
 <table>
   <tr>
@@ -143,66 +145,11 @@ The terminal engine, PTY sessions, persistence, and agent tools are powered by R
 
 ## Download & Install
 
-Download the latest stable version from the
-[GitHub Releases](https://github.com/JoseVale99/weft-term/releases/latest) page.
+The native preview is built by [CI](https://github.com/JoseVale99/weft-term/actions/workflows/ci.yml?query=branch%3Acodex%2Fnative-desktop).
+On Linux, extract the archive and run `./weft-iced`. Try `./weft-iced --opengl` for compatible GPUs.
+The preview uses a separate workspace profile. See the [native guide](ui/iced/README.md) before switching.
 
-| Platform | Package | Notes |
-| :--- | :--- | :--- |
-| Windows x64 | `-setup.exe` | Standard NSIS installer |
-| Windows x64 | `.msi` | Managed deployments |
-| Linux x86-64 | `.AppImage` | Portable, no installation required |
-| Linux (Debian / Ubuntu) | `.deb` | Debian-based distributions |
-| Linux (Fedora / RHEL) | `.rpm` | RPM-based distributions |
-| macOS | `.dmg` | Universal build for Intel and Apple silicon |
-
-### Linux
-
-**Debian / Ubuntu**
-
-```bash
-sudo apt install ./Weft_*_amd64.deb
-```
-
-**Fedora / RHEL**
-
-```bash
-sudo dnf install ./Weft-*.rpm
-```
-
-**AppImage**
-
-```bash
-chmod +x Weft_*_amd64.AppImage
-./Weft_*_amd64.AppImage
-```
-
-If FUSE is unavailable:
-
-```bash
-./Weft_*_amd64.AppImage --appimage-extract-and-run
-```
-
-### macOS
-
-Open the downloaded DMG and drag Weft into the Applications folder.
-
-### Windows
-
-Run the setup executable and follow the installation instructions. Use the MSI package for managed deployments.
-
-### Integrity Verification
-
-All release artifacts include SHA-256 checksums.
-
-Download `SHA256SUMS` from the corresponding release and verify the downloaded files.
-
-```bash
-sha256sum --check --ignore-missing SHA256SUMS
-```
-
-See the [latest release notes](https://github.com/JoseVale99/weft-term/releases/latest) for platform-specific verification instructions.
-
----
+The [stable packages](https://github.com/JoseVale99/weft-term/releases/latest) still contain the previous desktop.
 
 ## Terminal Integration
 
@@ -254,75 +201,16 @@ The assistant is optional. Terminal sessions, file management, and workspace fun
 
 ## Building from Source
 
-### Requirements
+Install Rust stable and the platform build tools. Linux dependencies are listed in
+[the native workflow](.github/workflows/native.yml).
 
-- Rust stable
-- Node.js 22
-- npm
-- Platform-specific Tauri dependencies
-- System WebView development libraries
-
-Platform dependencies and build requirements are documented in the
-[Desktop CI workflow](.github/workflows/ci.yml).
-
-### Clone the Repository
-
-```bash
-git clone https://github.com/JoseVale99/weft-term.git
+```sh
+git clone --branch codex/native-desktop https://github.com/JoseVale99/weft-term.git
 cd weft-term
+cargo run --release --locked --manifest-path ui/iced/Cargo.toml
 ```
 
-### Desktop Development
-
-```bash
-cd ui
-npm ci
-npm run desktop -- dev
-```
-
-Tauri starts the Vite development server on port `1420`.
-
-Frontend changes are reflected through hot reload. Changes to Rust components may restart the desktop application and close active terminal sessions.
-
-### Windows Development
-
-Windows requires a compatible Rust linker and the WebView2 Runtime.
-
-If the PowerShell execution policy prevents `npm.ps1` from running, use `npm.cmd`.
-
-From the repository root:
-
-```powershell
-npm.cmd --prefix ui ci
-
-$crates = (Resolve-Path -LiteralPath .\crates).Path
-
-npm.cmd --prefix ui run desktop -- dev --additional-watch-folders "$crates"
-```
-
-If Cargo reports `os error 32` while the desktop application is running, use a separate target directory for testing:
-
-```powershell
-cargo test --locked --manifest-path ui/src-tauri/Cargo.toml --target-dir target/desktop-tests
-```
-
-By default, Windows terminal sessions use `COMSPEC`, typically `cmd.exe`.
-
-Prompt customization and listing icons select Windows PowerShell unless a different shell is explicitly configured under `[terminal]`.
-
-### Build Desktop Packages
-
-```bash
-npm --prefix ui run desktop -- build
-```
-
-The Tauri bundler generates installation packages for the target platform.
-
-Development builds use a separate application ID and data directory to keep installed application settings and command history isolated.
-
-The default data directory can be overridden through `WEFT_DATA_DIR`.
-
----
+To produce the portable Linux archive, run `bash scripts/package-native.sh` after building.
 
 ## Command-Line Interface
 
@@ -359,9 +247,9 @@ Weft separates terminal functionality from the desktop presentation layer throug
 | `weft-store` | Persistence and command history |
 | `weft-agent` | AI integration and agent tools |
 | `weft` | Standalone command-line interface |
-| `ui` | Svelte desktop interface and Tauri integration |
+| `ui/iced` | Native terminal desktop |
 
-The terminal engine operates independently of the desktop interface, while Tauri connects the frontend to the Rust workspace.
+The terminal engine operates independently of the desktop interface.
 
 The recorded PTY corpus provides reproducible validation of terminal parsing and rendering behavior.
 
@@ -370,11 +258,11 @@ The recorded PTY corpus provides reproducible validation of terminal parsing and
 | Layer | Technology |
 | :--- | :--- |
 | Core | Rust |
-| Desktop runtime | Tauri |
-| Frontend | Svelte |
-| Rendering | System WebView |
+| Desktop runtime | Iced |
+| Frontend | Rust |
+| Rendering | WGPU |
 | Terminal sessions | PTY |
-| Build tooling | Cargo and npm |
+| Build tooling | Cargo |
 
 Read more in the [Architecture](docs/ARCHITECTURE.md) and
 [Technology Stack](docs/STACK.md) documentation.
@@ -396,24 +284,16 @@ Validate terminal parsing and rendering:
 cargo xtask parity
 ```
 
-Run frontend checks:
+Run the desktop checks from the repository root.
 
-```bash
-npm --prefix ui ci
-npm --prefix ui run check
-npm --prefix ui test
-npm --prefix ui run build
+```sh
+cd ui/iced
+cargo fmt --check
+cargo clippy --locked --release --all-targets -- -D warnings
+cargo test --locked --release
 ```
 
-Run desktop integration tests:
-
-```bash
-cargo test --manifest-path ui/src-tauri/Cargo.toml
-```
-
-The CI pipeline validates the application across Linux, macOS, and Windows.
-
-The release workflow also verifies PTY startup and visible shell output on Fedora before publishing Linux packages.
+CI checks Linux, Intel macOS and Windows. The Linux job launches the portable package with three PTYs under Xvfb.
 
 [Continuous Integration](.github/workflows/ci.yml) ·
 [Release Workflow](.github/workflows/release.yml)
@@ -463,5 +343,5 @@ Weft is an independent, open-source project distributed under the
 [MIT License](LICENSE).
 
 <p align="center">
-  <sub>Built with Rust, Tauri, and Svelte.</sub>
+  <sub>Built with Rust, Iced, and WGPU.</sub>
 </p>

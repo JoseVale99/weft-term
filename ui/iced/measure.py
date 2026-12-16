@@ -40,7 +40,7 @@ def measure(binary=BINARY):
         probe.chmod(0o700)
         env = dict(os.environ, SHELL=str(probe), WEFT_DATA_DIR=directory,
                    WEFT_CONFIG=str(root / "config.toml"))
-        app = subprocess.Popen([binary], cwd=root, env=env)
+        app = subprocess.Popen([binary, "--three"], cwd=root, env=env)
         try:
             for phase in ("ready", "done"):
                 deadline = time.monotonic() + 20

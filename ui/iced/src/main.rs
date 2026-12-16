@@ -1,5 +1,12 @@
 #![forbid(unsafe_code)]
 mod chat;
+mod chrome;
+mod git_context;
+mod links;
+mod messages;
+mod search;
+mod shell_settings;
+mod shortcuts;
 struct SettingsPath(std::path::PathBuf);
 mod session {
     use std::sync::{Mutex, mpsc::SyncSender};
@@ -19,11 +26,14 @@ mod session {
     }
 }
 mod project;
+mod prompt;
 mod render;
-#[path = "../../src-tauri/src/shell.rs"]
+#[path = "../../shared/shell.rs"]
 mod shell;
 mod terminal;
+mod transfer;
 mod typography;
+mod usage;
 mod view;
 mod workspace;
 use iced::{
@@ -34,64 +44,98 @@ use iced::{
 use std::path::{Path, PathBuf};
 use workspace::{Layout, Palette, Preferences, Tab, Workspace, profile};
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
-        .title("Weft")
-        .window(window::Settings {
-            size: iced::Size::new(1440., 860.),
-            min_size: Some(iced::Size::new(780., 470.)),
-            decorations: false,
-            exit_on_close_request: false,
-            transparent: true,
-            ..Default::default()
-        })
-        .theme(|app: &App| {
-            if app.palette().base.r > 0.55 {
-                Theme::Light
-            } else {
-                Theme::Dark
-            }
-        })
-        .style(|app, _| iced::theme::Style {
-            background_color: Color {
-                a: app.prefs.opacity,
-                ..app.palette().base
-            },
-            text_color: app.palette().fg,
-        })
-        .subscription(|app: &App| {
-            let mut subs = vec![keyboard::listen().map(Message::Keyboard)];
-            if app.capture {
-                subs.push(
-                    iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::Capture),
-                )
-            }
-            let s = app.tab().current();
-            if app.blinks_left > 0
-                && app.focused
-                && app.panel.is_none()
-                && s.error.is_none()
-                && s.offset == 0
-                && s.term.grid.cursor_visible
-            {
-                subs.push(
-                    iced::time::every(std::time::Duration::from_millis(530))
-                        .map(|_| Message::Blink),
-                )
-            }
+    let geometry = chrome::Geometry::load();
+    iced::application(
+        move || {
+            let (mut app, task) = App::new();
+            app.width = geometry.settings().size.width;
+            app.geometry = geometry;
+            app.controls = chrome::controls();
+            (app, task)
+        },
+        App::handle,
+        App::view,
+    )
+    .title("Weft")
+    .window(geometry.settings())
+    .theme(|app: &App| {
+        if app.palette().base.r > 0.55 {
+            Theme::Light
+        } else {
+            Theme::Dark
+        }
+    })
+    .style(|app, _| iced::theme::Style {
+        background_color: Color {
+            a: app.prefs.opacity,
+            ..app.palette().base
+        },
+        text_color: app.palette().fg,
+    })
+    .subscription(|app: &App| {
+        let mut subs = vec![keyboard::listen().map(Message::Keyboard)];
+        if app.panel == Some(Panel::Search) && app.search.pending.is_some() {
+            subs.push(iced::time::every(search::DELAY).map(|_| Message::SearchDue));
+        }
+        if app.opacity_changed.is_some() && app.pending_leave.is_none() && app.transfer.is_none() {
+            subs.push(
+                iced::time::every(std::time::Duration::from_millis(400))
+                    .map(|_| Message::OpacityDue),
+            );
+        }
+        if app.capture {
+            subs.push(
+                iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::Capture),
+            )
+        }
+        let s = app.tab().current();
+        if app.blinks_left > 0
+            && app.focused
+            && app.panel.is_none()
+            && s.error.is_none()
+            && s.offset == 0
+            && s.term.grid.cursor_visible
+        {
+            subs.push(
+                iced::time::every(std::time::Duration::from_millis(530)).map(|_| Message::Blink),
+            )
+        }
+        if app.drag_tab.is_some() {
             subs.push(iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Window(window::Event::CloseRequested) => {
-                    Some(Message::Window(Win::Exit))
-                }
-                iced::Event::Window(window::Event::Resized(size)) => {
-                    Some(Message::Width(size.width))
-                }
-                iced::Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
-                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Message::DropTab),
                 _ => None,
             }));
-            iced::Subscription::batch(subs)
-        })
-        .run()
+        }
+        if app.dragging_files {
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::FileWidth(position.x))
+                }
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(_))
+                | iced::Event::Window(window::Event::Unfocused) => Some(Message::FileDrag(false)),
+                _ => None,
+            }));
+        }
+        subs.push(iced::event::listen_with(|event, _, id| match event {
+            iced::Event::Window(window::Event::FileDropped(path)) => {
+                Some(Message::TransferDrop(path))
+            }
+            iced::Event::Window(window::Event::CloseRequested) => Some(Message::Window(Win::Exit)),
+            iced::Event::Window(window::Event::Resized(size)) => {
+                Some(Message::Bounds(id, Some(size), None))
+            }
+            iced::Event::Window(window::Event::Moved(pos)) => {
+                Some(Message::Bounds(id, None, Some(pos)))
+            }
+            iced::Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
+            iced::Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
+            _ => None,
+        }));
+        iced::Subscription::batch(subs)
+    })
+    .run()
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Panel {
@@ -105,6 +149,10 @@ enum Panel {
     Files,
     Changes,
     Split,
+    ClipboardAt(Pane, iced::Point),
+    Prompt(prompt::Kind),
+    Rename,
+    SaveSpace,
 }
 #[derive(Clone, Copy, Debug)]
 enum Win {
@@ -114,10 +162,25 @@ enum Win {
     Move,
     Resize(window::Direction),
 }
+#[derive(Debug, Clone, Copy)]
+enum OptionKey {
+    Host,
+    User,
+    Node,
+    Time,
+    Directory,
+    Git,
+    Icons,
+    Vertical,
+    CloseLeft,
+    Explorer,
+    RestoreSession,
+}
 #[derive(Debug, Clone)]
 enum Message {
-    Output(u64, Pane, Vec<u8>),
-    Ended(u64, Pane, String),
+    OpenUrl(url::Url),
+    Output(u64, Pane, u64, Vec<u8>),
+    Ended(u64, Pane, u64, String),
     Focus(Pane),
     Resize(Pane, usize, usize),
     Scroll(Pane, isize),
@@ -135,45 +198,88 @@ enum Message {
     Save(window::Screenshot),
     Blink,
     Focused(bool),
-    Width(f32),
+    Bounds(window::Id, Option<iced::Size>, Option<iced::Point>),
+    Geometry(Option<iced::Size>, Option<iced::Point>, bool),
+    Controls(chrome::Controls),
     Window(Win),
     Open(Panel),
     Dismiss,
     New,
     Switch(usize),
+    PressTab(usize),
+    HoverTab(usize),
+    LeaveTab(usize),
+    DropTab,
     CloseTab(usize),
     Reopen,
     SaveLayout,
     Restore,
     Query(String),
+    SearchDue,
+    ProjectHits(u64, search::Results),
+    SelectProject(PathBuf, PathBuf),
+    ExpandBlock((u64, Pane, weft_term::BlockId)),
     Jump(usize, Pane, usize),
     Font(u16),
     Family(String),
-    Density,
+    FontQuery(String),
+    Density(u8),
     Opacity(u16),
-    Cursor,
+    OpacityReleased,
+    OpacityDue,
+    Cursor(u8),
     Palette(String),
     Context(bool),
+    Bind(usize, String),
+    OptionChanged(OptionKey, bool),
+    Marker(&'static str),
     SaveSettings,
+    ExitWithoutSession,
+    AskRestart,
+    RestartShells,
     ThemeSearch(String),
     Filter(usize),
     Section(usize),
     Language(&'static str),
     ImportToml,
-    Imported(Option<String>),
+    TransferEdit(iced::widget::text_editor::Action),
+    TransferAccept,
+    TransferDrop(PathBuf),
+    PickToml,
+    TomlPicked(u64, Option<Result<String, String>>),
     ExportToml,
-    ChatInput(String),
+    ChatInput(iced::widget::text_editor::Action),
     Connection(usize, String),
-    SaveConnection,
+    SaveConnection(bool),
     Probe,
     ProbeResult(String),
     Title(String),
+    Rename(usize),
+    DraftTitle(String),
+    AcceptTitle,
+    Choices(u64, Result<Vec<prompt::Choice>, String>),
+    RunChoice(usize),
+    PromptQuery(String),
+    FileDrag(bool),
+    FileWidth(f32),
+    BackToFiles,
+    CopyFile,
+    LoadSpace(String),
+    ImportSpaces,
+    ImportedSpaces(Result<usize, String>),
     MoveTab(isize),
+    PinTab,
+    Manage,
+    MenuAction(Box<Message>),
+    EditorOffset(f32),
+    EditorLeft(f32),
+    EditorAction(iced::widget::text_editor::Action, iced::Size),
     SpaceName(String),
     Send,
     Agent(chat::AgentEvent),
     Decide(bool),
     Retry,
+    UsageFilter(usage::Filter),
     ClearUsage,
     ToggleTools,
     Stop,
@@ -183,36 +289,72 @@ enum Message {
     FindFiles,
     Found(u64, Result<(Vec<PathBuf>, bool), String>),
     ThemeData(String),
-    ApplyTheme,
+    ThemeName(String),
+    Swatch(usize),
+    Channel(usize, u8),
+    ApplyTheme(bool),
     EditFile(iced::widget::text_editor::Action),
     SaveFile,
     DiscardFile,
+    ResolveLeave(bool),
+    GitContext(Option<git_context::Status>),
     ChangesReady(u64, Result<Vec<String>, String>),
     CopyString(String),
 }
+enum QuickSetting {
+    Language,
+    Opacity,
+}
+
 struct App {
+    opacity_changed: Option<std::time::Instant>,
     tabs: Vec<Tab>,
     index: usize,
     next: u64,
-    closed: Vec<Layout>,
+    closed: Vec<(String, Layout, bool, workspace::Group)>,
+    title_draft: String,
+    choices: Vec<prompt::Choice>,
+    prompt_query: String,
+    target: Option<(u64, Pane, u64, String)>,
+    drafts: std::collections::BTreeMap<PathBuf, project::Document>,
+    folder: PathBuf,
+    file_width: Option<f32>,
+    dragging_files: bool,
+    drag_tab: Option<u64>,
+    drop_tab: Option<usize>,
+    idle: std::cell::OnceCell<Tab>,
     prefs: Preferences,
     saved: Preferences,
     width: f32,
+    geometry: chrome::Geometry,
+    controls: chrome::Controls,
     themes: Vec<Palette>,
     panel: Option<Panel>,
+    last_tool: Panel,
+    menu: Option<Panel>,
+    pending_leave: Option<Box<Message>>,
+    confirm_restart: bool,
+    session_error: Option<String>,
+    transfer: Option<transfer::Transfer>,
     query: String,
+    search: search::Search,
     space: String,
     spaces: Vec<String>,
+    importing_spaces: bool,
     notice: String,
     chat: chat::Chat,
-    files: Vec<PathBuf>,
+    files: Vec<(PathBuf, bool)>,
     file_root: PathBuf,
     file_query: String,
     theme_data: String,
+    swatch: usize,
     theme_search: String,
+    font_query: String,
+    custom_dirty: bool,
     filter: usize,
     section: usize,
     document: Option<project::Document>,
+    git: git_context::Tracker,
     generation: u64,
     changes: Vec<String>,
     capture: bool,
@@ -220,40 +362,82 @@ struct App {
     blinks_left: u8,
     focused: bool,
 }
+fn startup_layout(mut args: impl Iterator<Item = impl AsRef<str>>) -> Layout {
+    Layout::initial(!args.any(|arg| arg.as_ref() == "--three"))
+}
 impl App {
     fn new() -> (Self, Task<Message>) {
         let mut app = Self::empty();
-        let task = app.add(&Layout::initial(std::env::args().any(|a| a == "--single")));
+        let session = if app.prefs.restore_session
+            && !std::env::args().any(|s| matches!(s.as_str(), "--single" | "--three"))
+        {
+            Workspace::read(&profile().join("last-session.json")).ok()
+        } else {
+            None
+        };
+        let task = match session {
+            Some(ws) => app.restore(ws, None),
+            None => app.add(&startup_layout(std::env::args())),
+        };
         if std::env::args().any(|v| v == "--settings") {
             let _ = app.update(Message::Open(Panel::Settings));
+        }
+        if app.panel.is_none() && app.prefs.desktop.show_explorer {
+            let _ = app.update(Message::Open(Panel::Files));
         }
         (app, task)
     }
     fn empty() -> Self {
         let prefs = Preferences::load();
         Self {
+            opacity_changed: None,
             tabs: vec![],
             index: 0,
             next: 0,
             closed: vec![],
+            title_draft: String::new(),
+            choices: vec![],
+            prompt_query: String::new(),
+            target: None,
+            drafts: Default::default(),
+            folder: PathBuf::new(),
+            file_width: None,
+            dragging_files: false,
+            drag_tab: None,
+            drop_tab: None,
+            idle: Default::default(),
             saved: prefs.clone(),
             prefs,
             width: 1440.,
+            geometry: Default::default(),
+            controls: Default::default(),
             themes: workspace::catalog(),
             panel: None,
+            last_tool: Panel::Files,
+            menu: None,
+            pending_leave: None,
+            confirm_restart: false,
+            session_error: None,
+            transfer: None,
             query: String::new(),
+            search: Default::default(),
             space: String::new(),
-            spaces: vec![],
+            spaces: workspace::names(),
+            importing_spaces: false,
             notice: String::new(),
             chat: Default::default(),
             files: vec![],
             file_root: PathBuf::new(),
             file_query: String::new(),
             theme_data: String::new(),
+            swatch: 0,
             theme_search: String::new(),
+            font_query: String::new(),
+            custom_dirty: false,
             filter: 0,
             section: 0,
             document: None,
+            git: Default::default(),
             generation: 0,
             changes: vec![],
             capture: std::env::args().any(|a| a == "--capture"),
@@ -269,23 +453,126 @@ impl App {
             .unwrap_or(&self.themes[0])
     }
     fn tab(&self) -> &Tab {
-        &self.tabs[self.index]
+        self.tabs.get(self.index).unwrap_or_else(|| {
+            self.idle
+                .get_or_init(|| Tab::new(0, &Layout::initial(true)))
+        })
     }
     fn active(&mut self) -> &mut Tab {
-        &mut self.tabs[self.index]
+        if self.tabs.is_empty() {
+            self.idle
+                .get_or_init(|| Tab::new(0, &Layout::initial(true)));
+            self.idle.get_mut().expect("placeholder initialized above")
+        } else {
+            &mut self.tabs[self.index]
+        }
+    }
+    fn snapshot(&self) -> Workspace {
+        self.capture_tabs(self.tabs.iter())
+    }
+    fn workspace_snapshot(&self) -> Workspace {
+        let group = self.tab().group.id;
+        self.capture_tabs(self.tabs.iter().filter(|t| t.group.id == group))
+    }
+    fn capture_tabs<'a>(&self, tabs: impl Iterator<Item = &'a Tab>) -> Workspace {
+        let mut ws = Workspace {
+            active: 0,
+            titles: vec![],
+            pinned: vec![],
+            tabs: vec![],
+            groups: vec![],
+        };
+        for tab in tabs {
+            if tab.id == self.tab().id {
+                ws.active = ws.tabs.len();
+            }
+            ws.groups.push(tab.group.clone());
+            ws.titles.push(tab.title.clone());
+            ws.pinned.push(tab.pinned);
+            ws.tabs.push(tab.layout());
+        }
+        ws
+    }
+    fn finish_exit(&mut self, path: &Path) -> Task<Message> {
+        if self.saved.restore_session
+            && let Err(error) = self.save_session(path)
+        {
+            self.session_error = Some(error.to_string());
+            return Task::none();
+        }
+        iced::exit()
+    }
+    fn save_session(&self, path: &Path) -> std::io::Result<()> {
+        if self.tabs.is_empty() {
+            return match std::fs::remove_file(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
+        }
+        self.snapshot().save(path)
+    }
+    fn restore(&mut self, ws: Workspace, name: Option<String>) -> Task<Message> {
+        let index = self.restore_tabs(ws, name);
+        self.choose(index)
+    }
+    fn restore_tabs(&mut self, ws: Workspace, name: Option<String>) -> usize {
+        let first = self.tabs.len();
+        for layout in &ws.tabs {
+            self.next += 1;
+            self.tabs.push(Tab::deferred(self.next, layout));
+        }
+        // Opening the same saved workspace twice creates independent groups.
+        let mut ids = std::collections::HashMap::new();
+        for (i, tab) in self.tabs[first..].iter_mut().enumerate() {
+            let mut group = if let Some(name) = &name {
+                workspace::Group {
+                    id: 0,
+                    name: name.clone(),
+                }
+            } else {
+                ws.groups.get(i).cloned().unwrap_or_default()
+            };
+            group.id = *ids.entry(group.id).or_insert(tab.id);
+            tab.group = group;
+        }
+        for (tab, title) in self.tabs[first..].iter_mut().zip(ws.titles) {
+            tab.title = title;
+        }
+        let focused = self.tabs[first + ws.active].id;
+        for (tab, pinned) in self.tabs[first..].iter_mut().zip(ws.pinned) {
+            tab.pinned = pinned
+        }
+        self.tabs.sort_by_key(|t| !t.pinned);
+        self.tabs
+            .iter()
+            .position(|t| t.id == focused)
+            .expect("restored tab remains after sorting")
     }
     fn add(&mut self, layout: &Layout) -> Task<Message> {
         self.next += 1;
         let mut tab = Tab::new(self.next, layout);
-        let task = Task::batch(
-            tab.panes
-                .iter_mut()
-                .map(|(&id, s)| s.start(self.next, id, self.prefs.context)),
-        );
+        tab.group = self
+            .tabs
+            .get(self.index)
+            .map(|t| t.group.clone())
+            .unwrap_or_else(|| workspace::Group {
+                id: self.next,
+                name: String::new(),
+            });
         self.index = self.tabs.len();
         self.tabs.push(tab);
         self.panel = None;
-        task
+        self.start_tab()
+    }
+    fn start_tab(&mut self) -> Task<Message> {
+        let tab = &mut self.tabs[self.index];
+        let deferred = std::mem::take(&mut tab.deferred);
+        Task::batch(tab.panes.iter_mut().map(|(&id, s)| {
+            if deferred {
+                s.term.resize(80, 24);
+            }
+            s.start(tab.id, id, &self.prefs)
+        }))
     }
     fn screen(&mut self, tab: u64, id: Pane) -> Option<&mut terminal::Screen> {
         self.tabs
@@ -296,9 +583,12 @@ impl App {
     }
     fn split(&mut self, axis: Axis) -> Task<Message> {
         self.panel = None;
+        if self.tab().panes.len() >= workspace::MAX_PANES {
+            return Task::none();
+        }
         let mut screen = terminal::Screen::new();
         screen.directory = self.tab().current().directory.clone();
-        let context = self.prefs.context;
+        let prefs = self.prefs.clone();
         let tab = self.active();
         if let Some((id, _)) = tab.panes.split(axis, tab.active, screen) {
             tab.active = id;
@@ -306,36 +596,66 @@ impl App {
                 .panes
                 .get_mut(id)
                 .expect("new pane exists")
-                .start(tab.id, id, context);
+                .start(tab.id, id, &prefs);
         }
         Task::none()
     }
-    fn choose(&mut self, index: usize) {
+    fn choose(&mut self, index: usize) -> Task<Message> {
         if index < self.tabs.len() {
             self.index = index;
             self.panel = None;
-            self.blink = true
+            self.blink = true;
+            if self.tab().deferred {
+                return self.start_tab();
+            }
         }
+        Task::none()
     }
     fn close(&mut self, index: usize) -> Task<Message> {
         if index >= self.tabs.len() {
             return Task::none();
         }
-        if self.tabs.len() == 1 {
-            return self.update(Message::Window(Win::Exit));
-        }
-        self.closed.push(self.tabs.remove(index).layout());
+        let tab = self.tabs.remove(index);
+        self.closed
+            .push((tab.title.clone(), tab.layout(), tab.pinned, tab.group));
         if self.closed.len() > 12 {
             self.closed.remove(0);
+        }
+        if self.tabs.is_empty() {
+            self.index = 0;
+            self.panel = None;
+            self.blinks_left = 0;
+            return Task::none();
         }
         self.choose(if self.index > index {
             self.index - 1
         } else {
             self.index.min(self.tabs.len() - 1)
-        });
-        Task::none()
+        })
+    }
+    fn set_entries(&mut self, files: Vec<PathBuf>) {
+        self.files = files
+            .into_iter()
+            .map(|path| {
+                let dir = path.is_dir();
+                (path, dir)
+            })
+            .collect()
+    }
+    fn stash(&mut self) {
+        if let Some(doc) = self.document.take()
+            && doc.dirty
+        {
+            self.drafts.insert(doc.path.clone(), doc);
+        }
     }
     fn open_file(&mut self, path: &Path) -> std::io::Result<()> {
+        // Recover the in-memory draft even if the file was removed externally.
+        if let Some(doc) = self.drafts.remove(path) {
+            self.stash();
+            self.document = Some(doc);
+            return Ok(());
+        }
         if path.is_symlink() || !self.file_root.is_absolute() {
             return Err(std::io::Error::other("Ruta no válida"));
         }
@@ -357,22 +677,260 @@ impl App {
                 })
                 .take(500)
                 .collect();
-            files.sort();
+            files.sort_by_cached_key(|p| (!p.is_dir(), p.clone()));
             if path != self.file_root
                 && let Some(parent) = path.parent()
             {
                 files.insert(0, parent.to_path_buf());
             }
-            self.files = files;
-            self.document = None;
+            self.set_entries(files);
+            self.file_query.clear();
+            self.folder = path;
         } else if path.is_file() {
-            self.document = Some(project::Document::open(&self.file_root, path)?);
+            if self.document.as_ref().is_some_and(|d| d.path == path) {
+                return Ok(());
+            }
+            let next = project::Document::open(&self.file_root, path)?;
+            self.stash();
+            self.document = Some(next);
         }
         Ok(())
     }
+    fn restore_scroll(d: &project::Document) -> Task<Message> {
+        use iced::widget::{operation::scroll_to, scrollable::AbsoluteOffset};
+        Task::batch([
+            scroll_to("source", AbsoluteOffset { x: 0., y: d.offset }),
+            scroll_to("source-x", AbsoluteOffset { x: d.left, y: 0. }),
+        ])
+    }
+    // Apply only the control the user touched. Other fields may be an unsaved TOML preview.
+    fn save_quick_setting(&mut self, path: &Path, setting: QuickSetting) {
+        let mut next = self.saved.clone();
+        match setting {
+            QuickSetting::Language => next.english = self.prefs.english,
+            QuickSetting::Opacity => {
+                self.opacity_changed = None;
+                next.opacity = self.prefs.opacity;
+            }
+        }
+        if next != self.saved {
+            match workspace::save(path, &next) {
+                Ok(()) => {
+                    self.saved = next;
+                    self.notice.clear();
+                }
+                Err(error) => self.notice = error.to_string(),
+            }
+        }
+    }
+    fn appearance_dirty(&self) -> bool {
+        self.prefs != self.saved || self.custom_dirty
+    }
+    fn toggle_tools(&self) -> Message {
+        if matches!(
+            self.panel,
+            Some(Panel::Files | Panel::Search | Panel::History)
+        ) {
+            Message::Dismiss
+        } else {
+            Message::Open(self.last_tool)
+        }
+    }
     fn update(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
+        if matches!(self.menu, Some(Panel::ClipboardAt(..)))
+            && matches!(
+                msg,
+                Focused(false) | Switch(_) | CloseTab(_) | New | Close(_) | Resize(..) | Bounds(..)
+            )
+        {
+            self.menu = None;
+        }
         match msg {
+            Bounds(id, size, position) => {
+                if let Some(s) = size {
+                    self.width = s.width;
+                }
+                return window::is_maximized(id).map(move |m| Geometry(size, position, m));
+            }
+            Geometry(size, position, maximized) => {
+                self.geometry.record(size, position, maximized);
+                return Task::none();
+            }
+            Controls(c) => {
+                self.controls = c;
+                return Task::none();
+            }
+            Focused(true) if !self.focused && std::env::consts::OS == "linux" => {
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(chrome::controls());
+                });
+                return Task::batch([
+                    self.dispatch(msg),
+                    Task::perform(async move { rx.await.unwrap_or_default() }, Controls),
+                ]);
+            }
+            _ => {}
+        }
+        let task = self.dispatch(msg);
+        if let Some(tool @ (Panel::Files | Panel::History | Panel::Search)) = self.panel {
+            self.last_tool = tool;
+        }
+        if self.panel != Some(Panel::Provider) {
+            self.chat.connection[3].clear();
+        }
+        task
+    }
+    fn dispatch(&mut self, msg: Message) -> Task<Message> {
+        use Message::*;
+        if let Some(task) = self.update_transfer(&msg) {
+            return task;
+        }
+        if matches!(
+            msg,
+            Focused(false) | Rename(_) | CloseTab(_) | New | Switch(_)
+        ) {
+            self.drag_tab = None;
+            self.drop_tab = None;
+        }
+        if self.tabs.is_empty()
+            && matches!(
+                msg,
+                MoveTab(_)
+                    | Split(_)
+                    | Close(_)
+                    | Drag(_)
+                    | Title(_)
+                    | SaveLayout
+                    | Open(
+                        Panel::Menu
+                            | Panel::Split
+                            | Panel::SaveSpace
+                            | Panel::Prompt(_)
+                            | Panel::ClipboardAt(..)
+                    )
+            )
+        {
+            return Task::none();
+        }
+        if self.session_error.is_some() {
+            match &msg {
+                Dismiss
+                | Window(Win::Exit)
+                | Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => {
+                    self.session_error = None;
+                    return Task::none();
+                }
+                ExitWithoutSession => return iced::exit(),
+                Output(..) | Ended(..) | Resize(..) | Focused(_) | Blink | ProbeResult(_)
+                | ImportedSpaces(_) | Agent(_) => {}
+                _ => return Task::none(),
+            }
+        }
+        if self.confirm_restart {
+            match &msg {
+                Dismiss
+                | Window(Win::Exit)
+                | Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => {
+                    self.confirm_restart = false;
+                    return Task::none();
+                }
+                RestartShells | Output(..) | Ended(..) | Resize(..) | Focused(_) | Blink
+                | ProbeResult(_) | ImportedSpaces(_) | Agent(_) => {}
+                _ => return Task::none(),
+            }
+        }
+        if self.pending_leave.is_some() {
+            match &msg {
+                Dismiss
+                | Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => {
+                    self.pending_leave = None;
+                    self.notice.clear();
+                    return iced::widget::operation::focus("source-input");
+                }
+                Output(..) | Ended(..) | Resize(..) | Bounds(..) | Focused(_) | ResolveLeave(_)
+                | Blink | ProbeResult(_) | ImportedSpaces(_) | Agent(_) => {}
+                _ => return Task::none(),
+            }
+        } else if self.panel == Some(Panel::Settings)
+            && self.appearance_dirty()
+            && matches!(
+                msg,
+                Window(Win::Exit)
+                    | Dismiss
+                    | Open(_)
+                    | Switch(_)
+                    | CloseTab(_)
+                    | Rename(_)
+                    | New
+                    | Reopen
+                    | Manage
+                    | LoadSpace(_)
+                    | SaveLayout
+                    | Restore
+                    | Split(_)
+                    | Close(_)
+            )
+        {
+            self.pending_leave = Some(Box::new(msg));
+            self.notice.clear();
+            return Task::none();
+        } else if let Some(doc) = &self.document
+            && doc.dirty
+        {
+            let leaving = match &msg {
+                Window(Win::Exit) | BackToFiles | DiscardFile | SelectProject(..) => true,
+                File(path) => *path != doc.path && !path.is_dir(),
+                Dismiss if self.menu.is_some() => false,
+                Open(Panel::Menu | Panel::Split | Panel::ClipboardAt(..)) => false,
+                Dismiss | Open(_) | Switch(_) | New | Rename(_) | Reopen | Manage | CloseTab(_)
+                | LoadSpace(_) | Restore | SaveLayout => self.panel == Some(Panel::Files),
+                _ => false,
+            };
+            if leaving {
+                self.menu = None;
+                self.panel = Some(Panel::Files);
+                self.pending_leave = Some(Box::new(msg));
+                self.notice.clear();
+                return Task::none();
+            }
+        }
+        match msg {
+            Open(p @ Panel::ClipboardAt(id, _)) if self.tab().panes.get(id).is_some() => {
+                self.active().active = id;
+                self.menu = Some(p);
+            }
+            Open(Panel::ClipboardAt(..)) => {}
+            Open(p @ (Panel::Split | Panel::Menu)) => {
+                self.menu = if self.menu == Some(p) { None } else { Some(p) };
+            }
+            MenuAction(action) => {
+                self.menu = None;
+                return self.update(*action);
+            }
+            Dismiss if self.menu.is_some() => self.menu = None,
+            Manage => {
+                self.space = self.tab().group.name.clone();
+                self.spaces = workspace::names();
+                self.panel = Some(Panel::Menu);
+                self.notice.clear();
+            }
+            PinTab if !self.tabs.is_empty() => {
+                let mut tab = self.tabs.remove(self.index);
+                tab.pinned = !tab.pinned;
+                self.index = self.tabs.partition_point(|t| t.pinned);
+                self.tabs.insert(self.index, tab);
+            }
             Message::Capture => {
                 self.capture = false;
                 return window::latest()
@@ -397,13 +955,24 @@ impl App {
                     eprintln!("Capture: {e}")
                 }
             }
-            Output(tab, id, bytes) => {
-                if let Some(s) = self.screen(tab, id) {
+            OpenUrl(url) => {
+                std::thread::spawn(move || {
+                    if let Err(e) = links::open(&url) {
+                        eprintln!("Browser: {e}")
+                    }
+                });
+            }
+            Output(tab, id, epoch, bytes) => {
+                if let Some(s) = self.screen(tab, id)
+                    && s.epoch == epoch
+                {
                     s.feed(&bytes)
                 }
             }
-            Ended(tab, id, err) => {
-                if let Some(s) = self.screen(tab, id) {
+            Ended(tab, id, epoch, err) => {
+                if let Some(s) = self.screen(tab, id)
+                    && s.epoch == epoch
+                {
                     s.end(err)
                 }
             }
@@ -418,13 +987,16 @@ impl App {
                 }
             }
             Focus(id) if self.tab().panes.get(id).is_some() => {
+                if matches!(self.panel, Some(Panel::Prompt(_))) && self.tab().active != id {
+                    self.panel = None;
+                }
                 self.active().active = id;
                 self.blink = true;
                 self.blinks_left = 6;
             }
             Select(id, a, b) => {
                 if let Some(s) = self.active().panes.get_mut(id) {
-                    s.selection = Some((a, b));
+                    s.select(a, b);
                     self.active().active = id;
                     self.blink = true;
                     self.blinks_left = 6;
@@ -452,14 +1024,53 @@ impl App {
                 }
             }
             CloseTab(i) => return self.close(i),
-            Switch(i) => self.choose(i),
-            New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
-            Reopen => {
-                if let Some(layout) = self.closed.pop() {
-                    return self.add(&layout);
+            PressTab(i) => {
+                let task = self.update(Switch(i));
+                if self.pending_leave.is_none() && self.index == i && i < self.tabs.len() {
+                    self.drag_tab = Some(self.tab().id);
+                }
+                return task;
+            }
+            HoverTab(i) if self.drag_tab.is_some() => {
+                self.drop_tab = Some(i).filter(|&n| {
+                    self.tabs
+                        .get(n)
+                        .is_some_and(|target| target.pinned == self.tab().pinned)
+                        && n != self.index
+                });
+            }
+            LeaveTab(i) if self.drop_tab == Some(i) => self.drop_tab = None,
+            HoverTab(_) | LeaveTab(_) => {}
+            DropTab => {
+                if let (Some(id), Some(i)) = (self.drag_tab.take(), self.drop_tab.take())
+                    && self.tab().id == id
+                    && self
+                        .tabs
+                        .get(i)
+                        .is_some_and(|t| t.pinned == self.tab().pinned)
+                {
+                    let tab = self.tabs.remove(self.index);
+                    self.tabs.insert(i, tab);
+                    self.index = i;
                 }
             }
-            Sidebar => self.prefs.sidebar = !self.prefs.sidebar,
+            Switch(i) => return self.choose(i),
+            New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
+            Reopen => {
+                if let Some((title, layout, pinned, group)) = self.closed.pop() {
+                    let task = self.add(&layout);
+                    self.active().group = group;
+                    self.active().title = title;
+                    if pinned {
+                        let _ = self.update(PinTab);
+                    }
+                    return task;
+                }
+            }
+            Sidebar => {
+                self.prefs.sidebar = !self.prefs.sidebar;
+                self.saved.sidebar = self.prefs.sidebar;
+            }
             Copy(id) => {
                 if let Some(s) = self.tab().panes.get(id) {
                     return iced::clipboard::write(s.copy_text());
@@ -472,6 +1083,8 @@ impl App {
             }
             Paste(tab, id, Some(value)) => {
                 if let Some(s) = self.screen(tab, id) {
+                    s.clear_selection();
+                    s.prompt_ready = false;
                     let clean = value
                         .replace('\x1b', "")
                         .replace("\r\n", "\n")
@@ -483,9 +1096,17 @@ impl App {
                     }
                 }
             }
-            Window(Win::Exit) if self.document.as_ref().is_some_and(|d| d.dirty) => {
+            Window(Win::Exit)
+                if !self.drafts.is_empty() || self.document.as_ref().is_some_and(|d| d.dirty) =>
+            {
                 self.panel = Some(Panel::Files);
                 self.notice = "Guarda o descarta el borrador antes de salir".into();
+            }
+            Window(Win::Exit) => {
+                if let Err(e) = workspace::save(&profile().join("window.json"), &self.geometry) {
+                    eprintln!("Cannot save window geometry: {e}");
+                }
+                return self.finish_exit(&profile().join("last-session.json"));
             }
             Window(w) => {
                 return window::latest().and_then(move |id| match w {
@@ -500,11 +1121,48 @@ impl App {
                 self.blinks_left = self.blinks_left.saturating_sub(1);
                 self.blink = self.blinks_left.is_multiple_of(2);
             }
-            Width(w) => self.width = w,
+
             Focused(f) => {
                 self.focused = f;
                 self.blink = true;
                 self.blinks_left = 0;
+            }
+            Choices(g, result)
+                if g == self.generation && matches!(self.panel, Some(Panel::Prompt(_))) =>
+            {
+                self.notice = match result {
+                    Ok(items) if items.is_empty() => "Sin opciones disponibles".into(),
+                    Ok(items) => {
+                        self.choices = items;
+                        String::new()
+                    }
+                    Err(e) => e,
+                }
+            }
+            PromptQuery(q) => self.prompt_query = q,
+            RunChoice(i) if matches!(self.panel, Some(Panel::Prompt(_))) => {
+                let Some(choice) = self.choices.get(i) else {
+                    return Task::none();
+                };
+                let t = self.tab();
+                let s = t.current();
+                if s.term.grid.alt_active()
+                    || !s.prompt_ready
+                    || self.target.as_ref()
+                        != Some(&(t.id, t.active, s.prompt_epoch, s.directory.clone()))
+                {
+                    self.notice = "Vuelve a abrir el menú con el prompt vacío".into();
+                    return Task::none();
+                }
+                let bytes = format!("{}\r", choice.command).into_bytes();
+                let id = t.active;
+                if let Some(s) = self.active().panes.get_mut(id) {
+                    s.clear_selection();
+                    s.prompt_ready = false;
+                    s.write(bytes)
+                }
+                self.panel = None;
+                self.choices.clear();
             }
             Open(p) => {
                 self.notice.clear();
@@ -514,12 +1172,47 @@ impl App {
                 }
                 self.panel = Some(p);
                 self.generation += 1;
+                if p == Panel::SaveSpace {
+                    self.space = self.tab().group.name.clone();
+                    return iced::widget::operation::focus("workspace-name")
+                        .chain(iced::widget::operation::select_all("workspace-name"));
+                }
+                if let Panel::Prompt(kind) = p {
+                    self.choices.clear();
+                    self.prompt_query.clear();
+                    let t = self.tab();
+                    let s = t.current();
+                    if s.term.grid.alt_active() || !s.prompt_ready {
+                        self.notice = "Espera a que el prompt esté vacío".into();
+                        return Task::none();
+                    }
+                    let cwd = s.directory.clone();
+                    let shell = s.shell.clone();
+                    self.target = Some((t.id, t.active, s.prompt_epoch, cwd.clone()));
+                    self.notice = "Buscando…".into();
+                    let g = self.generation;
+                    let (tx, rx) = iced::futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(prompt::choices(kind, Path::new(&cwd), &shell));
+                    });
+                    return Task::batch([
+                        iced::widget::operation::focus("prompt"),
+                        Task::perform(
+                            async move {
+                                rx.await
+                                    .unwrap_or_else(|_| Err("Consulta interrumpida".into()))
+                            },
+                            move |r| Choices(g, r),
+                        ),
+                    ]);
+                }
                 if p == Panel::Settings {
                     self.section = 0;
                     self.theme_data = self.palette().export()
                 }
-                if p == Panel::Menu {
-                    self.spaces = workspace::names()
+
+                if p == Panel::Assistant {
+                    self.chat.model = chat::Chat::provider().ok().map(|v| v.model);
                 }
                 if p == Panel::Provider {
                     self.chat.load_connection()
@@ -545,7 +1238,7 @@ impl App {
                         move |r| ChangesReady(generation, r),
                     );
                 }
-                if p == Panel::Files && !self.document.as_ref().is_some_and(|d| d.dirty) {
+                if p == Panel::Files && self.document.is_none() && self.drafts.is_empty() {
                     self.document = None;
                     self.files.clear();
                     self.file_query.clear();
@@ -555,7 +1248,11 @@ impl App {
                         self.notice = e.to_string()
                     }
                 }
-                if matches!(p, Panel::Search | Panel::Assistant) {
+                if matches!(p, Panel::Search | Panel::History) {
+                    self.queue_search();
+                    return iced::widget::operation::focus("entry");
+                }
+                if p == Panel::Assistant {
                     return iced::widget::operation::focus("entry");
                 }
             }
@@ -570,6 +1267,38 @@ impl App {
                 }
             }
             ChangesReady(..) => {}
+            EditorOffset(offset) => {
+                if let Some(d) = &mut self.document {
+                    d.offset = offset
+                }
+            }
+            EditorLeft(left) => {
+                if let Some(d) = &mut self.document {
+                    d.left = left
+                }
+            }
+            EditorAction(action, size) => {
+                if let Some(d) = &mut self.document {
+                    if let iced::widget::text_editor::Action::Scroll { lines } = action {
+                        return iced::widget::operation::scroll_by(
+                            "source",
+                            iced::widget::scrollable::AbsoluteOffset {
+                                x: 0.,
+                                y: lines as f32 * project::ROW,
+                            },
+                        );
+                    }
+                    d.edit(action);
+                    self.notice.clear();
+                    let top = d.follow_cursor(size.height);
+                    let left = d.follow_column(size.width);
+                    if top != d.offset || left != d.left {
+                        d.offset = top;
+                        d.left = left;
+                        return Self::restore_scroll(d);
+                    }
+                }
+            }
             EditFile(action) => {
                 if let Some(d) = &mut self.document {
                     d.edit(action);
@@ -584,10 +1313,63 @@ impl App {
                     }
                 }
             }
-            DiscardFile => {
-                self.document = None;
+            FileDrag(v) => self.dragging_files = v,
+            FileWidth(x)
+                if self.dragging_files
+                    && matches!(
+                        self.panel,
+                        Some(Panel::Files | Panel::History | Panel::Search | Panel::Changes)
+                    ) =>
+            {
+                self.file_width = Some(self.width - x)
+            }
+            BackToFiles => {
+                self.stash();
                 self.notice.clear()
             }
+            ResolveLeave(save) if self.panel == Some(Panel::Settings) => {
+                if let Some(next) = self.pending_leave.take() {
+                    if save {
+                        let _ = self.update(SaveSettings);
+                        if self.appearance_dirty() {
+                            self.pending_leave = Some(next);
+                            return Task::none();
+                        }
+                    } else {
+                        self.opacity_changed = None;
+                        self.prefs = self.saved.clone();
+                        if self.custom_dirty {
+                            self.themes = workspace::catalog();
+                            self.custom_dirty = false;
+                        }
+                        self.theme_data = self.palette().export();
+                        self.invalidate();
+                    }
+                    self.notice.clear();
+                    return self.update(*next);
+                }
+            }
+            ResolveLeave(save) => {
+                if let Some(next) = self.pending_leave.take()
+                    && let Some(doc) = &mut self.document
+                {
+                    if save {
+                        if let Err(e) = doc.save(&self.file_root) {
+                            self.notice = e.to_string();
+                            self.pending_leave = Some(next);
+                            return Task::none();
+                        }
+                    } else {
+                        doc.discard();
+                    }
+                    self.notice.clear();
+                    if matches!(*next, DiscardFile) {
+                        return Self::restore_scroll(doc);
+                    }
+                    return self.update(*next);
+                }
+            }
+            DiscardFile => {}
             FileQuery(q) => self.file_query = q,
             FindFiles => {
                 self.generation += 1;
@@ -609,7 +1391,7 @@ impl App {
             Found(n, result) if n == self.generation && self.panel == Some(Panel::Files) => {
                 match result {
                     Ok((files, limited)) => {
-                        self.files = files;
+                        self.set_entries(files);
                         self.notice = if limited {
                             "Resultados parciales".into()
                         } else {
@@ -620,36 +1402,91 @@ impl App {
                 }
             }
             ThemeData(s) => self.theme_data = s,
-            ApplyTheme => match workspace::apply_custom(&mut self.themes, &self.theme_data) {
-                Ok(()) => {
-                    self.prefs.theme = "user-custom".into();
+            Swatch(i) if i < 21 => self.swatch = i,
+            ThemeName(name) => {
+                if let Ok(mut draft) = workspace::Palette::parse(&self.theme_data) {
+                    draft.label = name.chars().take(64).collect();
+                    self.theme_data = draft.export();
+                }
+            }
+            Channel(channel, value) => {
+                if let Ok(mut draft) = workspace::Palette::parse(&self.theme_data) {
+                    draft.set_channel(self.swatch, channel, value);
+                    self.theme_data = draft.export();
+                }
+            }
+            ApplyTheme(edit) => match workspace::apply_custom(
+                &mut self.themes,
+                &self.theme_data,
+                edit.then_some(self.prefs.theme.as_str()),
+            ) {
+                Ok(id) => {
+                    self.custom_dirty = true;
+                    self.prefs.theme = id;
+                    self.theme_data = self.palette().export();
                     self.notice = "Vista previa".into();
                     self.invalidate()
                 }
                 Err(e) => self.notice = e,
             },
+            CopyFile => {
+                if let Some(d) = &self.document {
+                    return iced::clipboard::write(d.content.text());
+                }
+            }
             File(path) => {
                 self.generation += 1;
                 self.notice.clear();
                 if let Err(e) = self.open_file(&path) {
                     self.notice = e.to_string()
+                } else if let Some(d) = &self.document
+                    && path == d.path
+                {
+                    return iced::widget::operation::focus("source-input")
+                        .chain(Self::restore_scroll(d));
                 }
             }
             Dismiss => self.panel = None,
-            Query(q) => self.query = q,
+            Query(q) => {
+                self.query = q;
+                self.queue_search();
+            }
+            SearchDue => return self.find_projects(),
+            ProjectHits(generation, results)
+                if self.panel == Some(Panel::Search) && generation == self.generation =>
+            {
+                self.search.results = results;
+                self.search.running = false;
+            }
+            ProjectHits(..) => {}
+            ExpandBlock(key) => {
+                self.search.expanded = (self.search.expanded != Some(key)).then_some(key)
+            }
+            SelectProject(root, path) => {
+                self.notice.clear();
+                self.generation += 1;
+                match self.select_project(root, path.clone()) {
+                    Ok(()) if !path.is_dir() => return self.update(File(path)),
+                    Ok(()) => {}
+                    Err(e) => self.notice = e.to_string(),
+                }
+            }
             Jump(tab, id, offset) => {
-                self.choose(tab);
+                let task = self.choose(tab);
                 if let Some(s) = self.active().panes.get_mut(id) {
                     s.scroll(-(s.offset as isize));
                     s.scroll(offset as isize);
                     self.active().active = id
                 }
+                return task;
             }
-            Density => {
-                self.prefs.density = (self.prefs.density + 1) % 3;
+            Density(value) => {
+                self.prefs.density = value.min(2);
                 self.invalidate();
             }
+            FontQuery(q) => self.font_query = q,
             Family(name) => {
+                self.font_query.clear();
                 self.prefs.family = name;
                 self.prefs.advance = typography::advance(&self.prefs.family, self.prefs.font);
                 self.invalidate();
@@ -659,9 +1496,50 @@ impl App {
                 self.prefs.font = n;
                 self.invalidate()
             }
-            Opacity(n) => self.prefs.opacity = f32::from(n) / 100.,
+            Opacity(n) => {
+                self.prefs.opacity = f32::from(n) / 100.;
+                self.opacity_changed = Some(std::time::Instant::now());
+            }
+            OpacityReleased | OpacityDue
+                if self.opacity_changed.is_some_and(|at| {
+                    matches!(msg, OpacityReleased)
+                        || at.elapsed() >= std::time::Duration::from_millis(400)
+                }) =>
+            {
+                self.save_quick_setting(&profile().join("settings.json"), QuickSetting::Opacity)
+            }
+            Bind(i, key) => {
+                self.notice = shortcuts::change(&mut self.prefs.desktop.shortcuts, i, key)
+                    .err()
+                    .unwrap_or_default()
+            }
             Context(on) => self.prefs.context = on,
-            Cursor => self.prefs.cursor = (self.prefs.cursor + 1) % 3,
+            OptionChanged(key, value) => {
+                let d = &mut self.prefs.desktop;
+                use OptionKey::*;
+                match key {
+                    Host => d.prompt_host = value,
+                    User => d.prompt_user = value,
+                    Node => d.prompt_node = value,
+                    Time => d.prompt_time = value,
+                    Directory => d.prompt_hide_directory = !value,
+                    Git => d.prompt_hide_git = !value,
+                    Icons => d.listing_icons = value,
+                    Vertical => d.vertical_tabs = value,
+                    CloseLeft => d.tab_close_left = value,
+                    Explorer => d.show_explorer = value,
+                    RestoreSession => self.prefs.restore_session = value,
+                }
+            }
+            Marker(symbol) => {
+                use weft_config::PromptSymbol::*;
+                self.prefs.desktop.prompt_symbol = match symbol {
+                    "$" => Dollar,
+                    ":" => Colon,
+                    _ => Chevron,
+                }
+            }
+            Cursor(value) => self.prefs.cursor = value.min(2),
             Palette(name) => {
                 self.prefs.theme = name;
                 self.theme_data = self.palette().export();
@@ -673,38 +1551,33 @@ impl App {
                 self.section = i;
                 self.notice.clear();
             }
-            Language(s) => self.prefs.english = s == "English",
-            ImportToml => return iced::clipboard::read().map(Imported),
-            Imported(Some(data)) if self.panel == Some(Panel::Settings) => {
-                match workspace::import(&data, &self.themes) {
-                    Ok(p) => {
-                        self.prefs = p;
-                        self.theme_data = self.palette().export();
-                        self.invalidate();
-                        self.notice = "TOML importado. Guarda para conservarlo.".into()
-                    }
-                    Err(e) => self.notice = e,
-                }
+            Language(s) => {
+                self.prefs.english = s == "English";
+                self.save_quick_setting(&profile().join("settings.json"), QuickSetting::Language);
             }
-            Imported(None) => self.notice = "Portapapeles vacío".into(),
-            ExportToml => match workspace::export(&self.prefs) {
-                Ok(data) => {
-                    self.notice = "TOML copiado al portapapeles".into();
-                    return iced::clipboard::write(data);
-                }
-                Err(e) => self.notice = e,
-            },
+            ImportToml => return self.start_transfer(true),
+            ExportToml => return self.start_transfer(false),
+            TransferDrop(_) | TransferEdit(_) | TransferAccept | PickToml | TomlPicked(..) => {}
+            AskRestart
+                if self.panel == Some(Panel::Settings)
+                    && !self.appearance_dirty()
+                    && self.outdated_shells() > 0 =>
+            {
+                self.confirm_restart = true
+            }
+            RestartShells => return self.restart_shells(),
             SaveSettings => {
-                if self.prefs.theme == "user-custom" {
-                    let value: serde_json::Value =
-                        serde_json::from_str(&self.palette().export()).expect("serialized theme");
-                    if let Err(e) = workspace::save(&profile().join("custom.json"), &value) {
-                        self.notice = e.to_string();
-                        return Task::none();
-                    }
+                self.opacity_changed = None;
+                if self.custom_dirty
+                    && let Err(e) =
+                        workspace::save_custom(&profile().join("custom.json"), &self.themes)
+                {
+                    self.notice = e.to_string();
+                    return Task::none();
                 }
                 self.notice = match workspace::save(&profile().join("settings.json"), &self.prefs) {
                     Ok(()) => {
+                        self.custom_dirty = false;
                         self.saved = self.prefs.clone();
                         "Ajustes guardados".into()
                     }
@@ -712,60 +1585,127 @@ impl App {
                 }
             }
             SaveLayout => {
-                let ws = Workspace {
-                    active: self.index,
-                    titles: self.tabs.iter().map(|t| t.title.clone()).collect(),
-                    tabs: self.tabs.iter().map(Tab::layout).collect(),
-                };
-                self.notice = if ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
-                    "Máximo 32 paneles guardados".into()
-                } else {
-                    match workspace::save(&workspace::workspace_file(&self.space), &ws) {
-                        Ok(()) => {
-                            self.spaces = workspace::names();
-                            "Espacio guardado".into()
+                if self.panel == Some(Panel::SaveSpace) && self.space.trim().is_empty() {
+                    self.notice = "Escribe un nombre para el espacio".into();
+                    return Task::none();
+                }
+                let ws = self.workspace_snapshot();
+                self.notice = match ws.save(&workspace::workspace_file(&self.space)) {
+                    Ok(()) => {
+                        let group = self.tab().group.id;
+                        for g in self
+                            .tabs
+                            .iter_mut()
+                            .map(|t| &mut t.group)
+                            .chain(self.closed.iter_mut().map(|c| &mut c.3))
+                        {
+                            if g.id == group {
+                                g.name = self.space.trim().to_owned();
+                            }
                         }
-                        Err(e) => e.to_string(),
+                        self.spaces = workspace::names();
+                        if self.panel == Some(Panel::SaveSpace) {
+                            self.panel = None;
+                        }
+                        "Espacio guardado".into()
                     }
+                    Err(e) => e.to_string(),
                 };
+            }
+            ImportSpaces if !self.importing_spaces => {
+                self.importing_spaces = true;
+                self.notice = "Importando espacios…".into();
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let result =
+                        workspace::legacy::import(&workspace::root().join("weft.redb"), &profile());
+                    let _ = tx.send(result.map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::NotFound {
+                            "No se encontró el perfil anterior".to_owned()
+                        } else {
+                            e.to_string()
+                        }
+                    }));
+                });
+                return Task::perform(
+                    async move {
+                        rx.await
+                            .unwrap_or_else(|_| Err("Consulta interrumpida".into()))
+                    },
+                    ImportedSpaces,
+                );
+            }
+            ImportedSpaces(result) => {
+                self.importing_spaces = false;
+                self.spaces = workspace::names();
+                if self.panel == Some(Panel::Menu) {
+                    self.notice = match result {
+                        Ok(0) => "No hay espacios nuevos".into(),
+                        Ok(n) => format!("{} · {n}", self.tr("Espacios importados")),
+                        Err(e) => e,
+                    }
+                }
+            }
+            LoadSpace(name) => {
+                self.space = name;
+                self.panel = Some(Panel::Menu);
+                return self.update(Restore);
             }
             Restore => match Workspace::read(&workspace::workspace_file(&self.space)) {
                 Ok(ws) => {
-                    let first = self.tabs.len();
-                    let tasks = Task::batch(ws.tabs.iter().map(|l| self.add(l)));
-                    for (tab, title) in self.tabs[first..].iter_mut().zip(ws.titles) {
-                        tab.title = title;
-                    }
-                    self.choose(first + ws.active);
-                    return tasks;
+                    return self.restore(ws, Some(self.space.trim().to_owned()));
                 }
                 Err(e) => self.notice = e.to_string(),
             },
+            Rename(index) if index < self.tabs.len() => {
+                let task = self.choose(index);
+                self.notice.clear();
+                self.title_draft = self.tab().name();
+                self.panel = Some(Panel::Rename);
+                return Task::batch([
+                    task,
+                    iced::widget::operation::focus("rename")
+                        .chain(iced::widget::operation::select_all("rename")),
+                ]);
+            }
+            DraftTitle(t) => self.title_draft = t.chars().take(128).collect(),
+            AcceptTitle if self.panel == Some(Panel::Rename) => {
+                self.active().title = self.title_draft.trim().to_owned();
+                self.panel = None;
+            }
             Title(t) => self.active().title = t.chars().take(32).collect(),
             MoveTab(direction) => {
                 let next = self
                     .index
                     .saturating_add_signed(direction)
                     .min(self.tabs.len() - 1);
-                self.tabs.swap(self.index, next);
-                self.index = next;
+                if self.tabs[next].pinned == self.tab().pinned {
+                    self.tabs.swap(self.index, next);
+                    self.index = next
+                }
             }
             SpaceName(n) if n.len() <= 100 => self.space = n,
-            Connection(i, v) => self.chat.connection[i] = v,
-            SaveConnection => {
+            Connection(i, v) => self.chat.edit_connection(i, v),
+            SaveConnection(remove) => {
                 self.notice = self
                     .chat
-                    .save_connection()
+                    .save_connection(remove)
                     .map_or_else(|e| e, |_| "Proveedor guardado".into())
             }
             Probe => {
                 self.notice = "Probando…".into();
                 return self.chat.probe();
             }
-            ProbeResult(s) if self.panel == Some(Panel::Provider) => self.notice = s,
-            ChatInput(s) => self.chat.input = s,
+            ProbeResult(s) if matches!(self.panel, Some(Panel::Provider | Panel::Assistant)) => {
+                self.notice = s
+            }
+            ChatInput(action) => self.chat.input.perform(action),
             Send => {
-                let screen = self.tabs[self.index].current();
+                let Some(tab) = self.tabs.get(self.index) else {
+                    self.notice = "Abre una terminal para iniciar el chat".into();
+                    return Task::none();
+                };
+                let screen = tab.current();
                 return self.chat.send(screen);
             }
             Agent(event) => self.chat.event(event),
@@ -774,40 +1714,49 @@ impl App {
             Stop => self.chat.stop(),
             ToggleTools if !self.chat.busy => self.chat.reset(!self.chat.tools),
             ClearChat if !self.chat.busy => self.chat.reset(self.chat.tools),
+            UsageFilter(filter) => {
+                self.chat.confirm_clear = false;
+                self.chat.usage.filter(filter, &self.chat.records)
+            }
             ClearUsage => self.chat.clear_usage(),
             Keyboard(keyboard::Event::KeyPressed {
                 key,
+                physical_key,
+                repeat,
                 modifiers,
                 text,
                 ..
             }) => {
                 let id = self.tab().active;
+                if self.menu.is_some() {
+                    self.menu = None;
+                    return Task::none();
+                }
+                if let Some(action) = self.shortcut(physical_key, modifiers) {
+                    if repeat && !matches!(action, Scroll(..)) {
+                        return Task::none();
+                    }
+                    return self.update(action);
+                }
                 if modifiers.command()
                     && modifiers.shift()
+                    && !modifiers.alt()
                     && let keyboard::Key::Character(ch) = key.as_ref()
+                    && ch.eq_ignore_ascii_case("a")
                 {
-                    match ch.to_ascii_lowercase().as_str() {
-                        "v" if self.panel.is_none() => return self.update(Clipboard(id)),
-                        "c" if self.panel.is_none() => return self.update(Copy(id)),
-                        "d" => return self.split(Axis::Vertical),
-                        "e" => return self.split(Axis::Horizontal),
-                        "w" => return self.update(Close(id)),
-                        "t" => return self.update(New),
-                        "f" => return self.update(Open(Panel::Search)),
-                        "b" => return self.update(Sidebar),
-                        "s" => return self.update(SaveLayout),
-                        "a" => return self.update(Open(Panel::Assistant)),
-                        _ => {}
-                    }
+                    return self.update(Open(Panel::Assistant));
                 }
                 if key == keyboard::Key::Named(keyboard::key::Named::Escape) && self.panel.is_some()
                 {
                     return self.update(Dismiss);
                 }
-                if modifiers.control() && key == keyboard::Key::Named(keyboard::key::Named::Tab) {
+                if !self.tabs.is_empty()
+                    && modifiers.control()
+                    && key == keyboard::Key::Named(keyboard::key::Named::Tab)
+                {
                     return self.update(Switch((self.index + 1) % self.tabs.len()));
                 }
-                if self.panel.is_some() {
+                if self.tabs.is_empty() || self.panel.is_some() {
                     return Task::none();
                 }
                 let bytes = terminal::encode(key.as_ref(), modifiers, text.as_deref());
@@ -816,11 +1765,12 @@ impl App {
                 if !bytes.is_empty()
                     && let Some(s) = self.active().panes.get_mut(id)
                 {
-                    s.selection = None;
                     if s.offset != 0 {
                         s.offset = 0;
                         s.cache.clear()
                     }
+                    s.clear_selection();
+                    s.prompt_ready = false;
                     s.write(bytes)
                 }
             }
@@ -862,11 +1812,11 @@ mod tests {
             .map(|n| Tab::new(n, &Layout::initial(true)))
             .collect();
         let pane = app.tabs[1].active;
-        let _ = app.update(Message::Output(2, pane, b"background".to_vec()));
+        let _ = app.update(Message::Output(2, pane, 0, b"background".to_vec()));
         assert!(app.tabs[1].current().copy_text().contains("background"));
         assert!(!app.tab().current().copy_text().contains("background"));
         let _ = app.update(Message::CloseTab(1));
-        let _ = app.update(Message::Ended(2, pane, "late".into()));
+        let _ = app.update(Message::Ended(2, pane, 0, "late".into()));
         assert!(app.tab().current().error.is_none());
     }
     #[test]
@@ -896,4 +1846,478 @@ fn cursor_parks_visible_until_the_next_input() {
     assert_eq!(app.blinks_left, 0);
     let _ = app.update(Message::Blink);
     assert!(app.blink);
+}
+
+#[cfg(test)]
+mod desktop_regressions {
+    use super::*;
+    use Message::*;
+    fn fixture() -> App {
+        let mut app = App::empty();
+        app.tabs.push(Tab::new(1, &Layout::initial(true)));
+        app.next = 1;
+        app
+    }
+    #[test]
+    fn last_tab_closes_without_exiting_and_retains_name() {
+        let mut app = fixture();
+        let _ = app.update(Title("Servidor".into()));
+        let _ = app.update(CloseTab(0));
+        assert!(app.tabs.is_empty());
+        assert_eq!(app.closed[0].0, "Servidor");
+        let _ = app.view();
+    }
+    #[test]
+    fn renaming_can_be_cancelled() {
+        let mut app = fixture();
+        let _ = app.update(Rename(0));
+        let _ = app.update(DraftTitle("API".into()));
+        let _ = app.update(Dismiss);
+        assert_eq!(app.tab().title, "");
+        let _ = app.update(Rename(0));
+        let _ = app.update(DraftTitle("API".into()));
+        let _ = app.update(AcceptTitle);
+        assert_eq!(app.tab().title, "API");
+    }
+    #[test]
+    fn prompt_state_follows_shell_markers() {
+        let mut s = terminal::Screen::new();
+        s.feed(b"\x1b]133;A\x07");
+        assert!(s.prompt_ready);
+        s.feed(b"\x1b]133;C\x07");
+        assert!(!s.prompt_ready);
+    }
+    #[test]
+    fn navigating_keeps_unsaved_files() {
+        let mut app = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        app.file_root = dir.path().canonicalize().unwrap();
+        let a = app.file_root.join("one");
+        let b = app.file_root.join("two");
+        std::fs::write(&a, "").unwrap();
+        std::fs::write(&b, "").unwrap();
+        app.open_file(&a).unwrap();
+        use iced::widget::text_editor::{Action, Edit};
+        let _ = app.update(EditFile(Action::Edit(Edit::Insert('x'))));
+        app.open_file(&b).unwrap();
+        app.open_file(&a).unwrap();
+        assert_eq!(app.document.as_ref().unwrap().content.text(), "x");
+        let _ = app.update(SaveFile);
+        assert_eq!(std::fs::read_to_string(a).unwrap(), "x");
+    }
+}
+#[test]
+fn desktop_opens_one_shell_unless_the_three_pane_demo_is_requested() {
+    assert_eq!(startup_layout(["weft-iced"].into_iter()).count(), 1);
+    assert_eq!(
+        startup_layout(["weft-iced", "--three"].into_iter()).count(),
+        3
+    );
+}
+#[test]
+fn chat_draft_survives_navigation() {
+    use iced::widget::text_editor::{Action, Edit};
+    let mut app = App::empty();
+    let _ = app.update(Message::Open(Panel::Assistant));
+    for edit in [Edit::Insert('a'), Edit::Enter, Edit::Insert('b')] {
+        let _ = app.update(Message::ChatInput(Action::Edit(edit)));
+    }
+    let _ = app.update(Message::Open(Panel::Provider));
+    let _ = app.update(Message::Open(Panel::Assistant));
+    assert_eq!(app.chat.input.text(), "a\nb");
+}
+#[test]
+fn a_stale_choice_never_runs_in_a_new_prompt() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    let pane = app.tab().active;
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let s = app.active().panes.get_mut(pane).unwrap();
+    s.input = Some(std::sync::Arc::new(tx));
+    s.feed(b"\x1b]133;A\x07");
+    app.panel = Some(Panel::Prompt(prompt::Kind::Branch));
+    app.choices = vec![prompt::Choice {
+        label: "other".into(),
+        command: "git switch other".into(),
+    }];
+    app.target = Some((1, pane, 1, app.tab().current().directory.clone()));
+    let _ = app.update(Message::Output(
+        1,
+        pane,
+        0,
+        b"\x1b]133;C\x07\x1b]133;A\x07".to_vec(),
+    ));
+    let _ = app.update(Message::RunChoice(0));
+    assert!(rx.try_recv().is_err());
+    app.target = Some((1, pane, 2, app.tab().current().directory.clone()));
+    let _ = app.update(Message::RunChoice(0));
+    assert_eq!(rx.try_recv().unwrap(), b"git switch other\r");
+}
+
+#[test]
+fn session_snapshot_preserves_titles_and_focus_without_commands() {
+    let mut app = App::empty();
+    app.tabs = vec![
+        Tab::new(1, &Layout::initial(false)),
+        Tab::new(2, &Layout::initial(true)),
+    ];
+    app.index = 1;
+    app.active().title = "API".into();
+    let pane = app.tab().active;
+    let _ = app.update(Message::Output(2, pane, 0, b"private-output".to_vec()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("last.json");
+    app.save_session(&path).unwrap();
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("private-output")
+    );
+    let ws = Workspace::read(&path).unwrap();
+    assert_eq!(ws.active, 1);
+    assert_eq!(ws.titles[1], "API");
+    assert_eq!(ws.tabs[0].count(), 3);
+}
+#[test]
+fn desktop_labels_follow_the_current_language() {
+    let mut app = App::empty();
+    app.prefs.english = true;
+    assert_eq!(app.tr("Cambios locales"), "Local changes");
+    assert_eq!(app.tr("Guardar"), "Save");
+    app.prefs.english = false;
+    assert_eq!(app.tr("Guardar"), "Guardar");
+}
+#[test]
+fn opening_the_workspace_menu_preserves_the_editor_panel() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.panel = Some(Panel::Files);
+    let _ = app.update(Message::Open(Panel::Menu));
+    assert_eq!(app.panel, Some(Panel::Files));
+    assert_eq!(app.menu, Some(Panel::Menu));
+    let _ = app.update(Message::Dismiss);
+    assert_eq!(app.panel, Some(Panel::Files));
+    assert_eq!(app.menu, None);
+}
+#[test]
+fn discard_requires_confirmation_and_restores_the_original_file() {
+    let mut app = App::empty();
+    let dir = tempfile::tempdir().unwrap();
+    app.file_root = dir.path().canonicalize().unwrap();
+    let path = app.file_root.join("test.txt");
+    std::fs::write(&path, "original").unwrap();
+    app.open_file(&path).unwrap();
+    use iced::widget::text_editor::{Action, Edit};
+    let _ = app.update(Message::EditFile(Action::Edit(Edit::Insert('x'))));
+    let _ = app.update(Message::DiscardFile);
+    assert!(app.document.as_ref().unwrap().dirty);
+    let _ = app.update(Message::ResolveLeave(false));
+    let doc = app.document.as_ref().unwrap();
+    assert!(!doc.dirty);
+    assert_eq!(doc.content.text(), "original");
+}
+
+#[test]
+fn pinning_keeps_the_active_terminal_and_groups_pinned_tabs_first() {
+    let mut app = App::empty();
+    app.tabs = (1..=3)
+        .map(|id| Tab::new(id, &Layout::initial(true)))
+        .collect();
+    app.index = 2;
+    let _ = app.update(Message::PinTab);
+    assert!(app.tabs[0].pinned);
+    assert_eq!(app.tab().id, 3);
+    let _ = app.update(Message::MoveTab(1));
+    assert_eq!(app.snapshot().pinned, vec![true, false, false]);
+}
+
+#[test]
+fn changing_folders_keeps_the_file_but_closing_cancels_discard() {
+    use iced::widget::text_editor::{Action, Edit};
+    let mut app = App::empty();
+    let dir = tempfile::tempdir().unwrap();
+    app.file_root = dir.path().canonicalize().unwrap();
+    let path = app.file_root.join("note");
+    std::fs::write(&path, "first").unwrap();
+    app.open_file(&path).unwrap();
+    let _ = app.update(Message::EditFile(Action::Edit(Edit::Insert('x'))));
+    app.open_file(&app.file_root.clone()).unwrap();
+    assert!(app.document.as_ref().unwrap().dirty);
+    let _ = app.update(Message::DiscardFile);
+    let _ = app.update(Message::Dismiss);
+    assert!(app.pending_leave.is_none());
+    let _ = app.update(Message::BackToFiles);
+    let _ = app.update(Message::Dismiss);
+    app.open_file(&path).unwrap();
+    let _ = app.update(Message::DiscardFile);
+    assert!(app.document.as_ref().unwrap().dirty);
+}
+
+#[test]
+fn gutter_counts_the_trailing_line_and_columns_count_characters() {
+    use iced::widget::text_editor::{Action, Edit};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("note");
+    std::fs::write(&path, "a\nb\n").unwrap();
+    let mut doc = project::Document::open(&root, path).unwrap();
+    assert_eq!(doc.line_numbers(), "1\n2\n3");
+    doc.edit(Action::Edit(Edit::Insert('ñ')));
+    assert_eq!(doc.cursor_column(), 1);
+    doc.edit(Action::Edit(Edit::Enter));
+    assert_eq!(doc.line_numbers(), "1\n2\n3\n4");
+}
+
+#[test]
+fn dirty_navigation_waits_for_a_decision() {
+    use Message::*;
+    use iced::widget::text_editor::{Action, Edit};
+    let mut app = App::empty();
+    let dir = tempfile::tempdir().unwrap();
+    app.file_root = dir.path().canonicalize().unwrap();
+    let path = app.file_root.join("note");
+    let next = app.file_root.join("second");
+    std::fs::write(&path, "a").unwrap();
+    std::fs::write(&next, "b").unwrap();
+    app.panel = Some(Panel::Files);
+    app.open_file(&path).unwrap();
+    let _ = app.update(EditFile(Action::Edit(Edit::Insert('z'))));
+    let _ = app.update(File(next.clone()));
+    assert_eq!(app.document.as_ref().unwrap().path, path);
+    let _ = app.update(Dismiss);
+    assert!(app.document.as_ref().unwrap().dirty);
+    let _ = app.update(BackToFiles);
+    assert!(app.document.as_ref().is_some());
+    let _ = app.update(ResolveLeave(true));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "za");
+    assert!(app.document.is_none());
+    app.open_file(&path).unwrap();
+    let _ = app.update(EditFile(Action::Edit(Edit::Insert('b'))));
+    std::fs::write(&path, "external").unwrap();
+    let _ = app.update(Window(Win::Exit));
+    let _ = app.update(ResolveLeave(true));
+    assert!(app.pending_leave.is_some());
+    assert!(app.document.as_ref().unwrap().dirty);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
+}
+
+#[test]
+fn preview_controls_select_the_requested_value_without_saving() {
+    let mut app = App::empty();
+    let original = app.saved.clone();
+    let _ = app.update(Message::Density(0));
+    let _ = app.update(Message::Cursor(2));
+    let _ = app.update(Message::Opacity(62));
+    assert_eq!(app.prefs.density, 0);
+    assert_eq!(app.prefs.cursor, 2);
+    assert_eq!(app.prefs.opacity, 0.62);
+    assert_eq!(app.saved.density, original.density);
+    assert_eq!(app.saved.cursor, original.cursor);
+    assert_eq!(app.saved.opacity, original.opacity);
+}
+
+#[test]
+fn marked_commands_retain_printable_output_in_native_panes() {
+    let mut screen = terminal::Screen::new();
+    screen.feed(b"\x1b]133;A\x07\x1b]133;C\x07\x1b[32mhola\x1b[0m\r\n\x1b]133;D;0\x07");
+    let block = screen.term.blocks.iter().next().unwrap();
+    assert_eq!(
+        screen
+            .term
+            .block_output(block.id)
+            .unwrap_or_default()
+            .trim(),
+        "hola"
+    );
+}
+
+#[test]
+fn leaving_settings_waits_for_a_choice() {
+    use Message::*;
+    let mut app = App::empty();
+    let _ = app.update(Open(Panel::Settings));
+    let _ = app.update(Opacity(if app.saved.opacity == 0.5 { 75 } else { 50 }));
+    let _ = app.update(Open(Panel::Assistant));
+    assert_eq!(app.panel, Some(Panel::Settings));
+    assert!(app.pending_leave.is_some());
+    let _ = app.update(Dismiss);
+    assert!(app.appearance_dirty());
+    let _ = app.update(Open(Panel::Usage));
+    let _ = app.update(ResolveLeave(false));
+    assert_eq!(app.panel, Some(Panel::Usage));
+    assert_eq!(app.prefs, app.saved);
+}
+#[test]
+fn moving_tabs_by_pointer_preserves_identity_and_pinned_groups() {
+    use Message::*;
+    let mut app = App::empty();
+    app.tabs = (1..=3)
+        .map(|id| Tab::new(id, &Layout::initial(true)))
+        .collect();
+    let _ = app.update(PinTab);
+    let _ = app.update(PressTab(1));
+    let _ = app.update(HoverTab(0));
+    let _ = app.update(DropTab);
+    assert_eq!(app.index, 1);
+    let _ = app.update(PressTab(1));
+    let _ = app.update(HoverTab(2));
+    let _ = app.update(DropTab);
+    assert_eq!(app.index, 2);
+    assert_eq!(app.tab().id, 2);
+    assert_eq!(app.tabs[1].id, 3);
+    let _ = app.update(PressTab(2));
+    let _ = app.update(HoverTab(1));
+    let _ = app.update(LeaveTab(2));
+    let _ = app.update(DropTab);
+    assert_eq!(app.index, 1);
+    assert_eq!(app.tabs[1].id, 2);
+}
+
+#[test]
+fn named_workspaces_keep_only_their_tabs_but_startup_keeps_all_groups() {
+    let mut app = App::empty();
+    for id in 1..=3 {
+        let mut tab = Tab::new(id, &Layout::initial(true));
+        tab.group.id = id % 2;
+        tab.group.name = if id == 2 { "Other" } else { "API" }.into();
+        app.tabs.push(tab);
+    }
+    app.index = 2;
+    app.tabs[0].pinned = true;
+    app.tabs[1].title = "Excluded".into();
+    app.tabs[2].title = "Server".into();
+    let ws = app.workspace_snapshot();
+    assert_eq!(ws.active, 1);
+    assert_eq!(ws.titles, ["", "Server"]);
+    assert_eq!(ws.pinned, [true, false]);
+    assert_eq!(app.tabs[0].name(), "API");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    app.save_session(&path).unwrap();
+    let all = Workspace::read(&path).unwrap();
+    assert_eq!(all.tabs.len(), 3);
+    assert_eq!(all.groups[0], all.groups[2]);
+    assert_ne!(all.groups[0], all.groups[1]);
+    let _ = app.close(0);
+    assert_eq!(app.closed[0].3.name, "API");
+    let _ = app.update(Message::Manage);
+    assert_eq!(app.space, "API");
+}
+
+#[test]
+fn save_dialog_rejects_blank_names_and_uses_active_group() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.active().group.name = "Server".into();
+    let _ = app.update(Message::Open(Panel::SaveSpace));
+    assert_eq!(app.space, "Server");
+    let _ = app.update(Message::SpaceName("  ".into()));
+    let _ = app.update(Message::SaveLayout);
+    assert_eq!(app.panel, Some(Panel::SaveSpace));
+    assert!(!app.notice.is_empty());
+    let _ = app.update(Message::Dismiss);
+    assert_eq!(app.tab().name(), "Server");
+}
+
+#[test]
+fn right_panel_defaults_to_files_and_remembers_the_last_tool() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    let _ = app.update(app.toggle_tools());
+    assert_eq!(app.panel, Some(Panel::Files));
+    let _ = app.update(Message::Open(Panel::Search));
+    let _ = app.update(app.toggle_tools());
+    assert_eq!(app.panel, None);
+    let _ = app.update(app.toggle_tools());
+    assert_eq!(app.panel, Some(Panel::Search));
+    let _ = app.update(Message::Open(Panel::History));
+    let _ = app.update(Message::Dismiss);
+    let _ = app.update(app.toggle_tools());
+    assert_eq!(app.panel, Some(Panel::History));
+}
+
+#[cfg(test)]
+#[test]
+fn failed_session_save_keeps_the_window_open_until_explicit_exit() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.saved.restore_session = true;
+    let dir = tempfile::tempdir().unwrap();
+    let _ = app.finish_exit(dir.path());
+    assert!(app.session_error.is_some());
+    let _ = app.update(Message::CloseTab(0));
+    assert_eq!(app.tabs.len(), 1);
+    let _ = app.update(Message::Dismiss);
+    assert!(app.session_error.is_none());
+    assert_eq!(app.update(Message::ExitWithoutSession).units(), 0);
+    let file = dir.path().join("session.json");
+    let _ = app.finish_exit(&file);
+    assert_eq!(Workspace::read(&file).unwrap().tabs.len(), 1);
+}
+
+#[test]
+fn full_sized_workspace_round_trips_without_launching_background_shells() {
+    let mut app = App::empty();
+    let mut layout = Layout::initial(true);
+    for _ in 1..16 {
+        layout = Layout::Split {
+            vertical: true,
+            ratio: 0.5,
+            a: Box::new(layout),
+            b: Box::new(Layout::Leaf {
+                directory: "/example".into(),
+                focus: false,
+            }),
+        };
+    }
+    for id in 1..=64 {
+        app.tabs.push(Tab::deferred(id, &layout));
+    }
+    app.index = 60;
+    app.tabs[60].title = "Active".into();
+    app.tabs[1].pinned = true;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.json");
+    app.save_session(&path).unwrap();
+    let ws = Workspace::read(&path).unwrap();
+    let mut restored = App::empty();
+    let index = restored.restore_tabs(ws, None);
+    assert_eq!(restored.tabs[index].name(), "Active");
+    assert!(restored.tabs[0].pinned);
+    assert!(restored.tabs.iter().all(|t| {
+        t.panes.len() == 16
+            && t.panes
+                .iter()
+                .all(|(_, s)| s.input.is_none() && s.term.grid.cols() == 1)
+    }));
+    restored.index = index;
+    restored.save_session(&path).unwrap();
+    assert_eq!(Workspace::read(&path).unwrap().tabs.len(), 64);
+    restored.tabs.push(Tab::deferred(65, &layout));
+    assert!(restored.save_session(&path).is_err());
+    assert_eq!(Workspace::read(&path).unwrap().tabs.len(), 64);
+}
+
+#[test]
+fn quick_settings_persist_individually_without_saving_other_drafts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut app = App::empty();
+    let before = app.saved.clone();
+    app.prefs.font = if before.font == 14 { 16 } else { 14 };
+    app.prefs.english = !before.english;
+    app.prefs.opacity = if before.opacity == 0.45 { 0.75 } else { 0.45 };
+    app.save_quick_setting(&path, QuickSetting::Language);
+    assert_eq!(app.saved.opacity, before.opacity);
+    assert_eq!(app.saved.english, app.prefs.english);
+    app.save_quick_setting(&path, QuickSetting::Opacity);
+    let stored: Preferences = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored.font, before.font);
+    assert_eq!(stored.opacity, app.prefs.opacity);
+    assert_eq!(stored.english, app.prefs.english);
+    assert!(app.appearance_dirty());
+    app.prefs.english = before.english;
+    app.save_quick_setting(dir.path(), QuickSetting::Language);
+    assert_ne!(app.saved.english, app.prefs.english);
+    assert!(!app.notice.is_empty());
 }

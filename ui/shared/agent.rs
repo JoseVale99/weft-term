@@ -498,7 +498,8 @@ fn run_turn(
             record(deps, settings, &identity, turn, "cancelled", None, 0);
             return;
         }
-        let conversation = conversation_for(turn);
+        let tools = turn.context.lock().is_ok_and(|c| !c.tools_disabled);
+        let conversation = conversation_for(turn, tools);
         if conversation.is_empty() {
             finish_turn(
                 turn,
@@ -510,7 +511,8 @@ fn run_turn(
             return;
         }
         let request = match Request::new(provider.clone(), conversation) {
-            Ok(request) => request,
+            Ok(request) if tools => request,
+            Ok(request) => request.without_tools(),
             Err(error) => {
                 finish_turn(
                     turn,
@@ -646,9 +648,9 @@ fn finish_turn(turn: &Arc<Turn>, emitter: &Emitter, event: AgentEvent) {
     emit(emitter, turn.id, event);
 }
 
-fn conversation_for(turn: &Arc<Turn>) -> Conversation {
+fn conversation_for(turn: &Arc<Turn>, tools: bool) -> Conversation {
     let messages = turn.messages.lock().ok();
-    let prompt = if turn.context.lock().is_ok_and(|c| !c.tools_disabled) {
+    let prompt = if tools {
         SYSTEM_PROMPT
     } else {
         "Respond using chat only. Tools are disabled."

@@ -1,7 +1,7 @@
 use crate::Message;
 use iced::{
     Task,
-    futures::{SinkExt, channel::mpsc},
+    futures::{SinkExt, Stream, StreamExt, channel::mpsc, stream},
     keyboard::{Key, Modifiers, key::Named},
     widget::{canvas, pane_grid::Pane},
 };
@@ -13,38 +13,113 @@ use std::{
 };
 use weft_term::{Session, Terminal};
 
+type PtyData = Result<Vec<u8>, String>;
+
+// Drain already queued reads only. Never delay an interactive keystroke for a batch.
+fn batches(rx: mpsc::Receiver<PtyData>) -> impl Stream<Item = PtyData> {
+    stream::unfold((rx, None), |(mut rx, mut pending)| async move {
+        let mut item = match pending.take() {
+            Some(e) => Err(e),
+            None => rx.next().await?,
+        };
+        if let Ok(bytes) = &mut item {
+            for _ in 1..4 {
+                match rx.try_recv() {
+                    Ok(Ok(chunk)) => bytes.extend_from_slice(&chunk),
+                    Ok(Err(e)) => {
+                        pending = Some(e);
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        Some((item, (rx, pending)))
+    })
+}
+#[derive(Default)]
+struct LineMatches {
+    query: String,
+    rows: Vec<(usize, String)>,
+}
+struct FrozenView {
+    cells: Vec<weft_term::Cell>,
+    wraps: Vec<usize>,
+    cols: usize,
+}
 pub struct Screen {
+    frozen: Option<FrozenView>,
+    matches: std::cell::RefCell<LineMatches>,
     pub term: Terminal,
     session: Option<Session>,
     pub input: Option<std::sync::Arc<SyncSender<Vec<u8>>>>,
     pub directory: String,
+    pub directory_fallback: bool,
     pub initial_focus: bool,
     pub selection: Option<(usize, usize)>,
     pub branch: String,
     pub node: String,
+    pub shell: String,
+    pub prompt_ready: bool,
+    pub prompt_epoch: u64,
+    pub epoch: u64,
+    pub started_with: Option<crate::shell_settings::Options>,
     pub offset: usize,
     pub cache: canvas::Cache,
+    links: std::cell::OnceCell<Vec<crate::links::Link>>,
     pub error: Option<String>,
 }
 
 impl Screen {
     pub fn new() -> Self {
+        Self::with_size(80, 24)
+    }
+    pub(super) fn with_size(cols: usize, rows: usize) -> Self {
         Self {
-            term: Terminal::new(80, 24),
+            matches: Default::default(),
+            term: {
+                let mut t = Terminal::new(cols, rows);
+                t.enable_block_output();
+                t
+            },
             session: None,
             input: None,
             directory: String::new(),
+            directory_fallback: false,
             initial_focus: false,
             selection: None,
+            frozen: None,
             branch: String::new(),
             node: String::new(),
+            shell: String::new(),
+            prompt_ready: false,
+            prompt_epoch: 0,
+            epoch: 0,
+            started_with: None,
             offset: 0,
             cache: canvas::Cache::default(),
+            links: Default::default(),
             error: None,
         }
     }
-    pub fn start(&mut self, tab: u64, id: Pane, context: bool) -> Task<Message> {
-        match self.spawn(tab, id, context) {
+    pub fn resolve_directory(&mut self) {
+        let path = std::path::Path::new(&self.directory);
+        if !path.is_absolute() || !path.is_dir() {
+            self.directory_fallback = !self.directory.is_empty();
+            self.directory = std::env::current_dir()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    pub fn start(
+        &mut self,
+        tab: u64,
+        id: Pane,
+        prefs: &crate::workspace::Preferences,
+    ) -> Task<Message> {
+        self.resolve_directory();
+        match self.spawn(tab, id, prefs) {
             Ok(task) => task,
             Err(e) => {
                 self.error = Some(e.to_string());
@@ -52,7 +127,32 @@ impl Screen {
             }
         }
     }
-    fn spawn(&mut self, tab: u64, id: Pane, context: bool) -> io::Result<Task<Message>> {
+    pub fn outdated(&self, settings: crate::shell_settings::Options) -> bool {
+        self.input.is_some() && self.started_with.is_some_and(|s| s != settings)
+    }
+    pub fn restart(
+        &mut self,
+        tab: u64,
+        id: Pane,
+        prefs: &crate::workspace::Preferences,
+    ) -> io::Result<Task<Message>> {
+        let mut next = Screen::new();
+        next.directory = self.directory.clone();
+        next.epoch = self.epoch + 1;
+        next.prompt_epoch = self.prompt_epoch + 1;
+        next.term
+            .resize(self.term.grid.cols(), self.term.grid.rows());
+        // Keep the old session alive until its replacement has opened successfully.
+        let task = next.spawn(tab, id, prefs)?;
+        *self = next;
+        Ok(task)
+    }
+    fn spawn(
+        &mut self,
+        tab: u64,
+        id: Pane,
+        prefs: &crate::workspace::Preferences,
+    ) -> io::Result<Task<Message>> {
         static HOOKS: std::sync::OnceLock<crate::shell::ShellIntegration> =
             std::sync::OnceLock::new();
         let hooks = HOOKS.get_or_init(|| {
@@ -64,16 +164,13 @@ impl Screen {
             .shell
             .or_else(|| std::env::var("SHELL").ok())
             .unwrap_or_else(|| if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
-        let mut settings = if crate::workspace::config().is_file() {
-            cfg.desktop
-        } else {
-            hooks.preferences().unwrap_or_default()
-        };
-        settings.terminal_context = context;
-        if !crate::workspace::config().is_file() {
-            settings.prompt_user = true;
-            settings.prompt_node = true;
-        }
+        self.shell = std::path::Path::new(&shell)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let mut settings = prefs.desktop.clone();
+        settings.terminal_context = prefs.context;
         let mut init = hooks.startup(&shell, &settings).map_err(io::Error::other)?;
         init.env.extend([
             ("TERM", "xterm-256color".into()),
@@ -84,8 +181,8 @@ impl Screen {
         let session = Session::spawn_stamped_in(
             &shell,
             &args,
-            80,
-            24,
+            self.term.grid.cols(),
+            self.term.grid.rows(),
             &init.env,
             dir.is_absolute().then_some(dir),
         )?;
@@ -95,12 +192,13 @@ impl Screen {
         let (input, rx) = sync_channel::<Vec<u8>>(128);
         let (mut tx, output) = mpsc::channel(8);
         let mut errors = tx.clone();
+        let epoch = self.epoch;
         thread::Builder::new()
             .name("iced-input".into())
             .spawn(move || {
                 for bytes in rx {
                     if let Err(e) = writer.write_all(&bytes) {
-                        let _ = block_on(errors.send(Message::Ended(tab, id, e.to_string())));
+                        let _ = block_on(errors.send(Err(e.to_string())));
                         break;
                     }
                 }
@@ -113,9 +211,7 @@ impl Screen {
                     match reader.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            if block_on(tx.send(Message::Output(tab, id, buf[..n].to_vec())))
-                                .is_err()
-                            {
+                            if block_on(tx.send(Ok(buf[..n].to_vec()))).is_err() {
                                 return;
                             }
                         }
@@ -123,41 +219,130 @@ impl Screen {
                         Err(_) => break,
                     }
                 }
-                let _ = block_on(tx.send(Message::Ended(tab, id, "Sesión terminada".into())));
+                let _ = block_on(tx.send(Err("Sesión terminada".into())));
             })?;
         self.input = Some(std::sync::Arc::new(input));
         self.session = Some(session);
-        Ok(Task::stream(output))
+        self.started_with = Some(prefs.into());
+        Ok(Task::stream(batches(output).map(move |item| match item {
+            Ok(bytes) => Message::Output(tab, id, epoch, bytes),
+            Err(e) => Message::Ended(tab, id, epoch, e),
+        })))
+    }
+    // Repainting the panel or expanding a block should not rescan scrollback.
+    pub fn matching_lines(&self, needle: &str) -> std::cell::Ref<'_, [(usize, String)]> {
+        let mut cache = self.matches.borrow_mut();
+        if cache.query != needle {
+            cache.query = needle.to_owned();
+            let g = &self.term.grid;
+            cache.rows = (0..g.history_len() + g.rows())
+                .rev()
+                .filter_map(|n| {
+                    let offset = g.history_len().saturating_sub(n);
+                    let value = g.view_line(n.saturating_sub(g.history_len()), offset);
+                    value
+                        .to_lowercase()
+                        .contains(needle)
+                        .then_some((offset, value))
+                })
+                .take(60)
+                .collect();
+        }
+        drop(cache);
+        std::cell::Ref::map(self.matches.borrow(), |m| m.rows.as_slice())
+    }
+    pub fn links(&self) -> &[crate::links::Link] {
+        self.links
+            .get_or_init(|| crate::links::visible(&self.term.grid, self.offset))
     }
     pub fn end(&mut self, reason: String) {
+        self.clear_selection();
         self.input = None;
         self.session = None;
         self.error = Some(reason);
+        self.matches.get_mut().query.clear();
+        self.links.take();
         self.cache.clear();
     }
     pub fn write(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() {
             return;
         }
+        self.directory_fallback = false;
         if let Some(tx) = &self.input
             && let Err(err) = tx.try_send(bytes)
         {
             self.error = Some(err.to_string());
         }
     }
+    pub fn select(&mut self, a: usize, b: usize) {
+        if a == b {
+            self.clear_selection();
+        } else {
+            self.selection = Some((a, b));
+        }
+    }
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+        if self.frozen.take().is_some() {
+            self.links.take();
+            self.cache.clear();
+        }
+    }
+    pub fn frozen(&self) -> bool {
+        self.frozen.is_some()
+    }
+    pub fn visible_row(&self, y: usize) -> &[weft_term::Cell] {
+        if let Some(view) = &self.frozen {
+            &view.cells[y * view.cols..(y + 1) * view.cols]
+        } else {
+            self.term.grid.view_row(y, self.offset)
+        }
+    }
     pub fn feed(&mut self, data: &[u8]) {
+        // Snapshot only the visible cells, and only if output arrives during selection.
+        if self.selection.is_some() && self.frozen.is_none() {
+            let grid = &self.term.grid;
+            let mut cells = Vec::with_capacity(grid.cols() * grid.rows());
+            let mut wraps = Vec::with_capacity(grid.rows());
+            for y in 0..grid.rows() {
+                cells.extend_from_slice(grid.view_row(y, self.offset));
+                wraps.push(grid.view_row_wrap(y, self.offset));
+            }
+            self.links();
+            self.frozen = Some(FrozenView {
+                cells,
+                wraps,
+                cols: grid.cols(),
+            });
+        }
         let reply = self.term.feed(data);
         for event in self.term.take_events() {
-            if let weft_term::Event::Cwd(uri) = event {
-                let directory = weft_term::osc::cwd_from_uri(&uri);
-                if std::path::Path::new(&directory).is_absolute() {
-                    self.directory = directory;
+            match event {
+                weft_term::Event::PromptStart => {
+                    self.prompt_ready = true;
+                    self.prompt_epoch += 1;
                 }
-                self.branch = branch(&self.directory);
+                weft_term::Event::CommandStart => self.prompt_ready = false,
+                weft_term::Event::Cwd(uri) => {
+                    if matches!(self.shell.as_str(), "pwsh" | "powershell") {
+                        self.prompt_ready = true;
+                        self.prompt_epoch += 1;
+                    }
+
+                    let directory = weft_term::osc::cwd_from_uri(&uri);
+                    if std::path::Path::new(&directory).is_absolute() {
+                        self.directory = directory;
+                    }
+                    self.branch = branch(&self.directory);
+                }
+                _ => {}
             }
         }
-        self.selection = None;
-        if self.term.grid.cursor().y < self.term.grid.rows() {
+        if self.prompt_ready
+            && !self.term.grid.alt_active()
+            && self.term.grid.cursor().y < self.term.grid.rows()
+        {
             let y = self.term.grid.cursor().y;
             for i in (y.saturating_sub(2)..=y).rev() {
                 let line = self.term.grid.view_line(i, 0);
@@ -173,7 +358,11 @@ impl Screen {
         }
         self.write(reply);
         self.offset = self.offset.min(self.term.grid.history_len());
-        self.cache.clear();
+        self.matches.get_mut().query.clear();
+        if self.frozen.is_none() {
+            self.links.take();
+            self.cache.clear();
+        }
     }
     pub fn resize(&mut self, cols: usize, rows: usize) {
         if (cols, rows) == (self.term.grid.cols(), self.term.grid.rows()) {
@@ -185,17 +374,21 @@ impl Screen {
             self.error = Some(e.to_string());
             return;
         }
-        self.selection = None;
+        self.clear_selection();
         self.term.resize(cols, rows);
         self.offset = self.offset.min(self.term.grid.history_len());
+        self.matches.get_mut().query.clear();
+        self.links.take();
         self.cache.clear();
     }
     pub fn scroll(&mut self, n: isize) {
-        self.selection = None;
+        self.clear_selection();
         self.offset = self
             .offset
             .saturating_add_signed(n)
             .min(self.term.grid.history_len());
+        self.matches.get_mut().query.clear();
+        self.links.take();
         self.cache.clear();
     }
 }
@@ -234,7 +427,7 @@ impl Screen {
                 continue;
             }
             let mut line = String::new();
-            for (x, c) in g.view_row(y, self.offset).iter().enumerate() {
+            for (x, c) in self.visible_row(y).iter().enumerate() {
                 let i = row + x;
                 if i + if c.wide == weft_term::Wide::Leading {
                     2
@@ -248,7 +441,12 @@ impl Screen {
                     line.push(c.ch)
                 }
             }
-            if g.view_row_wrap(y, self.offset) == 0 {
+            if self
+                .frozen
+                .as_ref()
+                .map_or_else(|| g.view_row_wrap(y, self.offset), |view| view.wraps[y])
+                == 0
+            {
                 result.push_str(line.trim_end());
                 result.push('\n')
             } else {
@@ -300,6 +498,24 @@ pub fn encode(key: Key<&str>, mods: Modifiers, text: Option<&str>) -> Vec<u8> {
 mod tests {
     use super::*;
     #[test]
+    fn live_output_preserves_only_the_selected_view_until_cleared() {
+        let mut s = Screen::new();
+        s.feed(b"first");
+        s.select(0, 5);
+        s.feed(b"\rnext!");
+        s.feed(b"\rlater");
+        assert_eq!(s.copy_text(), "first");
+        assert_eq!(s.visible_row(0)[0].ch, 'f');
+        assert_eq!(s.term.grid.view_line(0, 0), "later");
+        s.scroll(0);
+        assert!(s.frozen.is_none());
+        assert_eq!(s.visible_row(0)[0].ch, 'l');
+        s.select(1, 1);
+        s.feed(b"!");
+        assert!(s.frozen.is_none());
+    }
+
+    #[test]
     fn real_vt_history_and_resize() {
         let mut s = Screen::new();
         s.resize(10, 2);
@@ -310,11 +526,37 @@ mod tests {
         assert_eq!(s.term.grid.view_line(1, s.offset), "three");
     }
     #[test]
+    fn coalesces_ready_chunks_but_never_waits_or_loses_the_exit() {
+        let (mut tx, rx) = mpsc::channel(8);
+        tx.try_send(Ok(b"first".to_vec())).unwrap();
+        tx.try_send(Ok(b"second".to_vec())).unwrap();
+        tx.try_send(Err("exit".into())).unwrap();
+        let mut stream = Box::pin(batches(rx));
+        assert_eq!(block_on(stream.next()), Some(Ok(b"firstsecond".to_vec())));
+        assert_eq!(block_on(stream.next()), Some(Err("exit".into())));
+        tx.try_send(Ok(b"one".to_vec())).unwrap();
+        assert_eq!(block_on(stream.next()), Some(Ok(b"one".to_vec())));
+    }
+    #[test]
+    fn a_command_cannot_change_the_node_prompt_badge() {
+        let mut screen = Screen::new();
+        screen.feed(b"\x1b]133;A\x07Node v22.");
+        screen.feed(b"1.0\r\n> ");
+        assert_eq!(screen.node, "v22.1.0");
+        screen.feed(b"\x1b]133;C\x07Node v11.0.0\r\n");
+        assert_eq!(screen.node, "v22.1.0");
+    }
+    #[test]
     fn session_metadata_is_isolated() {
         let mut left = Screen::new();
         let right = Screen::new();
-        left.feed(b"\x1b]7;file://localhost/tmp/test%20folder\x07");
-        assert_eq!(left.directory, "/tmp/test folder");
+        let (report, expected) = if cfg!(windows) {
+            ("C:\\tmp\\test folder", "C:\\tmp\\test folder")
+        } else {
+            ("file://localhost/tmp/test%20folder", "/tmp/test folder")
+        };
+        left.feed(format!("\x1b]7;{report}\x07").as_bytes());
+        assert_eq!(left.directory, expected);
         assert!(right.directory.is_empty());
     }
 

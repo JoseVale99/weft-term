@@ -32,10 +32,12 @@ jobs:
         working-directory: ui/iced
         run: |
           cargo fmt --check
-          rustfmt --edition 2024 --check ../shared/agent.rs ../shared/browse.rs
+          rustfmt --edition 2024 --check ../shared/agent.rs ../shared/browse.rs ../shared/shell.rs
           cargo clippy --release --locked --all-targets -- -D warnings
           cargo test --release --locked
           cargo build --release --locked
+      - name: Check launcher graphics overrides
+        run: bash scripts/test-native-launcher.sh
       - name: Package portable Linux desktop
         run: bash scripts/package-native.sh
       - name: Exercise the packaged launcher with three PTYs

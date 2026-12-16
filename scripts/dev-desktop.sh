@@ -2,20 +2,14 @@
 # Installs a per-user desktop entry so dev builds of the window get the
 # Weft icon in the taskbar and the app switcher.
 #
-# On Wayland/KDE the window's app_id is the binary name (`weft-desktop`),
-# because tao never associates the window with the GtkApplication. The
-# desktop entry below matches that id by file name and StartupWMClass,
-# which is why the icon works in dev. Installed packages (deb, AppImage)
-# ship their own `weft.desktop`, so they do not need this.
-#
 # Usage: scripts/dev-desktop.sh [--icon PATH]
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec_bin="$root/ui/src-tauri/target/debug/weft-desktop"
+exec_bin="$root/ui/iced/target/release/weft-iced"
 icon=""
 xdg="${XDG_DATA_HOME:-$HOME/.local/share}"
-entry="$xdg/applications/weft-desktop.desktop"
+entry="$xdg/applications/weft-iced.desktop"
 mode=644
 
 while [ $# -gt 0 ]; do
@@ -28,9 +22,9 @@ done
 
 if [ -z "$icon" ]; then
   for candidate in \
-    "$root/ui/src-tauri/icons/128x128@2x.png" \
-    "$root/ui/src-tauri/icons/128x128.png" \
-    "$root/ui/src-tauri/icons/icon.png"; do
+    "$root/ui/iced/icons-app/128x128@2x.png" \
+    "$root/ui/iced/icons-app/128x128.png" \
+    "$root/ui/iced/icons-app/icon.png"; do
     if [ -f "$candidate" ]; then icon="$candidate"; break; fi
   done
 fi
@@ -41,7 +35,7 @@ fi
 
 if [ ! -f "$exec_bin" ]; then
   echo "dev binary not built yet: $exec_bin" >&2
-  echo "run the app once (npm run desktop dev) and retry" >&2
+  echo "run the app once (cargo build --release --locked --manifest-path ui/iced/Cargo.toml) and retry" >&2
   exit 1
 fi
 
@@ -51,11 +45,11 @@ cat > "$entry" <<EOF
 Type=Application
 Name=Weft (dev)
 Comment=Weft terminal - development build
-Exec=$exec_bin
+Exec="$exec_bin"
 Terminal=false
 Categories=System;TerminalEmulator;
 Icon=$icon
-StartupWMClass=weft-desktop
+StartupWMClass=weft-iced
 EOF
 chmod "$mode" "$entry"
 

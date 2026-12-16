@@ -5,7 +5,7 @@ import signal
 import shutil
 import socket
 import subprocess
-import sys
+import argparse
 import tempfile
 import time
 from statistics import median
@@ -31,7 +31,7 @@ def ready(port):
         return False
 
 
-def run(app, source):
+def run(app, source, opencode=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         work = root / "project"
@@ -54,13 +54,22 @@ elif mkdir ../npm 2>/dev/null; then
     exec npm run dev -- --host 127.0.0.1 --strictPort --port {ports[1]}
 else
     touch ../third
-    exec /bin/sh -i
+    exec {"opencode" if opencode else "/bin/sh -i"}
 fi
 """)
         probe.chmod(0o700)
         env = dict(os.environ, SHELL=str(probe), WEFT_DATA_DIR=tmp,
                    WEFT_CONFIG=str(root / "config.toml"), APP_ENV="local")
-        process = subprocess.Popen([app], cwd=work, env=env)
+        if opencode:
+            env = {k: env[k] for k in (
+                "PATH", "LANG", "USER", "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY",
+                "XDG_RUNTIME_DIR", "SHELL", "WEFT_DATA_DIR", "WEFT_CONFIG", "APP_ENV",
+                "WGPU_BACKEND", "WGPU_POWER_PREF",
+            ) if k in env}
+            env.update(HOME=tmp, OPENCODE_DISABLE_AUTOUPDATE="true",
+                       OPENCODE_DISABLE_MODELS_FETCH="true",
+                       OPENCODE_DISABLE_DEFAULT_PLUGINS="true")
+        process = subprocess.Popen([app, "--three"], cwd=work, env=env)
         try:
             for _ in range(160):
                 if (root / "third").exists() and all(map(ready, ports)):
@@ -70,7 +79,7 @@ fi
                 time.sleep(.25)
             else:
                 raise RuntimeError(f"Listeners: {list(map(ready, ports))}")
-            time.sleep(5)
+            time.sleep(9 if opencode else 5)
             start = time.monotonic()
             cpu = sample(process.pid)[1]
             host, total = [], []
@@ -88,6 +97,8 @@ fi
                         groups[name] = groups.get(name, 0) + amount
                     except (OSError, StopIteration):
                         continue
+                if opencode and not any("opencode" in name for name in groups):
+                    raise RuntimeError("OpenCode is not running in the third pane")
                 for name, amount in groups.items():
                     breakdown.setdefault(name, []).append(amount)
                 total.append(host[-1] + extra)
@@ -123,4 +134,10 @@ fi
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else BINARY, Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", type=Path)
+    parser.add_argument("binary", type=Path, nargs="?", default=BINARY)
+    parser.add_argument("--opencode", action="store_true",
+                        help="Start OpenCode in the third pane with a temporary home")
+    args = parser.parse_args()
+    run(args.binary.resolve(), args.project, args.opencode)

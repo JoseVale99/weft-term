@@ -1,6 +1,6 @@
 [package]
 name = "weft-iced"
-version = "0.2.0-alpha.3"
+version = "0.2.0-alpha.4"
 edition = "2024"
 publish = false
 
@@ -9,11 +9,14 @@ publish = false
 [dependencies]
 iced = { version = "0.14.0", default-features = false, features = ["canvas", "tokio", "wgpu", "wayland", "x11", "svg", "advanced"] }
 pollster = "1.0.3"
+regex = "1.13.2"
+rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "tokio"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
 toml = "1.2.3"
+url = "2.5.9"
 webpki-roots = "1.0.12"
 weft-agent = { version = "0.1.4", path = "../../crates/weft-agent" }
 weft-config = { version = "0.1.4", path = "../../crates/weft-config" }
