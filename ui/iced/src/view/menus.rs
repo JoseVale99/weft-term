@@ -22,12 +22,13 @@ impl App {
             .style(style(p.accent, false))
             .on_press_maybe(enabled.then(|| MenuAction(Box::new(action))))
         };
+        let shortcut = |key: &str| split_hint(key, self.tr("Ctrl Shift"));
         if let Panel::ClipboardAt(id, at) = kind {
             let selected = tab.panes.get(id).is_some_and(|s| s.selection.is_some());
             return iced::widget::responsive(move |size| {
                 let menu = column![
-                    entry("Copiar", split_hint(&keys.copy), Copy(id), selected),
-                    entry("Pegar", split_hint(&keys.paste), Clipboard(id), true)
+                    entry("Copiar", shortcut(&keys.copy), Copy(id), selected),
+                    entry("Pegar", shortcut(&keys.paste), Clipboard(id), true)
                 ]
                 .spacing(2);
                 let popup = opaque(
@@ -47,19 +48,19 @@ impl App {
             .into();
         }
         let split = kind == Panel::Split;
-        let hint = |key: &str| split_hint(key).replace("Ctrl Shift", "Ctrl Alt Shift");
+        let hint = |key: &str| split_hint(key, self.tr("Ctrl Alt Shift"));
         let mut menu = column![].spacing(2);
         if split {
             menu = menu
                 .push(entry(
                     "Dividir a la derecha",
-                    split_hint(&keys.split_right),
+                    shortcut(&keys.split_right),
                     Split(Axis::Vertical),
                     tab.panes.len() < crate::workspace::MAX_PANES,
                 ))
                 .push(entry(
                     "Dividir abajo",
-                    split_hint(&keys.split_down),
+                    shortcut(&keys.split_down),
                     Split(Axis::Horizontal),
                     tab.panes.len() < crate::workspace::MAX_PANES,
                 ));
@@ -83,7 +84,7 @@ impl App {
                 .push(entry("Administrar espacios", String::new(), Manage, true))
                 .push(line(p.fg))
                 .push(entry(
-                    "Renombrar pestaña",
+                    "Renombrar sesión",
                     hint(&keys.rename_tab),
                     Rename(self.index),
                     true,
@@ -112,8 +113,8 @@ impl App {
                 ))
                 .push(line(p.fg))
                 .push(entry(
-                    "Cerrar pestaña",
-                    split_hint(&keys.close_tab),
+                    "Cerrar sesión",
+                    shortcut(&keys.close_tab),
                     CloseTab(self.index),
                     true,
                 ));

@@ -4,7 +4,7 @@ use iced::{
     widget::{
         button, canvas, column, container, mouse_area,
         pane_grid::{self, Axis, PaneGrid},
-        pick_list, row, scrollable, slider, space, svg, text, text_input,
+        pick_list, row, scrollable, slider, space, svg, text, text_input, tooltip,
     },
     window,
 };
@@ -123,16 +123,50 @@ fn prompt_offset(
     }
 }
 
-fn split_hint(code: &str) -> String {
-    let key = match code {
+fn session_numbers(names: &[String]) -> Vec<Option<usize>> {
+    let mut counts = std::collections::HashMap::new();
+    let mut numbers = vec![None; names.len()];
+    for (i, name) in names.iter().enumerate() {
+        let (first, count) = counts.entry(name).or_insert((i, 0));
+        *count += 1;
+        if *count > 1 {
+            numbers[*first] = Some(1);
+            numbers[i] = Some(*count);
+        }
+    }
+    numbers
+}
+fn tip<'a>(
+    widget: impl Into<El<'a>>,
+    title: impl Into<String>,
+    p: &'a Colors,
+    position: tooltip::Position,
+) -> El<'a> {
+    tooltip(widget, label(title, p.fg, 12), position)
+        .delay(std::time::Duration::from_millis(550))
+        .padding(8)
+        .gap(5)
+        .style(move |_| menus::popup_style(p))
+        .into()
+}
+fn key_label(code: &str) -> &str {
+    match code {
         "ArrowRight" => "→",
         "ArrowDown" => "↓",
         "ArrowUp" => "↑",
         "ArrowLeft" => "←",
         "Comma" => ",",
-        other => other.strip_prefix("Key").unwrap_or(other),
-    };
-    format!("Ctrl Shift {key}")
+        "Escape" => "Esc",
+        "PageUp" => "PgUp",
+        "PageDown" => "PgDn",
+        other => other
+            .strip_prefix("Key")
+            .or_else(|| other.strip_prefix("Digit"))
+            .unwrap_or(other),
+    }
+}
+fn split_hint(code: &str, group: &str) -> String {
+    format!("{group} {}", key_label(code))
 }
 fn shorten(s: &str, limit: usize) -> String {
     let safe = s.chars().filter(|c| !c.is_control()).collect::<String>();
@@ -216,6 +250,7 @@ impl App {
         let mut items = column![].spacing(3);
         let mut strip = row![].spacing(4).align_y(Center);
         let names: Vec<_> = self.tabs.iter().map(|t| t.name()).collect();
+        let numbers = session_numbers(&names);
         for (i, name) in names.iter().enumerate() {
             if vertical
                 && self.prefs.sidebar
@@ -236,44 +271,57 @@ impl App {
             }
             let selected = !settings && self.index == i;
             let expanded = !vertical || self.prefs.sidebar;
-            let title = if !expanded {
-                (i + 1).to_string()
-            } else if names.iter().filter(|n| *n == name).count() > 1 {
-                format!(
-                    "{}  ·  {}",
-                    shorten(name, 15),
-                    names[..=i].iter().filter(|n| *n == name).count()
-                )
+            let title = if expanded {
+                shorten(name, if numbers[i].is_some() { 15 } else { 20 })
             } else {
-                shorten(name, 20)
+                (i + 1).to_string()
             };
+            let mut caption = row![
+                label(title, if selected { accent } else { fg }, 13)
+                    .wrapping(iced::widget::text::Wrapping::None)
+            ]
+            .align_y(Center)
+            .spacing(5);
+            if expanded && let Some(n) = numbers[i] {
+                caption = caption.push(label(format!("#{n}"), muted, 11));
+            }
             let mut entry = row![].align_y(Center);
             if self.tabs[i].pinned && expanded {
                 entry = entry.push(label(" ◆", accent, 10));
             }
-            let close = || control(icon!("x"), "", muted, CloseTab(i));
+            let position = if vertical {
+                tooltip::Position::Right
+            } else {
+                tooltip::Position::Bottom
+            };
+            let close = || {
+                tip(
+                    control(icon!("x"), "", muted, CloseTab(i)),
+                    self.tr("Cerrar sesión"),
+                    p,
+                    position,
+                )
+            };
             if expanded && self.prefs.desktop.tab_close_left {
                 entry = entry.push(close())
             }
-            let tab = mouse_area(
-                container(
-                    label(title, if selected { accent } else { fg }, 13)
-                        .wrapping(iced::widget::text::Wrapping::None),
-                )
-                .clip(true)
-                .width(Fill)
-                .padding([9, 8]),
-            )
-            .interaction(if self.drag_tab.is_some() {
-                iced::mouse::Interaction::Grabbing
+            let tab = mouse_area(container(caption).clip(true).width(Fill).padding([9, 8]))
+                .interaction(if self.drag_tab.is_some() {
+                    iced::mouse::Interaction::Grabbing
+                } else {
+                    iced::mouse::Interaction::Grab
+                })
+                .on_press(PressTab(i))
+                .on_double_click(Rename(i))
+                .on_right_press(Rename(i))
+                .on_middle_press(CloseTab(i));
+            let directory = &self.tabs[i].current().directory;
+            let hint = if directory.is_empty() {
+                name.clone()
             } else {
-                iced::mouse::Interaction::Grab
-            })
-            .on_press(PressTab(i))
-            .on_double_click(Rename(i))
-            .on_right_press(Rename(i))
-            .on_middle_press(CloseTab(i));
-            entry = entry.push(tab);
+                format!("{name}\n{directory}")
+            };
+            entry = entry.push(tip(tab, hint, p, position));
             if expanded && !self.prefs.desktop.tab_close_left {
                 entry = entry.push(close())
             }
@@ -388,11 +436,9 @@ impl App {
                 Open(Panel::Settings),
             ),
         ] {
-            let c = if name == "Reabrir pestaña" && self.closed.is_empty() {
-                alpha(muted, 0.45)
-            } else {
-                muted
-            };
+            if name == "Reabrir pestaña" && self.closed.is_empty() {
+                continue;
+            }
             if matches!(
                 (self.panel, name),
                 (Some(Panel::Settings), "Ajustes")
@@ -427,16 +473,21 @@ impl App {
                 );
                 continue;
             }
-            tools = tools.push(control(
+            let action = control(
                 ic,
                 if self.prefs.sidebar {
                     self.tr(name)
                 } else {
                     ""
                 },
-                c,
+                muted,
                 msg,
-            ));
+            );
+            tools = tools.push(if self.prefs.sidebar {
+                action
+            } else {
+                tip(action, self.tr(name), p, tooltip::Position::Right)
+            });
         }
         let mut tabs = column![].spacing(9);
         if self.prefs.sidebar {
@@ -469,30 +520,51 @@ impl App {
                 control(icon!("panel-left"), "", muted, Sidebar)
             ];
         }
+        let side_scroll = || {
+            scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(4)
+                    .scroller_width(4)
+                    .spacing(2),
+            )
+        };
+        tabs = tabs.push(scrollable(items).direction(side_scroll()).height(Fill));
         if self.prefs.sidebar && !self.spaces.is_empty() {
-            items = items.push(space().height(12)).push(line(fg)).push(label(
-                self.tr("  Espacios guardados"),
-                muted,
-                12,
-            ));
+            let mut saved = column![].spacing(2);
             for name in &self.spaces {
-                items = items.push(control(
-                    icon!("folder-open"),
-                    &shorten(name, 18),
-                    muted,
-                    LoadSpace(name.clone()),
+                saved = saved.push(tip(
+                    control(
+                        icon!("folder-open"),
+                        &shorten(name, 18),
+                        muted,
+                        LoadSpace(name.clone()),
+                    ),
+                    name,
+                    p,
+                    tooltip::Position::Right,
                 ));
             }
-        }
-        let sidebar = container(
-            tabs.push(scrollable(items).height(Fill))
+            tabs = tabs
                 .push(line(fg))
-                .push(tools),
-        )
-        .padding([10, 6])
-        .width(if self.prefs.sidebar { 202 } else { 48 })
-        .height(Fill)
-        .style(paint(alpha(p.panel, 0.72)));
+                .push(label(self.tr("  Espacios guardados"), muted, 12))
+                .push(
+                    scrollable(saved)
+                        .direction(side_scroll())
+                        .height((self.spaces.len().min(4) * 31) as f32),
+                );
+        } else if !self.prefs.sidebar {
+            tabs = tabs.push(tip(
+                control(icon!("folder-open"), "", muted, Sidebar),
+                self.tr("Espacios guardados"),
+                p,
+                tooltip::Position::Right,
+            ));
+        }
+        let sidebar = container(tabs.push(line(fg)).push(tools))
+            .padding([10, 6])
+            .width(if self.prefs.sidebar { 202 } else { 48 })
+            .height(Fill)
+            .style(paint(alpha(p.panel, 0.72)));
         if settings {
             return column![
                 top,
@@ -993,7 +1065,7 @@ impl App {
                 ] {
                     list = list.push(control(ic, name, fg, msg))
                 }
-                list=list.push(label(self.tr("Se guardan directorios, pestañas y divisiones. Al abrir se crean shells nuevos."),muted,12))
+                list=list.push(label(self.tr("Se guardan directorios, pestañas y divisiones. Cada pestaña inicia sus procesos al seleccionarla."),muted,12))
                     .push(line(fg))
                     .push(button(label(self.tr("Importar espacios de Weft 0.1.x"),accent,13)).style(style(accent,false)).on_press_maybe((!self.importing_spaces).then_some(ImportSpaces)))
                     .push(label(self.tr("Conserva los espacios existentes. Cierra la versión anterior antes de importar."),muted,12));
@@ -1156,10 +1228,10 @@ impl App {
 #[test]
 fn split_hints_track_configured_shortcuts() {
     let mut keys = weft_config::Shortcuts::default();
-    assert_eq!(split_hint(&keys.split_right), "Ctrl Shift →");
-    assert_eq!(split_hint(&keys.split_down), "Ctrl Shift ↓");
+    assert_eq!(split_hint(&keys.split_right, "Ctrl Shift"), "Ctrl Shift →");
+    assert_eq!(split_hint(&keys.split_down, "Ctrl Shift"), "Ctrl Shift ↓");
     keys.split_right = "KeyD".into();
-    assert_eq!(split_hint(&keys.split_right), "Ctrl Shift D");
+    assert_eq!(split_hint(&keys.split_right, "Ctrl Shift"), "Ctrl Shift D");
 }
 
 #[test]
@@ -1177,4 +1249,28 @@ fn prompt_menu_anchors_follow_visible_controls() {
         prompt_offset(Kind::Node, "/workspace", "topic", "v20.1.0", &desktop),
         0.
     );
+}
+
+#[test]
+fn session_badges_follow_display_order_and_only_number_duplicates() {
+    let names = ["API", "Tests", "API", "API", "api"].map(String::from);
+    assert_eq!(
+        session_numbers(&names),
+        [Some(1), None, Some(2), Some(3), None]
+    );
+}
+
+#[test]
+fn shortcut_labels_are_localized_without_changing_physical_codes() {
+    let mut app = App::empty();
+    app.prefs.english = false;
+    assert_eq!(app.tr("Ctrl Alt Shift"), "Ctrl Alt Mayús");
+    assert_eq!(app.tr("Shift"), "Mayús");
+    assert_eq!(key_label("KeyD"), "D");
+    assert_eq!(key_label("Digit5"), "5");
+    assert_eq!(key_label("ArrowRight"), "→");
+    assert_eq!(key_label("F10"), "F10");
+    app.prefs.english = true;
+    assert_eq!(app.tr("Ctrl Alt Shift"), "Ctrl Alt Shift");
+    assert_eq!(app.tr("Cerrar sesión"), "Close session");
 }

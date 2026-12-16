@@ -3,12 +3,20 @@ use crate::App;
 impl App {
     pub(super) fn tr<'a>(&self, message: &'a str) -> &'a str {
         if !self.prefs.english {
-            return message;
+            return match message {
+                "Ctrl Shift" => "Ctrl Mayús",
+                "Ctrl Alt Shift" => "Ctrl Alt Mayús",
+                "Shift" => "Mayús",
+                _ => message,
+            };
         }
         match message {
             "  Fijadas" => "  Pinned",
             "  Abiertas" => "  Open",
             "  Espacios guardados" => "  Saved workspaces",
+            "Espacios guardados" => "Saved workspaces",
+            "Cerrar sesión" => "Close session",
+            "Renombrar sesión" => "Rename session",
             "  Sesiones" => "  Sessions",
             "Abrir Ajustes" => "Open settings",
             "Abrir espacio guardado" => "Open saved workspace",
@@ -140,8 +148,8 @@ impl App {
                 "Leave the name blank to restore the shell title."
             }
             "Escribe un nombre para el espacio" => "Enter a workspace name",
-            "Se guardan directorios, pestañas y divisiones. Al abrir se crean shells nuevos." => {
-                "Directories, tabs and splits are saved. Opening a workspace starts new shells."
+            "Se guardan directorios, pestañas y divisiones. Cada pestaña inicia sus procesos al seleccionarla." => {
+                "Directories, tabs and splits are saved. Each tab starts its shells when selected."
             }
             "Distribución no válida" => "Invalid workspace layout",
             "Máximo 32 paneles por pestaña" => "Up to 32 panes per tab",

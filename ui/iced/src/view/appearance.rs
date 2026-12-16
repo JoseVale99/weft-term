@@ -2,6 +2,14 @@ use super::*;
 use iced::widget::column;
 use iced::widget::{Row, responsive};
 
+#[derive(Clone, PartialEq)]
+struct PhysicalKey(String);
+impl std::fmt::Display for PhysicalKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(key_label(&self.0))
+    }
+}
+
 fn surface(c: Color, edge: Color, r: f32) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::background(c).border(iced::border::rounded(r).width(1).color(edge))
 }
@@ -701,6 +709,7 @@ impl App {
                         .into_iter()
                         .map(str::to_owned),
                     )
+                    .map(PhysicalKey)
                     .collect();
                 for (i, b) in crate::shortcuts::BINDINGS.iter().enumerate() {
                     let value = (b.get)(&self.prefs.desktop.shortcuts);
@@ -708,15 +717,19 @@ impl App {
                         row![
                             label(self.tr(b.label), fg, 14),
                             space().width(Fill),
-                            mono(b.group, muted),
-                            pick_list(options.clone(), Some(value.clone()), move |v| Bind(i, v))
-                                .style(selector(p))
-                                .menu_style(choices(p))
-                                .text_size(14)
-                                .padding([9, 12])
-                                .menu_height(290)
-                                .width(146)
-                                .text_size(13)
+                            mono(self.tr(b.group), muted),
+                            pick_list(
+                                options.clone(),
+                                Some(PhysicalKey(value.clone())),
+                                move |v| Bind(i, v.0)
+                            )
+                            .style(selector(p))
+                            .menu_style(choices(p))
+                            .text_size(14)
+                            .padding([9, 12])
+                            .menu_height(290)
+                            .width(146)
+                            .text_size(13)
                         ]
                         .align_y(Center)
                         .spacing(10),
