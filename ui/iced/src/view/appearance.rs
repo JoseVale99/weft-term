@@ -219,25 +219,11 @@ impl App {
                 .push(space().height(7))
                 .push(badges.wrap());
         }
-        let preview = container(sample).padding(pad).width(Fill).style(surface(
-            alpha(p.base, prefs.opacity),
-            alpha(p.fg, 0.15),
-            9.,
-        ));
-        // A contrasting backdrop makes alpha visible even on an opaque settings page.
-        let backdrop = row![
-            container(space().height(Fill))
-                .width(iced::Length::FillPortion(2))
-                .style(paint(p.panel)),
-            container(space().height(Fill))
-                .width(Fill)
-                .style(paint(alpha(p.ansi[4], 0.44))),
-            container(space().height(Fill))
-                .width(Fill)
-                .style(paint(alpha(p.ansi[6], 0.36)))
-        ]
-        .height(Fill);
-        iced::widget::stack![preview].push_under(backdrop).into()
+        container(sample)
+            .padding(pad)
+            .width(Fill)
+            .style(surface(Color::TRANSPARENT, alpha(p.fg, 0.15), 9.))
+            .into()
     }
     pub(super) fn appearance(&self) -> El<'_> {
         let p = self.palette();
@@ -850,7 +836,8 @@ impl App {
                     ])
             }
         }
-        if matches!(self.section, 1 | 2 | 4) {
+        let has_preview = matches!(self.section, 1 | 2 | 4);
+        if has_preview {
             content = content
                 .push(
                     row![
@@ -870,16 +857,27 @@ impl App {
                 )
                 .push(self.terminal_preview());
         }
+        // The window already applies terminal opacity. Leave the layers behind the preview clear.
+        let sheet_bg = if has_preview {
+            Color::TRANSPARENT
+        } else {
+            p.panel
+        };
+        let page_bg = if has_preview {
+            Color::TRANSPARENT
+        } else {
+            p.base
+        };
         let sheet = container(content)
             .padding(iced::Padding::from([26, 27]).top(38))
             .width(Fill)
-            .style(surface(p.panel, edge, 16.));
+            .style(surface(sheet_bg, edge, 16.));
         let legend = container(label(sections[self.section], fg, 14).font(Font {
             weight: iced::font::Weight::Semibold,
             ..Default::default()
         }))
         .padding([0, 4])
-        .style(paint(p.panel));
+        .style(paint(if has_preview { p.base } else { p.panel }));
         let body = iced::widget::stack![
             column![space().height(9), sheet],
             container(legend).padding(iced::Padding::default().left(24))
@@ -906,7 +904,7 @@ impl App {
             container(main)
                 .width(Fill)
                 .height(Fill)
-                .style(paint(p.base)),
+                .style(paint(page_bg)),
             container(space().height(Fill).width(1)).style(paint(edge)),
             nav
         ]
