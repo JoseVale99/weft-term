@@ -9,7 +9,7 @@ use iced::{
 use weft_term::{Color as Ink, Wide};
 
 use crate::workspace::{Palette, Preferences};
-fn metrics(p: &Preferences) -> (f32, f32, f32) {
+pub(crate) fn metrics(p: &Preferences) -> (f32, f32, f32) {
     let (padding, scale) = match p.density {
         0 => (8., 1.25),
         2 => (16., 1.7),
@@ -49,17 +49,64 @@ pub struct Surface<'a> {
     pub prefs: &'a Preferences,
     pub blink: bool,
 }
+#[derive(Default)]
+pub struct Pointer {
+    start: Option<usize>,
+    command: bool,
+    shift: bool,
+    forwarded: Option<mouse::Button>,
+}
+impl Surface<'_> {
+    fn link(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<&crate::links::Link> {
+        let pos = cursor.position_in(bounds)?;
+        let (width, height, padding) = metrics(self.prefs);
+        if pos.x < padding || pos.y < padding {
+            return None;
+        }
+        let x = ((pos.x - padding) / width) as usize;
+        let y = ((pos.y - padding) / height) as usize;
+        let cols = self.screen.term.grid.cols();
+        if x >= cols {
+            return None;
+        }
+        self.screen
+            .links()
+            .iter()
+            .find(|l| l.cells.contains(&(y * cols + x)))
+    }
+}
 impl canvas::Program<Message> for Surface<'_> {
-    type State = Option<usize>;
+    type State = Pointer;
+    fn mouse_interaction(
+        &self,
+        state: &Self::State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if state.command && self.link(bounds, cursor).is_some() {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
+        }
+    }
     fn update(
         &self,
-        drag: &mut Self::State,
+        state: &mut Self::State,
         event: &iced::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         let grid = &self.screen.term.grid;
         let (width, height, padding) = metrics(self.prefs);
+        match event {
+            iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+                state.shift = m.shift();
+                state.command = m.command() && !m.alt() && !m.shift()
+            }
+            iced::Event::Window(iced::window::Event::Unfocused) => *state = Pointer::default(),
+            _ => {}
+        }
+        let drag = &mut state.start;
         let (cols, rows) = dimensions(bounds.size(), self.prefs);
         if let iced::Event::Mouse(event) = event {
             if let Some(pos) = cursor.position_from(bounds.position()) {
@@ -68,22 +115,56 @@ impl canvas::Program<Message> for Surface<'_> {
                 let cell = y * grid.cols() + x;
                 let inside = cursor.is_over(bounds);
                 let mode = self.screen.term.mouse();
-                if mode.active() && inside {
+                if state.command
+                    && matches!(event, mouse::Event::ButtonPressed(mouse::Button::Left))
+                    && let Some(link) = self.link(bounds, cursor)
+                {
+                    *drag = None;
+                    return Some(
+                        canvas::Action::publish(Message::OpenUrl(link.url.clone())).and_capture(),
+                    );
+                }
+                // Finish a press on its original target even when Shift changes mid-drag.
+                let releasing =
+                    matches!(event,mouse::Event::ButtonReleased(b) if Some(*b)==state.forwarded);
+                let live = mode.active() && self.screen.offset == 0;
+                if releasing
+                    || (live
+                        && inside
+                        && drag.is_none()
+                        && !state.shift
+                        && !matches!(event, mouse::Event::ButtonReleased(_)))
+                {
                     let (code, release) = match event {
                         mouse::Event::ButtonPressed(mouse::Button::Left) => {
-                            *drag = Some(cell);
+                            state.forwarded = Some(mouse::Button::Left);
                             (0, false)
                         }
                         mouse::Event::ButtonReleased(mouse::Button::Left) => {
-                            *drag = None;
+                            state.forwarded = None;
                             (0, true)
                         }
-                        mouse::Event::ButtonPressed(mouse::Button::Right) => (2, false),
-                        mouse::Event::ButtonReleased(mouse::Button::Right) => (2, true),
+                        mouse::Event::ButtonPressed(mouse::Button::Right) => {
+                            state.forwarded = Some(mouse::Button::Right);
+                            (2, false)
+                        }
+                        mouse::Event::ButtonReleased(mouse::Button::Right) => {
+                            state.forwarded = None;
+                            (2, true)
+                        }
                         mouse::Event::CursorMoved { .. }
-                            if mode.any || (mode.drag && drag.is_some()) =>
+                            if mode.any || (mode.drag && state.forwarded.is_some()) =>
                         {
-                            (if drag.is_some() { 32 } else { 35 }, false)
+                            (
+                                if state.forwarded == Some(mouse::Button::Right) {
+                                    34
+                                } else if state.forwarded.is_some() {
+                                    32
+                                } else {
+                                    35
+                                },
+                                false,
+                            )
                         }
                         mouse::Event::WheelScrolled { delta } => {
                             let dy = match delta {
@@ -123,16 +204,16 @@ impl canvas::Program<Message> for Surface<'_> {
                         *drag = Some(cell);
                         Some(Message::Select(self.id, cell, cell))
                     }
-                    mouse::Event::CursorMoved { .. } if drag.is_some() && !mode.active() => {
+                    mouse::Event::CursorMoved { .. } if drag.is_some() => {
                         drag.map(|a| Message::Select(self.id, a, cell))
                     }
                     mouse::Event::ButtonReleased(mouse::Button::Left) => {
                         *drag = None;
                         None
                     }
-                    mouse::Event::ButtonPressed(mouse::Button::Right) if inside => {
-                        Some(Message::Clipboard(self.id))
-                    }
+                    mouse::Event::ButtonPressed(mouse::Button::Right) if inside => Some(
+                        Message::Open(crate::Panel::ClipboardAt(self.id, cursor.position()?)),
+                    ),
                     _ => None,
                 };
                 if let Some(msg) = msg {
@@ -140,6 +221,7 @@ impl canvas::Program<Message> for Surface<'_> {
                 }
             }
             if matches!(event, mouse::Event::ButtonReleased(_)) {
+                state.forwarded = None;
                 *drag = None;
             }
         }
@@ -175,7 +257,7 @@ impl canvas::Program<Message> for Surface<'_> {
         let family = crate::typography::font(&self.prefs.family);
         let mut layers = vec![self.screen.cache.draw(renderer, bounds.size(), |frame| {
             for y in 0..grid.rows() {
-                let row = grid.view_row(y, self.screen.offset);
+                let row = self.screen.visible_row(y);
                 let top = padding + y as f32 * height;
                 let mut x = 0;
                 while x < row.len() {
@@ -243,6 +325,20 @@ impl canvas::Program<Message> for Surface<'_> {
                     x = end;
                 }
             }
+            for link in self.screen.links() {
+                for y in link.cells.start / grid.cols()..=(link.cells.end - 1) / grid.cols() {
+                    let start = link.cells.start.saturating_sub(y * grid.cols());
+                    let end = (link.cells.end - y * grid.cols()).min(grid.cols());
+                    frame.fill_rectangle(
+                        Point::new(
+                            padding + start as f32 * width,
+                            padding + (y + 1) as f32 * height - 2.,
+                        ),
+                        Size::new((end - start) as f32 * width, 1.),
+                        p.accent,
+                    );
+                }
+            }
         })];
         if let Some((a, b)) = self.screen.selection
             && a != b
@@ -266,6 +362,7 @@ impl canvas::Program<Message> for Surface<'_> {
         }
         if self.active
             && self.blink
+            && !self.screen.frozen()
             && grid.cursor_visible
             && self.screen.offset == 0
             && self.screen.error.is_none()
@@ -296,6 +393,87 @@ impl canvas::Program<Message> for Surface<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shift_and_scrollback_keep_mouse_tracking_local() {
+        use canvas::Program;
+        use iced::keyboard::{Event, Modifiers};
+        let (_, id) = iced::widget::pane_grid::State::new(());
+        let mut screen = Screen::new();
+        screen.feed(b"\x1b[?1002h\x1b[?1006h");
+        let p = &crate::workspace::catalog()[0];
+        let prefs = Preferences::default();
+        let dispatch = |screen: &Screen, state: &mut Pointer, event: iced::Event| {
+            Surface {
+                screen,
+                id,
+                active: true,
+                palette: p,
+                prefs: &prefs,
+                blink: true,
+            }
+            .update(
+                state,
+                &event,
+                Rectangle::with_size(Size::new(696., 528.)),
+                mouse::Cursor::Available(Point::new(40., 40.)),
+            )
+            .and_then(|a| a.into_inner().0)
+        };
+        let mut state = Pointer::default();
+        let shift = iced::Event::Keyboard(Event::ModifiersChanged(Modifiers::SHIFT));
+        let plain = iced::Event::Keyboard(Event::ModifiersChanged(Modifiers::empty()));
+        let down = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        assert!(matches!(
+            dispatch(&screen, &mut state, down.clone()),
+            Some(Message::Mouse(..))
+        ));
+        dispatch(&screen, &mut state, shift.clone());
+        assert!(matches!(
+            dispatch(&screen, &mut state, up.clone()),
+            Some(Message::Mouse(..))
+        ));
+        assert!(matches!(
+            dispatch(&screen, &mut state, down.clone()),
+            Some(Message::Select(..))
+        ));
+        dispatch(&screen, &mut state, plain);
+        assert!(dispatch(&screen, &mut state, up).is_none());
+        screen.offset = 1;
+        assert!(matches!(
+            dispatch(&screen, &mut state, down),
+            Some(Message::Select(..))
+        ));
+    }
+    #[test]
+    fn right_click_opens_a_menu_without_pasting() {
+        use canvas::Program;
+        let (_, id) = iced::widget::pane_grid::State::new(());
+        let screen = Screen::new();
+        let surface = Surface {
+            screen: &screen,
+            id,
+            active: true,
+            palette: &crate::workspace::catalog()[0],
+            prefs: &Preferences::default(),
+            blink: true,
+        };
+        let pos = Point::new(240., 140.);
+        let msg = surface
+            .update(
+                &mut Pointer::default(),
+                &iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+                Rectangle::new(Point::new(200., 100.), Size::new(696., 528.)),
+                mouse::Cursor::Available(pos),
+            )
+            .unwrap()
+            .into_inner()
+            .0;
+        assert!(
+            matches!(msg,Some(Message::Open(crate::Panel::ClipboardAt(target,at))) if target==id && at==pos)
+        );
+    }
+
     #[test]
     fn ansi_colors_and_viewport() {
         let p = &crate::workspace::catalog()[0];

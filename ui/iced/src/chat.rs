@@ -7,7 +7,9 @@ include!("../../shared/agent.rs");
 
 #[derive(Default)]
 pub struct Chat {
-    pub input: String,
+    pub input: iced::widget::text_editor::Content,
+    pub model: Option<String>,
+    pub key_present: bool,
     pub connection: [String; 4],
     pub turns: Vec<(String, String)>,
     pub error: Option<String>,
@@ -16,7 +18,7 @@ pub struct Chat {
     pub tools: bool,
     pub pending: Option<(String, String)>,
     pub records: Vec<UsageRecord>,
-    pub monthly: u64,
+    pub usage: crate::usage::Usage,
     agent: Option<DesktopAgent>,
     id: Option<u64>,
 }
@@ -47,11 +49,10 @@ impl Chat {
         match self.init().and_then(DesktopAgent::usage) {
             Ok(rows) => {
                 let month = month_start(&today_date()).unwrap_or_default();
-                self.monthly = rows
-                    .iter()
-                    .filter(|r| r.at >= month)
-                    .filter_map(|r| r.cost_micro_usd)
-                    .fold(0, u64::saturating_add);
+                let budget = Config::load(workspace::config())
+                    .ok()
+                    .and_then(|cfg| cfg.agent.monthly_budget);
+                self.usage.load(&rows, month, budget);
                 self.records = rows;
             }
             Err(e) => self.error = Some(e),
@@ -103,10 +104,10 @@ impl Chat {
         }
     }
     pub fn send(&mut self, screen: &Screen) -> Task<Ui> {
-        if self.busy || self.pending.is_some() || self.input.trim().is_empty() {
+        if self.busy || self.pending.is_some() || self.input.text().trim().is_empty() {
             return Task::none();
         }
-        let prompt = self.input.clone();
+        let prompt = self.input.text();
         let tools = self.tools;
         let id = self.id;
         let result = self.init().and_then(|a| {
@@ -145,7 +146,7 @@ impl Chat {
             }
             Ok(id) => {
                 self.id = Some(id);
-                self.input.clear();
+                self.input = Default::default();
                 self.turns.push((prompt, String::new()));
                 self.start(|a, e| a.spawn(e).map(|_| ()))
             }
@@ -205,7 +206,17 @@ impl Chat {
 }
 impl Chat {
     pub fn load_connection(&mut self) {
+        self.connection = Default::default();
+        self.key_present = false;
         if let Ok(cfg) = Config::load(workspace::config()) {
+            self.key_present = turn_provider(&cfg.agent).ok().is_some_and(|server| {
+                self.agent.as_ref().is_some_and(|agent| {
+                    agent
+                        .keys
+                        .lock()
+                        .is_ok_and(|keys| keys.contains_key(&server.base_url))
+                })
+            });
             self.connection = [
                 cfg.agent.provider.unwrap_or_else(|| "openai".into()),
                 cfg.agent.model.unwrap_or_default(),
@@ -214,7 +225,21 @@ impl Chat {
             ];
         }
     }
-    pub fn save_connection(&mut self) -> Result<(), String> {
+    pub fn edit_connection(&mut self, index: usize, value: String) {
+        if self.connection[index] == value {
+            return;
+        }
+        if index == 0 {
+            self.connection[1].clear();
+            self.connection[2].clear();
+        }
+        if matches!(index, 0 | 2) {
+            self.connection[3].clear();
+            self.key_present = false;
+        }
+        self.connection[index] = value;
+    }
+    pub fn save_connection(&mut self, remove: bool) -> Result<(), String> {
         if self.busy || self.pending.is_some() {
             return Err("Termina el turno antes de cambiar de proveedor".into());
         }
@@ -222,24 +247,25 @@ impl Chat {
         if !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("Clave no válida".into());
         }
-        let path = workspace::config();
-        let mut cfg = Config::load(&path).map_err(|e| e.to_string())?;
+        let agent = self.init()?;
+        let path = &agent.config.0;
+        let mut cfg = agent.load_config()?;
         let server = AgentConnection {
             provider,
             model,
             base_url,
         }
         .apply(&mut cfg.agent)?;
-        let agent = self.init()?;
-        {
+        self.key_present = {
             let mut keys = agent.keys.lock().map_err(|_| "Claves no disponibles")?;
-            cfg.save(&path).map_err(|e| e.to_string())?;
-            if !key.is_empty() {
-                keys.insert(server.base_url, key);
-            } else {
+            cfg.save(path).map_err(|e| e.to_string())?;
+            if remove {
                 keys.remove(&server.base_url);
+            } else if !key.is_empty() {
+                keys.insert(server.base_url.clone(), key);
             }
-        }
+            keys.contains_key(&server.base_url)
+        };
         self.connection[3].clear();
         self.reset(false);
         Ok(())
@@ -265,9 +291,63 @@ impl Chat {
         )
     }
 }
+pub fn stamp(at: u64) -> String {
+    let (year, month, day) = civil_from_days((at / 86400) as i64);
+    format!(
+        "{year}-{month:02}-{day:02} {:02}:{:02} UTC",
+        at / 3600 % 24,
+        at / 60 % 60
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_key_survives_model_changes_until_explicit_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let store = weft_store::Store::open(dir.path()).unwrap();
+        let agent = DesktopAgent::new(
+            Arc::new(Mutex::new(store)),
+            Arc::new(SettingsPath(path.clone())),
+            Arc::default(),
+        );
+        let keys = agent.keys.clone();
+        let mut chat = Chat {
+            agent: Some(agent),
+            connection: [
+                "custom".into(),
+                "one".into(),
+                "http://localhost:1234/v1".into(),
+                "test-session-key".into(),
+            ],
+            ..Default::default()
+        };
+        chat.save_connection(false).unwrap();
+        assert!(chat.connection[3].is_empty());
+        assert!(
+            !std::fs::read_to_string(path)
+                .unwrap()
+                .contains("test-session-key")
+        );
+        chat.edit_connection(1, "two".into());
+        chat.save_connection(false).unwrap();
+        assert_eq!(
+            keys.lock().unwrap()["http://localhost:1234/v1"],
+            "test-session-key"
+        );
+        chat.edit_connection(3, "never-forward".into());
+        chat.edit_connection(2, "http://localhost:4567/v1".into());
+        assert!(chat.connection[3].is_empty());
+        chat.save_connection(false).unwrap();
+        assert!(!chat.key_present);
+        chat.edit_connection(2, "http://localhost:1234/v1".into());
+        chat.save_connection(false).unwrap();
+        assert!(chat.key_present);
+        chat.save_connection(true).unwrap();
+        assert!(keys.lock().unwrap().is_empty());
+    }
     #[test]
     fn chat_only_cannot_read_or_propose() {
         let turn = Arc::new(Turn {

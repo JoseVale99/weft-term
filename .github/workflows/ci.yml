@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/native-desktop]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -60,51 +61,36 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: cargo build --locked --workspace --release
 
-  desktop:
-    name: desktop-${{ matrix.os }}
-    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-26-intel' || matrix.os }}
-    timeout-minutes: 30
+  native-desktop:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [windows-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ui/iced
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
-      - name: Linux desktop dependencies
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-x11 imagemagick
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ui/src-tauri -> target
+          workspaces: ui/iced -> target
           cache-on-failure: true
-      - name: Frontend dependencies
-        run: npm ci --prefix ui
-      - name: Svelte and TypeScript checks
-        run: npm --prefix ui run check
-      - name: Frontend tests
-        shell: bash
-        run: bash .github/scripts/test-summary.sh "Svelte and TypeScript" npm --prefix ui test
-      - name: Frontend build
-        run: npm --prefix ui run build
-      - name: Desktop format
-        run: cargo fmt --manifest-path ui/src-tauri/Cargo.toml --check
-      - name: Desktop Clippy
-        run: cargo clippy --locked --manifest-path ui/src-tauri/Cargo.toml --all-targets -- -D warnings
-      - name: Desktop bridge tests
-        shell: bash
-        run: bash .github/scripts/test-summary.sh "Tauri" cargo test --locked --manifest-path ui/src-tauri/Cargo.toml --color never
-      - name: Desktop build
-        run: cargo build --locked --manifest-path ui/src-tauri/Cargo.toml --features custom-protocol
-      - name: Open a terminal from the bundled frontend
-        if: matrix.os == 'ubuntu-latest'
-        run: dbus-run-session -- xvfb-run -a bash scripts/smoke-desktop.sh ui/src-tauri/target/debug/weft-desktop
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weft-native-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            ui/iced/target/release/weft-iced
+            ui/iced/target/release/weft-iced.exe
+            ui/iced/README.md
+            ui/iced/icons/LICENSE
+            ui/public/heritage-themes-license.txt
+            LICENSE

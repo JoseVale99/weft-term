@@ -1,3 +1,4 @@
+pub mod legacy;
 use crate::terminal::Screen;
 use iced::{
     Color,
@@ -50,6 +51,7 @@ pub fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub desktop: weft_config::Desktop,
     pub english: bool,
     pub family: String,
     pub density: u8,
@@ -59,12 +61,19 @@ pub struct Preferences {
     pub opacity: f32,
     pub font: u16,
     pub sidebar: bool,
+    pub restore_session: bool,
     pub cursor: u8,
     pub context: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            desktop: weft_config::Desktop {
+                vertical_tabs: true,
+                prompt_user: true,
+                prompt_node: true,
+                ..Default::default()
+            },
             theme: "weft-dark".into(),
             english: false,
             opacity: 1.,
@@ -73,6 +82,7 @@ impl Default for Preferences {
             density: 1,
             advance: 8.4,
             sidebar: true,
+            restore_session: false,
             cursor: 0,
             context: true,
         }
@@ -160,12 +170,46 @@ impl Custom {
     }
 }
 impl Palette {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        serde_json::from_str::<Custom>(value)
+            .map_err(|e| e.to_string())?
+            .palette()
+    }
+    pub fn colors(&self) -> [Color; 21] {
+        let mut colors = [Color::BLACK; 21];
+        colors[..5].copy_from_slice(&[self.base, self.fg, self.accent, self.panel, self.muted]);
+        colors[5..].copy_from_slice(&self.ansi);
+        colors
+    }
+    pub fn set_channel(&mut self, index: usize, channel: usize, value: u8) {
+        let color = match index {
+            0 => &mut self.base,
+            1 => &mut self.fg,
+            2 => &mut self.accent,
+            3 => &mut self.panel,
+            4 => &mut self.muted,
+            5..=20 => &mut self.ansi[index - 5],
+            _ => return,
+        };
+        let mut rgb = color.into_rgba8();
+        if channel < 3 {
+            rgb[channel] = value;
+            *color = Color::from_rgb8(rgb[0], rgb[1], rgb[2]);
+        }
+    }
+
+    pub fn is_custom(&self) -> bool {
+        self.name == "user-custom" || self.name.starts_with("user-custom-")
+    }
     pub fn export(&self) -> String {
+        serde_json::to_string(&self.custom()).expect("serializable theme")
+    }
+    fn custom(&self) -> Custom {
         let hex = |c: Color| {
             let [r, g, b, _] = c.into_rgba8();
             format!("#{r:02x}{g:02x}{b:02x}")
         };
-        serde_json::to_string(&Custom {
+        Custom {
             name: self.name.clone(),
             label: self.label.clone(),
             surface: hex(self.base),
@@ -174,29 +218,122 @@ impl Palette {
             muted: hex(self.muted),
             accent: hex(self.accent),
             ansi: self.ansi.map(hex),
-        })
-        .expect("serializable theme")
+        }
     }
 }
-pub fn apply_custom(themes: &mut Vec<Palette>, value: &str) -> Result<(), String> {
-    let mut custom = serde_json::from_str::<Custom>(value)
-        .map_err(|e| e.to_string())?
-        .palette()?;
-    custom.name = "user-custom".into();
-    custom.label = "Personalizado".into();
-    themes.retain(|p| p.name != "user-custom");
+pub fn apply_custom(
+    themes: &mut Vec<Palette>,
+    value: &str,
+    original: Option<&str>,
+) -> Result<String, String> {
+    let mut custom = Palette::parse(value)?;
+    custom.label = custom.label.trim().to_owned();
+    if custom.label.is_empty() || custom.label.chars().count() > 64 {
+        return Err("El nombre debe tener entre 1 y 64 caracteres".into());
+    }
+    let existing = original.and_then(|id| {
+        themes
+            .iter()
+            .position(|theme| theme.is_custom() && theme.name == id)
+    });
+    if original.is_some() && existing.is_none() {
+        return Err("Tema no disponible".into());
+    }
+    if original.is_none()
+        && themes
+            .iter()
+            .any(|t| t.name == custom.name && t.label == custom.label)
+    {
+        let base = custom.label.clone();
+        let mut n = 2;
+        while themes.iter().any(|t| t.label == custom.label) {
+            let suffix = format!(" ({n})");
+            custom.label = base.chars().take(64 - suffix.len()).collect::<String>() + &suffix;
+            n += 1;
+        }
+    }
+    if themes
+        .iter()
+        .enumerate()
+        .any(|(i, t)| Some(i) != existing && t.label == custom.label)
+    {
+        return Err("Ya existe un tema con ese nombre".into());
+    }
+    if let Some(i) = existing {
+        custom.name = themes[i].name.clone();
+        themes[i] = custom;
+        return Ok(themes[i].name.clone());
+    }
+    let mut id = "user-custom".to_owned();
+    let mut n = 1;
+    while themes.iter().any(|t| t.name == id) {
+        n += 1;
+        id = format!("user-custom-{n}");
+    }
+    custom.name = id.clone();
     themes.push(custom);
-    Ok(())
+    Ok(id)
+}
+
+fn read_custom(path: &Path) -> io::Result<Vec<Palette>> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Library {
+        Many(Vec<Custom>),
+        Legacy(Box<Custom>),
+    }
+    let bytes = match fs::read(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other?,
+    };
+    let items = match serde_json::from_slice(&bytes).map_err(io::Error::other)? {
+        Library::Many(v) => v,
+        Library::Legacy(mut item) => {
+            item.name = "user-custom".into();
+            vec![*item]
+        }
+    };
+    let mut themes = Vec::new();
+    for item in items {
+        let t = item.palette().map_err(io::Error::other)?;
+        if !t.is_custom() || themes.iter().any(|v: &Palette| v.name == t.name) {
+            return Err(io::Error::other("Identificador de tema no válido"));
+        }
+        themes.push(t);
+    }
+    Ok(themes)
+}
+
+pub fn save_custom(path: &Path, themes: &[Palette]) -> io::Result<()> {
+    // Refuse to replace unreadable data or drop IDs absent from this window.
+    let current = read_custom(path)?;
+    if current
+        .iter()
+        .any(|old| !themes.iter().any(|t| t.name == old.name))
+    {
+        return Err(io::Error::other(
+            "Reinicia Weft para cargar los temas nuevos",
+        ));
+    }
+    let entries: Vec<_> = themes
+        .iter()
+        .filter(|t| t.is_custom())
+        .map(Palette::custom)
+        .collect();
+    save(path, &entries)
+}
+
+fn builtins() -> Vec<Palette> {
+    serde_json::from_str::<Vec<Custom>>(include_str!("../../shared/themes.json"))
+        .expect("shared theme catalog")
+        .into_iter()
+        .map(|v| v.palette().expect("shared palette"))
+        .collect()
 }
 pub fn catalog() -> Vec<Palette> {
-    let mut themes: Vec<_> =
-        serde_json::from_str::<Vec<Custom>>(include_str!("../../src/lib/themes.json"))
-            .expect("shared theme catalog")
-            .into_iter()
-            .map(|v| v.palette().expect("shared palette"))
-            .collect();
-    if let Ok(value) = fs::read_to_string(profile().join("custom.json")) {
-        let _ = apply_custom(&mut themes, &value);
+    let mut themes = builtins();
+    if let Ok(custom) = read_custom(&profile().join("custom.json")) {
+        themes.extend(custom);
     }
     themes
 }
@@ -246,10 +383,14 @@ impl Layout {
             b: Box::new(other),
         }
     }
-    fn build(&self) -> Configuration<Screen> {
+    fn build(&self, deferred: bool) -> Configuration<Screen> {
         match self {
             Self::Leaf { directory, focus } => {
-                let mut s = Screen::new();
+                let mut s = if deferred {
+                    Screen::with_size(1, 1)
+                } else {
+                    Screen::new()
+                };
                 s.directory = directory.clone();
                 s.initial_focus = *focus;
                 Configuration::Pane(s)
@@ -266,8 +407,8 @@ impl Layout {
                     Axis::Horizontal
                 },
                 ratio: ratio.clamp(0.05, 0.95),
-                a: Box::new(a.build()),
-                b: Box::new(b.build()),
+                a: Box::new(a.build(deferred)),
+                b: Box::new(b.build(deferred)),
             },
         }
     }
@@ -278,7 +419,15 @@ impl Layout {
         }
     }
 }
+#[derive(Default, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub id: u64,
+    pub name: String,
+}
 pub struct Tab {
+    pub deferred: bool,
+    pub group: Group,
+    pub pinned: bool,
     pub title: String,
     pub id: u64,
     pub panes: pane_grid::State<Screen>,
@@ -286,7 +435,15 @@ pub struct Tab {
 }
 impl Tab {
     pub fn new(id: u64, layout: &Layout) -> Self {
-        let panes = pane_grid::State::with_configuration(layout.build());
+        Self::from_layout(id, layout, false)
+    }
+    // Retain every directory and split for search and snapshots, but allocate
+    // full grids and PTYs only when the user first visits the restored tab.
+    pub fn deferred(id: u64, layout: &Layout) -> Self {
+        Self::from_layout(id, layout, true)
+    }
+    fn from_layout(id: u64, layout: &Layout, deferred: bool) -> Self {
+        let panes = pane_grid::State::with_configuration(layout.build(deferred));
         let active = *panes
             .iter()
             .find(|(_, s)| s.initial_focus)
@@ -295,9 +452,12 @@ impl Tab {
             .0;
         Self {
             id,
+            deferred,
             panes,
             active,
             title: String::new(),
+            group: Group::default(),
+            pinned: false,
         }
     }
     pub fn current(&self) -> &Screen {
@@ -308,6 +468,9 @@ impl Tab {
     pub fn name(&self) -> String {
         if !self.title.is_empty() {
             return self.title.clone();
+        }
+        if !self.group.name.is_empty() {
+            return self.group.name.clone();
         }
         Path::new(&self.current().directory)
             .file_name()
@@ -340,17 +503,38 @@ impl Tab {
 #[derive(Serialize, Deserialize)]
 pub struct Workspace {
     #[serde(default)]
+    pub groups: Vec<Group>,
+    #[serde(default)]
+    pub pinned: Vec<bool>,
+    #[serde(default)]
     pub titles: Vec<String>,
     pub tabs: Vec<Layout>,
     pub active: usize,
 }
+pub const MAX_TABS: usize = 64;
+// Older native files can have all 32 panes in a single tab.
+pub const MAX_PANES: usize = 32;
 impl Workspace {
+    pub fn validate(&self) -> io::Result<()> {
+        if self.active >= self.tabs.len() {
+            return Err(io::Error::other("Distribución no válida"));
+        }
+        if self.tabs.len() > MAX_TABS {
+            return Err(io::Error::other("Máximo 64 pestañas por distribución"));
+        }
+        if self.tabs.iter().any(|layout| layout.count() > MAX_PANES) {
+            return Err(io::Error::other("Máximo 32 paneles por pestaña"));
+        }
+        Ok(())
+    }
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.validate()?;
+        save(path, self)
+    }
     pub fn read(path: &Path) -> io::Result<Self> {
         let data = fs::read(path)?;
         let ws: Self = serde_json::from_slice(&data)?;
-        if ws.active >= ws.tabs.len() || ws.tabs.iter().map(Layout::count).sum::<usize>() > 32 {
-            return Err(io::Error::other("Distribución no válida"));
-        }
+        ws.validate()?;
         Ok(ws)
     }
 }
@@ -359,8 +543,11 @@ pub fn workspace_file(name: &str) -> PathBuf {
     if name.is_empty() {
         return profile().join("workspace.json");
     }
+    profile().join("spaces").join(space_filename(name))
+}
+fn space_filename(name: &str) -> String {
     let file: String = name.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
-    profile().join("spaces").join(format!("{file}.json"))
+    format!("{file}.json")
 }
 pub fn names() -> Vec<String> {
     let mut names = vec![];
@@ -394,7 +581,7 @@ pub fn names() -> Vec<String> {
 fn from_config(c: weft_config::Config) -> Preferences {
     let mut prefs = Preferences {
         english: c.desktop.language == weft_config::DesktopLanguage::En,
-        sidebar: c.desktop.vertical_tabs,
+        desktop: c.desktop.clone(),
         ..Default::default()
     };
     prefs.theme = c.terminal.theme;
@@ -444,7 +631,7 @@ pub fn export(p: &Preferences) -> Result<String, String> {
     }
     let desktop = Desktop {
         font_family: p.family.clone(),
-        vertical_tabs: p.sidebar,
+        vertical_tabs: p.desktop.vertical_tabs,
         terminal_context: p.context,
         language: if p.english {
             DesktopLanguage::En
@@ -461,7 +648,7 @@ pub fn export(p: &Preferences) -> Result<String, String> {
             2 => Density::Comfortable,
             _ => Density::Normal,
         },
-        ..Default::default()
+        ..p.desktop.clone()
     };
     toml::to_string_pretty(&Appearance {
         terminal: Terminal {
@@ -477,12 +664,78 @@ pub fn export(p: &Preferences) -> Result<String, String> {
 mod tests {
     use super::*;
     #[test]
+    fn desktop_controls_round_trip_without_credentials() {
+        let mut prefs = Preferences::default();
+        prefs.desktop.prompt_symbol = weft_config::PromptSymbol::Dollar;
+        prefs.desktop.prompt_host = true;
+        prefs.desktop.tab_close_left = true;
+        prefs.desktop.show_explorer = true;
+        prefs.desktop.vertical_tabs = false;
+        let portable = export(&prefs).unwrap();
+        assert!(!portable.contains("agent"));
+        let restored = import(&portable, &catalog()).unwrap();
+        assert!(
+            restored.desktop.show_explorer
+                && restored.desktop.tab_close_left
+                && restored.desktop.prompt_host
+        );
+        assert!(!restored.desktop.vertical_tabs);
+        assert_eq!(restored.desktop.prompt_symbol.text(), "$");
+    }
+    #[test]
+    fn legacy_custom_theme_survives_creation_rename_and_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.json");
+        let mut legacy = catalog()[0].clone();
+        legacy.name = "user-custom".into();
+        legacy.label = "Original".into();
+        fs::write(&path, legacy.export()).unwrap();
+        let mut themes = read_custom(&path).unwrap();
+        let mut draft = legacy.clone();
+        draft.label = "Second".into();
+        let id = apply_custom(&mut themes, &draft.export(), None).unwrap();
+        assert_ne!(id, legacy.name);
+        assert!(apply_custom(&mut themes, &legacy.export(), Some(&id)).is_err());
+        draft.label = "Renamed".into();
+        assert_eq!(
+            apply_custom(&mut themes, &draft.export(), Some(&id)).unwrap(),
+            id
+        );
+        save_custom(&path, &themes).unwrap();
+        let loaded = read_custom(&path).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].export(), legacy.export());
+        assert_eq!(loaded[1].label, "Renamed");
+        assert_eq!(loaded[1].name, id);
+        let copy = apply_custom(&mut themes, &legacy.export(), None).unwrap();
+        assert_ne!(copy, id);
+        assert_eq!(themes.last().unwrap().label, "Original (2)");
+        fs::write(&path, "invalid").unwrap();
+        assert!(save_custom(&path, &themes).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
+    }
+    #[test]
     fn custom_theme_preserves_ansi_and_rejects_invalid_edits() {
-        let mut themes = catalog();
+        let mut themes = builtins();
         let first = themes[0].export();
-        apply_custom(&mut themes, &first).unwrap();
+        apply_custom(&mut themes, &first, None).unwrap();
         assert_eq!(themes.last().unwrap().ansi, themes[0].ansi);
-        assert!(apply_custom(&mut themes, &first.replace("#", "invalid")).is_err());
+        assert!(apply_custom(&mut themes, &first.replace("#", "invalid"), None).is_err());
+    }
+    #[test]
+    fn visual_editor_round_trips_name_and_color_channels() {
+        let mut themes = builtins();
+        let mut draft = themes[0].clone();
+        draft.label = "Mi noche".into();
+        draft.set_channel(0, 0, 157);
+        draft.set_channel(20, 2, 45);
+        apply_custom(&mut themes, &draft.export(), None).unwrap();
+        let edited = themes.last().unwrap();
+        assert_eq!(edited.label, "Mi noche");
+        assert_eq!(edited.base.into_rgba8()[0], 157);
+        assert_eq!(edited.ansi[15].into_rgba8()[2], 45);
+        assert_eq!(edited.ansi[0], themes[0].ansi[0]);
+        assert_eq!(edited.name, "user-custom");
     }
     #[test]
     fn palettes_match_indigo() {
@@ -493,6 +746,31 @@ mod tests {
             .expect("indigo");
         assert_eq!(p.accent, iced::color!(0xeab84a));
         assert!(list.len() > 10)
+    }
+    #[test]
+    fn missing_directory_does_not_prevent_restoring_the_other_panes() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = dir.path().to_string_lossy().to_string();
+        let layout = Layout::Split {
+            vertical: false,
+            ratio: 0.5,
+            a: Box::new(Layout::leaf(format!("{valid}/missing"))),
+            b: Box::new(Layout::Leaf {
+                directory: valid.clone(),
+                focus: false,
+            }),
+        };
+        let mut tab = Tab::new(1, &layout);
+        for (_, screen) in tab.panes.iter_mut() {
+            screen.resolve_directory();
+        }
+        assert!(tab.current().directory_fallback);
+        assert!(Path::new(&tab.current().directory).is_dir());
+        assert!(
+            tab.panes
+                .iter()
+                .any(|(_, s)| s.directory == valid && !s.directory_fallback)
+        );
     }
     #[test]
     fn restores_nested_splits_and_focus() {

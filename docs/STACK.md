@@ -2,20 +2,15 @@
 
 ## Decisión vigente de interfaz
 
-El escritorio adopta Tauri con Svelte, TypeScript y Tailwind CSS por petición
-expresa del usuario. Rust administra el motor, los procesos y la persistencia.
-JavaScript de interfaz se ejecuta en el WebView del sistema. Node y el gestor
-frontend se utilizan al desarrollar y compilar los assets.
-
-La migración está descrita en [ADR-TAURI-UI.md](ADR-TAURI-UI.md). Las secciones
-posteriores documentan decisiones históricas del render nativo y dependencias
-propuestas. Ver Cargo.toml y Cargo.lock para el build efectivo actual.
+La rama nativa usa Rust, Iced y WGPU. El motor, las PTY y la persistencia
+se mantienen en los crates compartidos. La decisión anterior se conserva
+como referencia histórica en [ADR-TAURI-UI.md](ADR-TAURI-UI.md).
 
 ## Compilación actual
 
-La raíz compila el motor y la CLI. El host Tauri tiene su propio workspace y
-archivo de bloqueo en `ui/src-tauri`. Usa `cargo add` para añadir crates y
-`npm ci` en `ui` para reproducir el frontend.
+La raíz compila el motor y la CLI. El escritorio tiene su propio workspace
+y archivo de bloqueo en `ui/iced`. Usa `cargo add` para añadir crates.
+Consulta [ejecución y pruebas](../ui/iced/README.md).
 
 ## Propuestas históricas
 

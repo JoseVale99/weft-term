@@ -145,6 +145,7 @@ impl std::error::Error for RequestError {}
 pub struct Request {
     provider: Provider,
     conversation: Conversation,
+    offer_tools: bool,
 }
 
 impl Request {
@@ -163,7 +164,15 @@ impl Request {
         Ok(Self {
             provider,
             conversation,
+            offer_tools: true,
         })
+    }
+
+    /// Omit tool definitions for chat-only conversations.
+    #[must_use]
+    pub fn without_tools(mut self) -> Self {
+        self.offer_tools = false;
+        self
     }
 
     /// Endpoint the request must be sent to.
@@ -205,9 +214,11 @@ impl Request {
                 Value::String(self.provider.model.clone()),
             ),
             ("messages".to_owned(), Value::Array(messages)),
-            ("tools".to_owned(), tools_value()),
             ("stream".to_owned(), Value::Bool(true)),
         ];
+        if self.offer_tools {
+            body.push(("tools".to_owned(), tools_value()));
+        }
         if include_usage {
             body.push((
                 "stream_options".to_owned(),
@@ -655,6 +666,15 @@ mod tests {
             .push(": comment\nevent: message\ndata: [DONE]\n")
             .unwrap();
         assert_eq!(events, [Event::Done]);
+    }
+
+    #[test]
+    fn chat_only_omits_tools_with_and_without_usage_reporting() {
+        let request = request().without_tools();
+        for body in [request.body(), request.body_with_usage()] {
+            assert!(!body.contains(r#""tools":"#));
+            assert!(body.contains(r#""stream":true"#));
+        }
     }
 
     #[test]

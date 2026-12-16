@@ -9,7 +9,7 @@
 | `weft-store` | Persistencia local en `redb`: historial, sesiones, bloques, workflows y directorio de restauración | UI, `weft-term` |
 | `weft-agent` | Conversación, parser JSON, protocolo OpenAI/SSE, compuerta de aprobación | UI, `winit` |
 | `weft` | CLI, shell de bloques e integración | — |
-| `ui/src-tauri` | Ventana, comandos IPC, sesiones, proyectos y agente | CLI |
+| `ui/iced` | Ventana, renderizado, sesiones, proyectos y agente | CLI |
 | `xtask` | Tareas de build, test y paridad | — |
 
 El test de arquitectura de `xtask` comprueba las dependencias de los
@@ -17,11 +17,10 @@ manifiestos del workspace raíz. El escritorio tiene su propio workspace.
 
 ## Flujo de una sesión
 
-Svelte llama a `terminal_create` en Tauri. Rust abre una PTY o ConPTY,
-interpreta los bytes con `weft-term` y mantiene el grid y el historial.
-El frontend envía entrada y tamaño con `terminal_input` y `terminal_resize`.
-`terminal_snapshot` espera cambios por revisión y devuelve las celdas y el
-cursor para que el WebView los pinte. `terminal_close` cierra la sesión.
+La aplicación de Iced abre una PTY o ConPTY por panel. Los lectores de
+salida envían mensajes con los identificadores de pestaña y panel al bucle
+de la interfaz. El motor interpreta los bytes y conserva la cuadrícula
+y el historial. Iced dibuja el contenido de los paneles mediante WGPU.
 
 En Unix el host abre ambos extremos de la PTY con `O_NOCTTY`. Un lanzador
 de escritorio puede iniciar Weft como líder de sesión. Si el host adquiere
@@ -89,13 +88,10 @@ estado exacto. Si el buffer crece, se evalúa `ropey` con datos de M3.
 
 ## Empaquetado y publicación
 
-Tauri compila los assets de Vite y genera los paquetes de Linux, Windows y
-macOS. El flujo de release instala el RPM en Fedora y extrae la AppImage
-sin FUSE. En cada caso, `scripts/smoke-desktop.sh` comprueba que el frontend
-inicia un proceso con entrada y salida conectadas a una PTY. La prueba usa
-`setsid` y verifica en los píxeles de la ventana que el WebView pintó el
-marcador de color emitido por el shell. Solo los tags
-`v*` pueden publicar. Una ejecución manual permite ensayar el empaquetado.
+Las etiquetas `native-*` ejecutan la CI antes de publicar una versión
+preliminar. Linux comprueba el paquete portátil con tres PTY en Xvfb.
+Windows y macOS Intel compilan y ejecutan las pruebas de Rust.
+Los archivos de descarga incluyen las licencias y se acompañan de SHA256SUMS.
 
 ## Calidad
 

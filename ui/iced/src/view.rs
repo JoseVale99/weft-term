@@ -4,7 +4,7 @@ use iced::{
     widget::{
         button, canvas, column, container, mouse_area,
         pane_grid::{self, Axis, PaneGrid},
-        pick_list, row, scrollable, slider, space, svg, text, text_input,
+        pick_list, row, scrollable, slider, space, svg, text, text_input, tooltip,
     },
     window,
 };
@@ -21,6 +21,12 @@ macro_rules! icon {
     };
 }
 mod appearance;
+mod assistant;
+mod menus;
+mod search;
+mod tools;
+mod usage;
+use tools::field;
 fn alpha(color: Color, a: f32) -> Color {
     Color { a, ..color }
 }
@@ -85,6 +91,83 @@ fn chip<'a>(icon: Icon, value: &str, c: Color, bg: Color) -> El<'a> {
     .style(move |_| container::background(alpha(bg, 0.038)).border(iced::border::rounded(5)))
     .into()
 }
+// Align the left edge of a branch menu and the right edge of a Node menu.
+fn prompt_offset(
+    kind: crate::prompt::Kind,
+    directory: &str,
+    branch: &str,
+    node: &str,
+    d: &weft_config::Desktop,
+) -> f32 {
+    let width = |value: &str, limit| {
+        if value.is_empty() {
+            0.
+        } else {
+            40. + 7.3 * value.chars().count().min(limit) as f32
+        }
+    };
+    let folder = if d.prompt_hide_directory {
+        0.
+    } else {
+        width(directory, 44)
+    };
+    let git = if d.prompt_hide_git {
+        0.
+    } else {
+        width(branch, 26)
+    };
+    match kind {
+        crate::prompt::Kind::Directory => 0.,
+        crate::prompt::Kind::Branch => folder,
+        crate::prompt::Kind::Node => (folder + git + width(node, 24) - 318.).max(0.),
+    }
+}
+
+fn session_numbers(names: &[String]) -> Vec<Option<usize>> {
+    let mut counts = std::collections::HashMap::new();
+    let mut numbers = vec![None; names.len()];
+    for (i, name) in names.iter().enumerate() {
+        let (first, count) = counts.entry(name).or_insert((i, 0));
+        *count += 1;
+        if *count > 1 {
+            numbers[*first] = Some(1);
+            numbers[i] = Some(*count);
+        }
+    }
+    numbers
+}
+fn tip<'a>(
+    widget: impl Into<El<'a>>,
+    title: impl Into<String>,
+    p: &'a Colors,
+    position: tooltip::Position,
+) -> El<'a> {
+    tooltip(widget, label(title, p.fg, 12), position)
+        .delay(std::time::Duration::from_millis(550))
+        .padding(8)
+        .gap(5)
+        .style(move |_| menus::popup_style(p))
+        .into()
+}
+fn key_label(code: &str) -> &str {
+    match code {
+        "ArrowRight" => "→",
+        "ArrowDown" => "↓",
+        "ArrowUp" => "↑",
+        "ArrowLeft" => "←",
+        "Comma" => ",",
+        "Escape" => "Esc",
+        "PageUp" => "PgUp",
+        "PageDown" => "PgDn",
+        other => other
+            .strip_prefix("Key")
+            .or_else(|| other.strip_prefix("Digit"))
+            .unwrap_or(other),
+    }
+}
+fn split_hint(code: &str, group: &str) -> String {
+    format!("{group} {}", key_label(code))
+}
 fn shorten(s: &str, limit: usize) -> String {
     let safe = s.chars().filter(|c| !c.is_control()).collect::<String>();
     if safe.chars().count() <= limit {
@@ -103,21 +186,196 @@ fn shorten(s: &str, limit: usize) -> String {
 }
 impl App {
     pub fn view(&self) -> El<'_> {
+        use iced::mouse::Interaction::*;
+        use window::Direction::*;
+        let grip = |dir, interaction, w: iced::Length, h: iced::Length| {
+            mouse_area(space().width(w).height(h))
+                .interaction(interaction)
+                .on_press(Window(Win::Resize(dir)))
+        };
+        let corner = iced::Length::Fixed(11.);
+        let edge = iced::Length::Fixed(5.);
+        let handles = column![
+            row![
+                grip(NorthWest, ResizingDiagonallyDown, corner, corner),
+                grip(North, ResizingVertically, Fill, edge),
+                grip(NorthEast, ResizingDiagonallyUp, corner, corner)
+            ],
+            row![
+                grip(West, ResizingHorizontally, edge, Fill),
+                space().width(Fill),
+                grip(East, ResizingHorizontally, edge, Fill)
+            ]
+            .height(Fill),
+            row![
+                grip(SouthWest, ResizingDiagonallyUp, corner, corner),
+                grip(South, ResizingVertically, Fill, edge),
+                grip(SouthEast, ResizingDiagonallyDown, corner, corner)
+            ]
+            .align_y(iced::Bottom)
+        ];
+        let mut layers = iced::widget::stack![self.workbench()];
+        if let Some(kind) = self.menu {
+            layers = layers
+                .push(
+                    mouse_area(space().width(Fill).height(Fill))
+                        .on_press(Dismiss)
+                        .on_right_press(Dismiss),
+                )
+                .push(self.action_menu(kind));
+        }
+        layers = layers.push(handles);
+        if let Some(t) = &self.transfer {
+            layers = layers.push(self.transfer_dialog(t));
+        }
+        if self.confirm_restart || self.session_error.is_some() {
+            layers = layers.push(self.confirmation_dialog());
+        }
+        if self.pending_leave.is_some() {
+            layers = layers.push(self.unsaved());
+        }
+        layers.width(Fill).height(Fill).into()
+    }
+    fn workbench(&self) -> El<'_> {
         let p = self.palette();
         let fg = p.fg;
         let muted = p.muted;
         let accent = p.accent;
         let current = self.tab().current();
-        let settings = self.panel == Some(Panel::Settings);
+        let settings = matches!(
+            self.panel,
+            Some(Panel::Settings | Panel::Assistant | Panel::Usage | Panel::Provider)
+        );
+        let vertical = self.prefs.desktop.vertical_tabs;
+        let mut items = column![].spacing(3);
+        let mut strip = row![].spacing(4).align_y(Center);
+        let names: Vec<_> = self.tabs.iter().map(|t| t.name()).collect();
+        let numbers = session_numbers(&names);
+        for (i, name) in names.iter().enumerate() {
+            if vertical
+                && self.prefs.sidebar
+                && (i == 0 || self.tabs[i].pinned != self.tabs[i - 1].pinned)
+            {
+                items = items.push(
+                    container(label(
+                        self.tr(if self.tabs[i].pinned {
+                            "  Fijadas"
+                        } else {
+                            "  Abiertas"
+                        }),
+                        muted,
+                        12,
+                    ))
+                    .padding([3, 0]),
+                );
+            }
+            let selected = !settings && self.index == i;
+            let expanded = !vertical || self.prefs.sidebar;
+            let title = if expanded {
+                shorten(name, if numbers[i].is_some() { 15 } else { 20 })
+            } else {
+                (i + 1).to_string()
+            };
+            let mut caption = row![
+                label(title, if selected { accent } else { fg }, 13)
+                    .wrapping(iced::widget::text::Wrapping::None)
+            ]
+            .align_y(Center)
+            .spacing(5);
+            if expanded && let Some(n) = numbers[i] {
+                caption = caption.push(label(format!("#{n}"), muted, 11));
+            }
+            let mut entry = row![].align_y(Center);
+            if self.tabs[i].pinned && expanded {
+                entry = entry.push(label(" ◆", accent, 10));
+            }
+            let position = if vertical {
+                tooltip::Position::Right
+            } else {
+                tooltip::Position::Bottom
+            };
+            let close = || {
+                tip(
+                    control(icon!("x"), "", muted, CloseTab(i)),
+                    self.tr("Cerrar sesión"),
+                    p,
+                    position,
+                )
+            };
+            if expanded && self.prefs.desktop.tab_close_left {
+                entry = entry.push(close())
+            }
+            let tab = mouse_area(container(caption).clip(true).width(Fill).padding([9, 8]))
+                .interaction(if self.drag_tab.is_some() {
+                    iced::mouse::Interaction::Grabbing
+                } else {
+                    iced::mouse::Interaction::Grab
+                })
+                .on_press(PressTab(i))
+                .on_double_click(Rename(i))
+                .on_right_press(Rename(i))
+                .on_middle_press(CloseTab(i));
+            let directory = &self.tabs[i].current().directory;
+            let hint = if directory.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}\n{directory}")
+            };
+            entry = entry.push(tip(tab, hint, p, position));
+            if expanded && !self.prefs.desktop.tab_close_left {
+                entry = entry.push(close())
+            }
+            let target = self.drop_tab == Some(i);
+            let entry = container(entry).style(move |_| {
+                container::background(if selected {
+                    alpha(accent, 0.055)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .border(
+                    iced::border::rounded(7)
+                        .width(if target { 1. } else { 0. })
+                        .color(accent),
+                )
+            });
+            let entry = mouse_area(entry.width(if vertical {
+                Fill
+            } else {
+                iced::Length::Fixed(171.)
+            }))
+            .on_enter(HoverTab(i))
+            .on_exit(LeaveTab(i));
+            if vertical {
+                items = items.push(entry)
+            } else {
+                strip = strip.push(entry)
+            }
+        }
+        let controls = |buttons: &[crate::chrome::Control]| {
+            use crate::chrome::Control;
+            let mut strip = row![].align_y(Center).spacing(4);
+            for item in buttons {
+                let widget = match item {
+                    Control::Close => control(icon!("x"), "", muted, Window(Win::Exit)),
+                    Control::Minimize => button(label("−", muted, 16))
+                        .padding([3, 9])
+                        .style(style(fg, false))
+                        .on_press(Window(Win::Min))
+                        .into(),
+                    Control::Maximize => control(icon!("square"), "", muted, Window(Win::Max)),
+                };
+                strip = strip.push(widget);
+            }
+            strip
+        };
         let top = container(
             row![
-                control(icon!("x"), "", muted, Window(Win::Exit)),
-                button(label("−", muted, 16))
-                    .padding([3, 9])
-                    .style(style(fg, false))
-                    .on_press(Window(Win::Min)),
-                control(icon!("square"), "", muted, Window(Win::Max)),
-                container(space().width(1).height(32)).style(paint(alpha(fg, 0.03))),
+                controls(&self.controls.left),
+                if self.controls.left.is_empty() {
+                    space().width(0).into()
+                } else {
+                    El::from(container(space().width(1).height(32)).style(paint(alpha(fg, 0.09))))
+                },
                 space().width(4),
                 container(glyph(icon!("square-terminal"), p.base, 16))
                     .padding(5)
@@ -126,51 +384,47 @@ impl App {
                     weight: iced::font::Weight::Semibold,
                     ..Default::default()
                 }),
-                mouse_area(space().height(if settings { 37 } else { 42 }).width(Fill))
-                    .on_press(Window(Win::Move))
-                    .on_double_click(Window(Win::Max)),
-                if settings {
-                    row![
-                        control(icon!("plus"), "", muted, New),
-                        control(icon!("columns-2"), "", muted, Open(Panel::Split))
-                    ]
-                    .spacing(4)
+                if vertical {
+                    space().width(0).into()
+                } else {
+                    El::from(scrollable(strip).horizontal().height(42).width(Fill))
+                },
+                mouse_area(
+                    space()
+                        .height(if settings { 37 } else { 42 })
+                        .width(if vertical {
+                            Fill
+                        } else {
+                            iced::Length::Fixed(35.)
+                        })
+                )
+                .on_press(Window(Win::Move))
+                .on_double_click(Window(Win::Max)),
+                control(icon!("plus"), "", muted, New),
+                control(icon!("panel-left"), "", muted, Sidebar),
+                if settings || self.tabs.is_empty() {
+                    row![]
                 } else {
                     row![
-                        control(icon!("search"), "Buscar", fg, Open(Panel::Search)),
-                        control(icon!("columns-2"), "Dividir", fg, Open(Panel::Split)),
+                        control(icon!("search"), self.tr("Buscar"), fg, Open(Panel::Search)),
+                        control(
+                            icon!("columns-2"),
+                            self.tr("Dividir"),
+                            fg,
+                            Open(Panel::Split)
+                        ),
                         control(icon!("ellipsis"), "", fg, Open(Panel::Menu))
                     ]
                     .spacing(4)
-                }
+                },
+                controls(&self.controls.right)
             ]
             .padding([2, 12])
             .spacing(4)
             .align_y(Center),
         )
         .style(paint(alpha(p.panel, 0.85)));
-        let mut items = column![].spacing(3);
-        for (i, t) in self.tabs.iter().enumerate() {
-            let selected = !settings && self.index == i;
-            let name = if self.prefs.sidebar {
-                t.name()
-            } else {
-                (i + 1).to_string()
-            };
-            let tab = button(
-                label(name, if selected { accent } else { fg }, 13)
-                    .wrapping(iced::widget::text::Wrapping::None),
-            )
-            .style(style(fg, selected))
-            .width(Fill)
-            .padding([9, 10])
-            .on_press(Switch(i));
-            let mut entry = row![tab].align_y(Center);
-            if self.prefs.sidebar && self.tabs.len() > 1 {
-                entry = entry.push(control(icon!("x"), "", muted, CloseTab(i)))
-            }
-            items = items.push(entry);
-        }
+        let top = column![top];
         let mut tools = column![].spacing(12);
         for (ic, name, msg) in [
             (icon!("rotate-ccw"), "Reabrir pestaña", Reopen),
@@ -182,17 +436,28 @@ impl App {
                 Open(Panel::Settings),
             ),
         ] {
-            let c = if name == "Reabrir pestaña" && self.closed.is_empty() {
-                alpha(muted, 0.45)
-            } else {
-                muted
-            };
-            if settings && name == "Ajustes" {
+            if name == "Reabrir pestaña" && self.closed.is_empty() {
+                continue;
+            }
+            if matches!(
+                (self.panel, name),
+                (Some(Panel::Settings), "Ajustes")
+                    | (Some(Panel::Assistant), "Asistente")
+                    | (Some(Panel::Usage), "Consumo de IA")
+            ) {
                 tools = tools.push(
                     button(
                         row![
                             glyph(ic, accent, 16),
-                            label(if self.prefs.sidebar { "Ajustes" } else { "" }, accent, 13)
+                            label(
+                                if self.prefs.sidebar {
+                                    self.tr(name)
+                                } else {
+                                    ""
+                                },
+                                accent,
+                                13
+                            )
                         ]
                         .spacing(8)
                         .align_y(Center),
@@ -208,40 +473,98 @@ impl App {
                 );
                 continue;
             }
-            tools = tools.push(control(
+            let action = control(
                 ic,
-                if self.prefs.sidebar { name } else { "" },
-                c,
+                if self.prefs.sidebar {
+                    self.tr(name)
+                } else {
+                    ""
+                },
+                muted,
                 msg,
-            ));
+            );
+            tools = tools.push(if self.prefs.sidebar {
+                action
+            } else {
+                tip(action, self.tr(name), p, tooltip::Position::Right)
+            });
         }
         let mut tabs = column![].spacing(9);
         if self.prefs.sidebar {
-            tabs = tabs
-                .push(
-                    row![
-                        label("  Sesiones", muted, 12),
-                        space().width(Fill),
-                        control(icon!("plus"), "", fg, New),
-                        control(icon!("panel-left-close"), "", muted, Sidebar)
-                    ]
-                    .align_y(Center),
-                )
-                .push(label("  Abiertas", muted, 12))
+            tabs = tabs.push(
+                row![
+                    label(self.tr("  Sesiones"), muted, 12),
+                    space().width(Fill),
+                    control(icon!("plus"), "", fg, New),
+                    control(icon!("panel-left-close"), "", muted, Sidebar)
+                ]
+                .align_y(Center),
+            )
         } else {
             tabs = tabs
                 .push(control(icon!("panel-left"), "", fg, Sidebar))
                 .push(control(icon!("plus"), "", fg, New))
         }
-        let sidebar = container(
-            tabs.push(scrollable(items).height(Fill))
+        if !self.prefs.desktop.vertical_tabs {
+            tabs = column![
+                control(
+                    icon!("plus"),
+                    if self.prefs.sidebar {
+                        self.tr("Nueva pestaña")
+                    } else {
+                        ""
+                    },
+                    muted,
+                    New
+                ),
+                control(icon!("panel-left"), "", muted, Sidebar)
+            ];
+        }
+        let side_scroll = || {
+            scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(4)
+                    .scroller_width(4)
+                    .spacing(2),
+            )
+        };
+        tabs = tabs.push(scrollable(items).direction(side_scroll()).height(Fill));
+        if self.prefs.sidebar && !self.spaces.is_empty() {
+            let mut saved = column![].spacing(2);
+            for name in &self.spaces {
+                saved = saved.push(tip(
+                    control(
+                        icon!("folder-open"),
+                        &shorten(name, 18),
+                        muted,
+                        LoadSpace(name.clone()),
+                    ),
+                    name,
+                    p,
+                    tooltip::Position::Right,
+                ));
+            }
+            tabs = tabs
                 .push(line(fg))
-                .push(tools),
-        )
-        .padding([10, 6])
-        .width(if self.prefs.sidebar { 202 } else { 48 })
-        .height(Fill)
-        .style(paint(alpha(p.panel, 0.72)));
+                .push(label(self.tr("  Espacios guardados"), muted, 12))
+                .push(
+                    scrollable(saved)
+                        .direction(side_scroll())
+                        .height((self.spaces.len().min(4) * 31) as f32),
+                );
+        } else if !self.prefs.sidebar {
+            tabs = tabs.push(tip(
+                control(icon!("folder-open"), "", muted, Sidebar),
+                self.tr("Espacios guardados"),
+                p,
+                tooltip::Position::Right,
+            ));
+        }
+        let sidebar = container(tabs.push(line(fg)).push(tools))
+            .padding([10, 6])
+            .width(if self.prefs.sidebar { 202 } else { 48 })
+            .height(Fill)
+            .style(paint(alpha(p.panel, 0.72)));
         if settings {
             return column![
                 top,
@@ -249,48 +572,118 @@ impl App {
                 row![
                     sidebar,
                     container(space().width(1).height(Fill)).style(paint(alpha(fg, 0.1))),
-                    self.appearance()
+                    self.drawer(self.panel.expect("central page"))
                 ]
                 .height(Fill)
             ]
             .into();
         }
+        if self.tabs.is_empty() {
+            let empty = container(
+                column![
+                    label(self.tr("Sin sesiones abiertas"), fg, 19),
+                    control(icon!("plus"), self.tr("Nueva pestaña"), accent, New),
+                    control(
+                        icon!("rotate-ccw"),
+                        self.tr("Reabrir pestaña"),
+                        muted,
+                        Reopen
+                    )
+                ]
+                .spacing(12),
+            )
+            .center(Fill);
+            let mut body = row![sidebar, empty].height(Fill);
+            if self.panel == Some(Panel::Files) {
+                body = body.push(self.drawer(Panel::Files))
+            }
+            return column![top, line(fg), body].into();
+        }
+        use crate::prompt::Kind;
+        let compact = self.width < 1050.
+            || self.panel.is_some_and(|v| {
+                matches!(
+                    v,
+                    Panel::Files | Panel::Search | Panel::History | Panel::Changes | Panel::Menu
+                )
+            });
         let mut crumbs = row![
-            container(mono(shorten(&current.directory, 60), muted))
+            container(mono(shorten(&current.directory, 46), muted))
                 .clip(true)
                 .width(Fill)
         ]
         .align_y(Center)
         .spacing(6);
-        if !current.branch.is_empty() {
-            crumbs = crumbs
-                .push(glyph(icon!("git-branch"), accent, 14))
-                .push(mono(&current.branch, accent))
+        let status = self.git.status.as_ref();
+        let branch = status.map_or(current.branch.as_str(), |s| s.branch.as_str());
+        if !branch.is_empty() {
+            crumbs = crumbs.push(tip(
+                control(
+                    icon!("git-branch"),
+                    &shorten(branch, 26),
+                    accent,
+                    Open(Panel::Prompt(Kind::Branch)),
+                ),
+                branch,
+                p,
+                tooltip::Position::Bottom,
+            ))
         }
+        let changes = self.tr(match status {
+            Some(s) if s.dirty => "Cambios locales",
+            Some(_) => "Árbol limpio",
+            None => "Estado de Git",
+        });
         crumbs = crumbs
-            .push(control(
-                icon!("folder-open"),
-                "Cambios locales",
-                muted,
-                Open(Panel::Changes),
+            .push(control(icon!("folder"), "", muted, Open(Panel::Files)))
+            .push(tip(
+                control(
+                    icon!("folder-open"),
+                    if compact || status.is_none() {
+                        ""
+                    } else {
+                        changes
+                    },
+                    muted,
+                    Open(Panel::Changes),
+                ),
+                changes,
+                p,
+                tooltip::Position::Bottom,
             ))
             .push(control(
                 icon!("panel-right"),
-                "Panel derecho",
-                muted,
-                Open(Panel::History),
+                if compact {
+                    ""
+                } else {
+                    self.tr("Panel derecho")
+                },
+                if self.panel == Some(self.last_tool) {
+                    accent
+                } else {
+                    muted
+                },
+                self.toggle_tools(),
             ));
         let context = container(crumbs)
             .padding([8, 12])
             .style(paint(alpha(p.panel, 0.38)));
+        let mut root = self.tab().panes.layout();
+        while let pane_grid::Node::Split { a, .. } = root {
+            root = a;
+        }
+        let primary = match root {
+            pane_grid::Node::Pane(id) => Some(*id),
+            _ => None,
+        };
         let grid = PaneGrid::new(&self.tab().panes, |id, s, _| {
             let active = id == self.tab().active;
             let mut header = row![
                 mono(
-                    if active {
+                    if Some(id) == primary {
                         "Terminal"
                     } else {
-                        "Terminal dividida"
+                        self.tr("Terminal dividida")
                     },
                     muted
                 ),
@@ -299,17 +692,29 @@ impl App {
             .align_y(Center)
             .spacing(6);
             if let Some(reason) = &s.error {
-                header = header.push(label(reason, accent, 11))
+                header = header.push(label(self.tr(reason), accent, 11))
+            } else if s.directory_fallback {
+                header = header.push(label(
+                    self.tr("Carpeta no disponible. Se abrió la carpeta de inicio."),
+                    accent,
+                    11,
+                ));
             } else if s.offset > 0 {
                 header = header.push(
-                    button(label(format!("Historial · {}  ↓", s.offset), accent, 11))
-                        .style(style(fg, false))
-                        .on_press(Scroll(id, -(s.offset as isize))),
+                    button(label(
+                        format!("{} · {}  ↓", self.tr("Historial"), s.offset),
+                        accent,
+                        11,
+                    ))
+                    .style(style(fg, false))
+                    .on_press(Scroll(id, -(s.offset as isize))),
                 )
             } else if active {
-                header = header.push(label("●  En foco", accent, 11))
+                header = header.push(label(self.tr("●  En foco"), accent, 11))
             }
-            header = header.push(control(icon!("x"), "", muted, Close(id)));
+            if self.tab().panes.len() > 1 {
+                header = header.push(control(icon!("x"), "", muted, Close(id)));
+            }
             let head = container(header)
                 .padding([2, 8])
                 .style(paint(alpha(p.panel, 0.8)));
@@ -328,24 +733,100 @@ impl App {
             })
             .width(Fill)
             .height(Fill);
-            let mut pane = column![edge, head, line(fg), surface];
-            if self.prefs.context && active && !s.directory.is_empty() {
-                let mut tags = row![chip(icon!("folder"), &shorten(&s.directory, 43), fg, fg)]
-                    .spacing(6)
-                    .align_y(Center);
-                if !s.branch.is_empty() {
-                    tags = tags.push(chip(icon!("git-branch"), &s.branch, p.ansi[2], fg))
-                }
-                if !s.node.is_empty() {
-                    tags = tags.push(chip(icon!("hexagon"), &s.node, p.ansi[2], fg))
-                }
-                pane = pane.push(line(fg)).push(
-                    container(tags)
-                        .width(Fill)
-                        .clip(true)
+            let mut pane = column![edge, head, line(fg)];
+            if active && let Some(Panel::Prompt(kind)) = self.panel {
+                let offset =
+                    prompt_offset(kind, &s.directory, &s.branch, &s.node, &self.prefs.desktop);
+                pane = pane.push(iced::widget::stack![
+                    surface,
+                    mouse_area(space().width(Fill).height(Fill)).on_press(Dismiss),
+                    container(self.prompt_menu(kind))
+                        .align_bottom(Fill)
+                        .align_right(Fill)
+                        .max_width(328. + offset)
                         .padding([6, 8])
-                        .style(paint(alpha(p.panel, 0.63))),
-                );
+                ]);
+            } else {
+                pane = pane.push(surface)
+            }
+            if self.prefs.context && active && !s.directory.is_empty() {
+                let dir = !self.prefs.desktop.prompt_hide_directory;
+                let git = !s.branch.is_empty() && !self.prefs.desktop.prompt_hide_git;
+                let node = !s.node.is_empty() && self.prefs.desktop.prompt_node;
+                if dir || git || node {
+                    let tags = iced::widget::responsive(move |size| {
+                        let count = usize::from(dir) + usize::from(git) + usize::from(node);
+                        let budget = (size.width as usize).saturating_sub(count * 40) / 8;
+                        let node_chars = if node {
+                            budget.min(s.node.len()).min(budget / count + 3)
+                        } else {
+                            0
+                        };
+                        let git_chars = if git {
+                            (budget - node_chars)
+                                .min(s.branch.len())
+                                .min(if dir {
+                                    (budget - node_chars) / 2
+                                } else {
+                                    budget - node_chars
+                                })
+                                .min(26)
+                        } else {
+                            0
+                        };
+                        let dir_chars = (budget - git_chars - node_chars).min(44);
+                        let mut tags = row![].spacing(6).align_y(Center);
+                        for (show, kind, icon, title, color, limit) in [
+                            (
+                                dir,
+                                Kind::Directory,
+                                icon!("folder"),
+                                &s.directory,
+                                fg,
+                                dir_chars,
+                            ),
+                            (
+                                git,
+                                Kind::Branch,
+                                icon!("git-branch"),
+                                &s.branch,
+                                p.ansi[2],
+                                git_chars,
+                            ),
+                            (
+                                node,
+                                Kind::Node,
+                                icon!("hexagon"),
+                                &s.node,
+                                p.ansi[2],
+                                node_chars,
+                            ),
+                        ] {
+                            if show {
+                                let value = if limit < 3 {
+                                    String::new()
+                                } else {
+                                    shorten(title, limit)
+                                };
+                                tags = tags.push(
+                                    button(chip(icon, &value, color, fg))
+                                        .padding(0)
+                                        .style(style(accent, false))
+                                        .on_press(Open(Panel::Prompt(kind))),
+                                );
+                            }
+                        }
+                        tags.into()
+                    });
+                    pane = pane.push(line(fg)).push(
+                        container(tags)
+                            .width(Fill)
+                            .height(37)
+                            .clip(true)
+                            .padding([6, 8])
+                            .style(paint(alpha(p.panel, 0.63))),
+                    );
+                }
             }
             pane_grid::Content::new(pane).style(move |_| container::Style {
                 border: iced::Border {
@@ -356,17 +837,51 @@ impl App {
                 ..Default::default()
             })
         })
+        .style(move |theme| {
+            let mut g = pane_grid::default(theme);
+            g.picked_split = pane_grid::Line {
+                color: accent,
+                width: 5.,
+            };
+            g.hovered_split = pane_grid::Line {
+                color: alpha(accent, 0.58),
+                width: 5.,
+            };
+            g
+        })
         .on_click(Focus)
         .on_resize(7, Drag)
-        .spacing(5)
+        .spacing(6)
         .min_size(124.);
         let count = self.tab().panes.len();
+        let mut footer_items =
+            row![label(format!("Terminal  ·  {}", p.label), muted, 12)].spacing(12);
+        if self.width > 1050. && self.panel.is_none() && !current.links().is_empty() {
+            let key = if std::env::consts::OS == "macos" {
+                "⌘"
+            } else {
+                "Ctrl"
+            };
+            let hint = if self.prefs.english {
+                "click to open link"
+            } else {
+                "clic para abrir enlace"
+            };
+            footer_items = footer_items.push(label(format!("{key} + {hint}"), accent, 12));
+        }
         let footer = container(
             row![
-                label(format!("Terminal  ·  {}", p.label), muted, 12),
+                footer_items,
                 space().width(Fill),
                 label(
-                    format!("{count} {}", if count == 1 { "panel" } else { "paneles" }),
+                    format!(
+                        "{count} {}",
+                        if count == 1 {
+                            self.tr("panel")
+                        } else {
+                            self.tr("paneles")
+                        }
+                    ),
                     muted,
                     12
                 ),
@@ -385,7 +900,95 @@ impl App {
             content
         ]
         .height(Fill);
+        if let Some(Panel::Prompt(_)) = self.panel {
+            return column![top, line(fg), body].into();
+        }
+        if matches!(self.panel, Some(Panel::Rename | Panel::SaveSpace)) {
+            let saving = self.panel == Some(Panel::SaveSpace);
+            let (title, hint, input, accept) = if saving {
+                (
+                    "Guardar espacio",
+                    "Guarda las pestañas de este espacio, sus divisiones y directorios. Un nombre existente actualiza ese espacio.",
+                    text_input(self.tr("Nombre"), &self.space)
+                        .id("workspace-name")
+                        .on_input(SpaceName),
+                    SaveLayout,
+                )
+            } else {
+                (
+                    "Nombre de pestaña",
+                    "Un nombre vacío recupera el título del shell.",
+                    text_input(self.tr("Nombre"), &self.title_draft)
+                        .id("rename")
+                        .on_input(DraftTitle),
+                    AcceptTitle,
+                )
+            };
+            let mut form = column![
+                label(self.tr(title), fg, 19).font(Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..Default::default()
+                }),
+                input.on_submit(accept.clone()).padding(10).style(field(p)),
+                label(self.tr(hint), muted, 12)
+            ]
+            .spacing(14);
+            if !self.notice.is_empty() {
+                form = form.push(label(self.tr(&self.notice), p.ansi[1], 12));
+            }
+            let actions = row![
+                space().width(Fill),
+                button(label(self.tr("Cancelar"), fg, 13))
+                    .padding([9, 14])
+                    .style(style(accent, false))
+                    .on_press(Dismiss),
+                button(label(self.tr("Guardar"), p.base, 13))
+                    .padding([9, 16])
+                    .on_press(accept)
+                    .style(move |_, state| button::Style {
+                        background: Some(
+                            alpha(
+                                accent,
+                                if state == button::Status::Hovered {
+                                    0.85
+                                } else {
+                                    1.
+                                }
+                            )
+                            .into()
+                        ),
+                        border: iced::border::rounded(8),
+                        ..Default::default()
+                    })
+            ]
+            .spacing(10);
+            let modal = container(form.push(space().height(2)).push(actions))
+                .width(448)
+                .padding(24)
+                .style(move |_| menus::popup_style(p));
+            return iced::widget::stack![
+                column![top, line(fg), body],
+                iced::widget::opaque(
+                    container(modal)
+                        .center(Fill)
+                        .style(paint(alpha(Color::BLACK, 0.42)))
+                )
+            ]
+            .into();
+        }
         if let Some(panel) = self.panel {
+            if matches!(
+                panel,
+                Panel::Files | Panel::Search | Panel::History | Panel::Changes
+            ) {
+                body = body.push(
+                    mouse_area(
+                        container(space().width(6).height(Fill)).style(paint(alpha(fg, 0.09))),
+                    )
+                    .on_press(FileDrag(true))
+                    .interaction(iced::mouse::Interaction::ResizingColumn),
+                )
+            }
             body = body.push(self.drawer(panel))
         }
         column![top, line(fg), body].into()
@@ -397,16 +1000,19 @@ impl App {
         let muted = p.muted;
         let accent = p.accent;
         let title = match panel {
-            Panel::Provider => "Proveedor de IA",
-            Panel::Settings => "Ajustes",
-            Panel::History => "Bloques",
-            Panel::Assistant => "Asistente",
-            Panel::Usage => "Consumo de IA",
-            Panel::Search => "Buscar en el espacio",
-            Panel::Menu => "Espacio de trabajo",
-            Panel::Files => "Archivos",
-            Panel::Changes => "Cambios locales",
-            Panel::Split => "Dividir terminal",
+            Panel::Rename | Panel::SaveSpace | Panel::Prompt(_) | Panel::ClipboardAt(..) => {
+                unreachable!("inline panels")
+            }
+            Panel::Provider => self.tr("Proveedor de IA"),
+            Panel::Settings => self.tr("Ajustes"),
+            Panel::History => self.tr("Bloques"),
+            Panel::Assistant => self.tr("Asistente"),
+            Panel::Usage => self.tr("Consumo de IA"),
+            Panel::Search => self.tr("Buscar en el espacio"),
+            Panel::Menu => self.tr("Espacio de trabajo"),
+            Panel::Files => self.tr("Archivos"),
+            Panel::Changes => self.tr("Cambios locales"),
+            Panel::Split => self.tr("Dividir terminal"),
         };
         let head = row![
             label(title, fg, 16),
@@ -416,88 +1022,154 @@ impl App {
         .align_y(Center);
         let mut list = column![].spacing(12).width(Fill);
         let mut foot = column![].spacing(8);
-        let s = self.tab().current();
+        let width = self.file_width.unwrap_or(332.).clamp(
+            308.,
+            (self.width - if self.prefs.sidebar { 202. } else { 48. } - 170.).max(308.),
+        );
         match panel {
-            Panel::Split => {
-                list = list
-                    .push(control(
-                        icon!("columns-2"),
-                        "A la derecha       Ctrl Shift D",
-                        fg,
-                        Split(Axis::Vertical),
-                    ))
-                    .push(control(
-                        icon!("rows-2"),
-                        "Hacia abajo        Ctrl Shift E",
-                        fg,
-                        Split(Axis::Horizontal),
-                    ));
+            Panel::Rename | Panel::SaveSpace | Panel::Prompt(_) | Panel::ClipboardAt(..) => {
+                unreachable!("inline panels")
             }
+            Panel::Split => unreachable!("split is a popup"),
             Panel::Menu => {
                 list = list
                     .push(
-                        text_input("Nombre de pestaña", &self.tab().title)
+                        text_input(self.tr("Nombre de pestaña"), &self.tab().title)
                             .on_input(Title)
+                            .style(field(p))
                             .padding(7),
                     )
                     .push(row![
-                        control(icon!("panel-left"), "Anterior", fg, MoveTab(-1)),
-                        control(icon!("panel-right"), "Siguiente", fg, MoveTab(1))
+                        control(icon!("panel-left"), self.tr("Anterior"), fg, MoveTab(-1)),
+                        control(icon!("panel-right"), self.tr("Siguiente"), fg, MoveTab(1))
                     ])
                     .push(
-                        text_input("Espacio predeterminado", &self.space)
+                        text_input(self.tr("Espacio predeterminado"), &self.space)
                             .on_input(SpaceName)
+                            .style(field(p))
                             .padding(7),
                     );
                 if !self.spaces.is_empty() {
                     list = list.push(
-                        pick_list(self.spaces.as_slice(), Some(&self.space), SpaceName).width(Fill),
+                        pick_list(self.spaces.as_slice(), Some(&self.space), SpaceName)
+                            .width(Fill)
+                            .style(appearance::selector(p))
+                            .menu_style(appearance::choices(p))
+                            .text_size(14)
+                            .padding(9),
                     );
                 }
                 for (ic, name, msg) in [
-                    (icon!("plus"), "Nueva pestaña", New),
-                    (icon!("rotate-ccw"), "Reabrir pestaña", Reopen),
+                    (icon!("plus"), self.tr("Nueva pestaña"), New),
+                    (icon!("rotate-ccw"), self.tr("Reabrir pestaña"), Reopen),
                     (
                         icon!("clipboard"),
-                        "Copiar terminal",
+                        self.tr("Copiar terminal"),
                         Copy(self.tab().active),
                     ),
-                    (icon!("folder"), "Guardar espacio", SaveLayout),
-                    (icon!("folder-open"), "Abrir espacio guardado", Restore),
+                    (icon!("folder"), self.tr("Archivos"), Open(Panel::Files)),
+                    (icon!("folder"), self.tr("Guardar espacio"), SaveLayout),
+                    (
+                        icon!("folder-open"),
+                        self.tr("Abrir espacio guardado"),
+                        Restore,
+                    ),
                     (
                         icon!("sliders-horizontal"),
-                        "Ajustes",
+                        self.tr("Ajustes"),
                         Open(Panel::Settings),
                     ),
                 ] {
                     list = list.push(control(ic, name, fg, msg))
                 }
-                list=list.push(label("Se guardan directorios, pestañas y divisiones. Al abrir se crean shells nuevos.",muted,12));
+                list=list.push(label(self.tr("Se guardan directorios, pestañas y divisiones. Cada pestaña inicia sus procesos al seleccionarla."),muted,12))
+                    .push(line(fg))
+                    .push(button(label(self.tr("Importar espacios de Weft 0.1.x"),accent,13)).style(style(accent,false)).on_press_maybe((!self.importing_spaces).then_some(ImportSpaces)))
+                    .push(label(self.tr("Conserva los espacios existentes. Cierra la versión anterior antes de importar."),muted,12));
             }
             Panel::Provider => {
+                list = list.push(control(
+                    icon!("bot"),
+                    self.tr("Volver al asistente"),
+                    accent,
+                    Open(Panel::Assistant),
+                ));
+                let provider = self.chat.connection[0].as_str();
+                let mut options = vec![
+                    "openai",
+                    "opencode",
+                    "openrouter",
+                    "groq",
+                    "ollama",
+                    "custom",
+                ];
+                if !options.contains(&provider) {
+                    options.push(provider);
+                }
+                list = list.push(label(self.tr("Proveedor"), muted, 12)).push(
+                    pick_list(options, Some(provider), |name| {
+                        Connection(0, name.to_owned())
+                    })
+                    .padding(9)
+                    .width(Fill)
+                    .text_size(14)
+                    .style(appearance::selector(p))
+                    .menu_style(appearance::choices(p)),
+                );
                 for (index, label_text) in [
-                    "Proveedor",
-                    "Modelo",
-                    "URL base opcional",
-                    "Clave de sesión",
+                    self.tr("Modelo"),
+                    self.tr("URL base opcional"),
+                    self.tr("Clave de sesión"),
                 ]
                 .iter()
                 .enumerate()
                 {
+                    let index = index + 1;
                     list = list.push(label(*label_text, muted, 12)).push(
                         text_input("", &self.chat.connection[index])
                             .secure(index == 3)
                             .padding(7)
-                            .on_input(move |v| Connection(index, v)),
+                            .on_input(move |v| Connection(index, v))
+                            .style(field(p)),
                     );
                 }
-                list=list.push(label("Guardar cambia la configuración compartida y reinicia el chat. Una clave vacía quita la clave de sesión para esa URL.",muted,12)).push(control(icon!("check"),"Guardar proveedor",accent,SaveConnection)).push(control(icon!("hexagon"),"Probar configuración guardada",fg,Probe));
+                let help = if self.prefs.english {
+                    "Saving restarts the chat. Leave the key blank to keep the session key for this URL."
+                } else {
+                    "Guardar reinicia el chat. Deja la clave en blanco para conservar la clave de sesión de esta URL."
+                };
+                list = list.push(label(help, muted, 12));
+                if self.chat.key_present {
+                    list = list.push(control(
+                        icon!("x"),
+                        if self.prefs.english {
+                            "Remove session key and save"
+                        } else {
+                            "Eliminar clave de sesión y guardar"
+                        },
+                        accent,
+                        SaveConnection(true),
+                    ));
+                }
+                list = list
+                    .push(control(
+                        icon!("check"),
+                        self.tr("Guardar proveedor"),
+                        accent,
+                        SaveConnection(false),
+                    ))
+                    .push(control(
+                        icon!("hexagon"),
+                        self.tr("Probar configuración guardada"),
+                        fg,
+                        Probe,
+                    ));
             }
             Panel::Settings => return self.appearance(),
             Panel::Changes => {
                 list = list.push(control(
                     icon!("folder"),
-                    "Archivos",
+                    self.tr("Archivos"),
                     accent,
                     Open(Panel::Files),
                 ));
@@ -505,260 +1177,117 @@ impl App {
                     list = list.push(label(change, fg, 12).font(Font::MONOSPACE))
                 }
                 if self.changes.len() > 300 {
-                    list = list.push(label("Se muestran los primeros 300 cambios", muted, 12))
-                }
-            }
-            Panel::History => {
-                list = list.push(control(
-                    icon!("folder"),
-                    "Archivos",
-                    accent,
-                    Open(Panel::Files),
-                ));
-                for block in s
-                    .term
-                    .blocks
-                    .iter()
-                    .rev()
-                    .filter(|b| !b.command.is_empty())
-                    .take(80)
-                {
-                    list = list
-                        .push(label(
-                            format!("{}  ·  {}", block.status_label(), block.cwd),
-                            muted,
-                            11,
-                        ))
-                        .push(
-                            button(label(&block.command, fg, 13).font(Font::MONOSPACE))
-                                .style(style(fg, false))
-                                .on_press(CopyString(block.command.clone())),
-                        )
-                        .push(line(fg));
-                }
-                list = list.push(label(
-                    "Pulsa un comando para copiarlo. Los bloques requieren integración del shell.",
-                    muted,
-                    12,
-                ));
-            }
-            Panel::Files => {
-                list = list.push(label(
-                    shorten(&self.file_root.to_string_lossy(), 44),
-                    muted,
-                    12,
-                ));
-                if let Some(doc) = &self.document {
-                    list = list
-                        .push(label(doc.path.display().to_string(), fg, 12))
-                        .push(row![
-                            control(icon!("check"), "Guardar", accent, SaveFile),
-                            control(
-                                icon!("rotate-ccw"),
-                                if doc.dirty { "Descartar" } else { "Volver" },
-                                muted,
-                                DiscardFile
-                            )
-                        ])
-                        .push(
-                            iced::widget::text_editor(&doc.content)
-                                .font(Font::MONOSPACE)
-                                .size(13)
-                                .height(380)
-                                .on_action(EditFile),
-                        )
-                } else {
-                    list = list.push(
-                        text_input("Buscar archivos y pulsar Intro", &self.file_query)
-                            .padding(8)
-                            .on_input(FileQuery)
-                            .on_submit(FindFiles),
-                    );
-                    for path in &self.files {
-                        let name = path
-                            .strip_prefix(&self.file_root)
-                            .unwrap_or(path)
-                            .to_string_lossy();
-                        list = list.push(control(
-                            if path.is_dir() {
-                                icon!("folder")
-                            } else {
-                                icon!("clipboard")
-                            },
-                            &shorten(&name, 38),
-                            fg,
-                            File(path.clone()),
-                        ));
-                    }
-                }
-            }
-            Panel::Search => {
-                list = list.push(
-                    text_input("Texto en las terminales…", &self.query)
-                        .size(14)
-                        .padding(9)
-                        .id("entry")
-                        .on_input(Query),
-                );
-                if !self.query.is_empty() {
-                    let mut count = 0;
-                    let needle = self.query.to_lowercase();
-                    'outer: for (i, t) in self.tabs.iter().enumerate() {
-                        for (&id, s) in t.panes.iter() {
-                            let g = &s.term.grid;
-                            for n in (0..g.history_len() + g.rows()).rev() {
-                                let offset = g.history_len().saturating_sub(n);
-                                let value = g.view_line(n.saturating_sub(g.history_len()), offset);
-                                if value.to_lowercase().contains(&needle) {
-                                    list = list.push(
-                                        button(label(
-                                            format!("{}   ·   {}", t.name(), value),
-                                            fg,
-                                            12,
-                                        ))
-                                        .style(style(accent, false))
-                                        .on_press(Jump(i, id, offset)),
-                                    );
-                                    count += 1;
-                                    if count == 60 {
-                                        break 'outer;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if count == 0 {
-                        list = list.push(label("Sin coincidencias", muted, 13))
-                    }
-                }
-            }
-            Panel::Assistant => {
-                list = list.push(control(
-                    icon!("settings"),
-                    "Proveedor de IA",
-                    accent,
-                    Open(Panel::Provider),
-                ));
-                let ready = crate::chat::Chat::provider();
-                match ready {
-                    Ok(provider) => {
-                        list = list.push(label(
-                            format!("{}  ·  {}", provider.model, provider.base_url),
-                            muted,
-                            12,
-                        ))
-                    }
-                    Err(e) => {
-                        list = list.push(label(e, accent, 13)).push(label(
-                            crate::workspace::config().display().to_string(),
-                            muted,
-                            12,
-                        ))
-                    }
-                };
-                list=list.push(control(icon!("folder"),if self.chat.tools{"Desactivar herramientas"}else{"Activar herramientas"},accent,ToggleTools))
-.push(label(if self.chat.tools{"Las herramientas pueden compartir archivos, comandos y salida con el proveedor. Cada orden requiere aprobación."}else{"Solo chat. Cambiar de modo inicia otra conversación."},muted,12));
-                for (q, a) in &self.chat.turns {
-                    list = list
-                        .push(label(q, accent, 14))
-                        .push(label(a, fg, 14))
-                        .push(line(fg))
-                }
-                if let Some(e) = &self.chat.error {
-                    list = list.push(label(e, accent, 12))
-                }
-                foot = foot.push(
-                    text_input("Escribe un mensaje…", &self.chat.input)
-                        .size(14)
-                        .padding(9)
-                        .id("entry")
-                        .on_input(ChatInput)
-                        .on_submit(Send),
-                );
-                if let Some((command, reason)) = &self.chat.pending {
-                    foot = foot
-                        .push(label(reason, muted, 12))
-                        .push(label(command, fg, 14).font(Font::MONOSPACE))
-                        .push(row![
-                            control(icon!("x"), "Rechazar", fg, Decide(false)),
-                            control(icon!("check"), "Ejecutar", accent, Decide(true))
-                        ])
-                } else if self.chat.busy {
-                    foot = foot.push(control(icon!("x"), "Cancelar", fg, Stop))
-                } else {
-                    if self.chat.error.is_some() && !self.chat.turns.is_empty() {
-                        foot = foot.push(control(icon!("rotate-ccw"), "Reintentar", accent, Retry))
-                    }
-                    foot = foot.push(row![
-                        control(icon!("plus"), "Nuevo chat", muted, ClearChat),
-                        space().width(Fill),
-                        control(icon!("send-horizontal"), "Enviar", accent, Send)
-                    ])
-                }
-            }
-            Panel::Usage => {
-                list = list
-                    .push(label(
-                        format!("{} solicitudes registradas", self.chat.records.len()),
-                        fg,
-                        15,
-                    ))
-                    .push(label(
-                        format!("Este mes · USD {:.5}", self.chat.monthly as f64 / 1e6),
-                        accent,
-                        21,
-                    ))
-                    .push(label(
-                        "Estimación solo para modelos con tarifa. Hasta 5.000 registros.",
+                    list = list.push(label(
+                        self.tr("Se muestran los primeros 300 cambios"),
                         muted,
                         12,
+                    ))
+                }
+            }
+            Panel::Files => return self.explorer(),
+            Panel::History | Panel::Search => {
+                return container(
+                    column![
+                        head,
+                        line(fg),
+                        self.search_panel(panel),
+                        label(self.tr(&self.notice), accent, 12)
+                    ]
+                    .spacing(10),
+                )
+                .padding(12)
+                .width(width)
+                .height(Fill)
+                .style(paint(p.panel))
+                .into();
+            }
+            Panel::Assistant => return self.assistant(),
+            Panel::Usage => {
+                list = list.push(self.usage_report());
+                if !self.chat.records.is_empty() {
+                    foot = foot.push(control(
+                        icon!("x"),
+                        if self.chat.confirm_clear {
+                            self.tr("Confirmar borrado")
+                        } else {
+                            self.tr("Borrar historial de consumo")
+                        },
+                        muted,
+                        ClearUsage,
                     ));
-                if let Some(e) = &self.chat.error {
-                    list = list.push(label(e, accent, 12))
                 }
-                for record in self.chat.records.iter().take(100) {
-                    list = list
-                        .push(line(fg))
-                        .push(label(
-                            format!("{} · {}", record.model, record.status),
-                            fg,
-                            14,
-                        ))
-                        .push(label(
-                            format!(
-                                "{} entrada · {} salida · {} ms",
-                                record
-                                    .input_tokens
-                                    .map_or("—".to_owned(), |x| x.to_string()),
-                                record
-                                    .output_tokens
-                                    .map_or("—".to_owned(), |x| x.to_string()),
-                                record.latency_ms
-                            ),
-                            muted,
-                            12,
-                        ));
-                }
-                foot = foot.push(control(
-                    icon!("x"),
-                    if self.chat.confirm_clear {
-                        "Confirmar borrado"
-                    } else {
-                        "Borrar historial de consumo"
-                    },
-                    muted,
-                    ClearUsage,
-                ));
             }
         }
         if !self.notice.is_empty() {
-            foot = foot.push(label(&self.notice, accent, 13))
+            foot = foot.push(label(self.tr(&self.notice), accent, 13))
+        }
+        if matches!(panel, Panel::Usage | Panel::Provider) {
+            let page =
+                container(column![head, line(fg), scrollable(list).height(Fill), foot].spacing(20))
+                    .padding([26, 34])
+                    .max_width(960)
+                    .height(Fill);
+            return container(page)
+                .center_x(Fill)
+                .height(Fill)
+                .style(paint(p.base))
+                .into();
         }
         container(column![head, line(fg), scrollable(list).height(Fill), foot].spacing(15))
             .padding(15)
-            .width(332)
+            .width(if panel == Panel::Changes { width } else { 332. })
             .height(Fill)
             .style(paint(p.panel))
             .into()
     }
+}
+
+#[test]
+fn split_hints_track_configured_shortcuts() {
+    let mut keys = weft_config::Shortcuts::default();
+    assert_eq!(split_hint(&keys.split_right, "Ctrl Shift"), "Ctrl Shift →");
+    assert_eq!(split_hint(&keys.split_down, "Ctrl Shift"), "Ctrl Shift ↓");
+    keys.split_right = "KeyD".into();
+    assert_eq!(split_hint(&keys.split_right, "Ctrl Shift"), "Ctrl Shift D");
+}
+
+#[test]
+fn prompt_menu_anchors_follow_visible_controls() {
+    use crate::prompt::Kind;
+    let mut desktop = weft_config::Desktop::default();
+    let x = prompt_offset(Kind::Branch, "/workspace", "topic", "v20.1.0", &desktop);
+    assert!(x > 0.);
+    desktop.prompt_hide_directory = true;
+    assert_eq!(
+        prompt_offset(Kind::Branch, "/workspace", "topic", "v20.1.0", &desktop),
+        0.
+    );
+    assert_eq!(
+        prompt_offset(Kind::Node, "/workspace", "topic", "v20.1.0", &desktop),
+        0.
+    );
+}
+
+#[test]
+fn session_badges_follow_display_order_and_only_number_duplicates() {
+    let names = ["API", "Tests", "API", "API", "api"].map(String::from);
+    assert_eq!(
+        session_numbers(&names),
+        [Some(1), None, Some(2), Some(3), None]
+    );
+}
+
+#[test]
+fn shortcut_labels_are_localized_without_changing_physical_codes() {
+    let mut app = App::empty();
+    app.prefs.english = false;
+    assert_eq!(app.tr("Ctrl Alt Shift"), "Ctrl Alt Mayús");
+    assert_eq!(app.tr("Shift"), "Mayús");
+    assert_eq!(key_label("KeyD"), "D");
+    assert_eq!(key_label("Digit5"), "5");
+    assert_eq!(key_label("ArrowRight"), "→");
+    assert_eq!(key_label("F10"), "F10");
+    app.prefs.english = true;
+    assert_eq!(app.tr("Ctrl Alt Shift"), "Ctrl Alt Shift");
+    assert_eq!(app.tr("Cerrar sesión"), "Close session");
 }

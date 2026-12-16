@@ -2,6 +2,14 @@ use super::*;
 use iced::widget::column;
 use iced::widget::{Row, responsive};
 
+#[derive(Clone, PartialEq)]
+struct PhysicalKey(String);
+impl std::fmt::Display for PhysicalKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(key_label(&self.0))
+    }
+}
+
 fn surface(c: Color, edge: Color, r: f32) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::background(c).border(iced::border::rounded(r).width(1).color(edge))
 }
@@ -86,11 +94,151 @@ fn visible(t: &Colors, query: &str, filter: usize) -> bool {
     (match filter {
         1 => !light,
         2 => light,
-        3 => t.name == "user-custom",
+        3 => t.is_custom(),
         _ => true,
     }) && (t.label.to_lowercase().contains(query) || t.name.to_lowercase().contains(query))
 }
 impl App {
+    fn segments(
+        &self,
+        title: &str,
+        options: [&str; 3],
+        selected: u8,
+        choose: fn(u8) -> Message,
+    ) -> El<'_> {
+        let p = self.palette();
+        let mut buttons = row![].spacing(3);
+        for (i, name) in options.into_iter().enumerate() {
+            buttons = buttons.push(tab(name, i == usize::from(selected), p, choose(i as u8)));
+        }
+        row![
+            label(title, p.fg, 14),
+            space().width(Fill),
+            container(buttons.wrap())
+                .padding(4)
+                .style(surface(p.base, alpha(p.fg, 0.1), 8.))
+        ]
+        .align_y(Center)
+        .into()
+    }
+    fn terminal_preview(&self) -> El<'_> {
+        let p = self.palette();
+        let prefs = &self.prefs;
+        let d = &prefs.desktop;
+        let font = crate::typography::font(&prefs.family);
+        let (advance, height, pad) = crate::render::metrics(prefs);
+        let span = |value: &str, color| {
+            label(value, color, prefs.font.into())
+                .font(font)
+                .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
+                    height,
+                )))
+        };
+        let mut sample = column![].width(Fill);
+        let mut context = row![].spacing(12);
+        let mut badges = row![].spacing(6);
+        let mut show = false;
+        for (enabled, value, color, badge) in [
+            (
+                d.prompt_user,
+                if prefs.english { "user" } else { "usuario" },
+                p.ansi[6],
+                false,
+            ),
+            (
+                d.prompt_host,
+                if prefs.english { "host" } else { "equipo" },
+                p.ansi[6],
+                false,
+            ),
+            (!d.prompt_hide_directory, "▸ ~/projects", p.ansi[6], true),
+            (!d.prompt_hide_git, "⑂ main", p.ansi[2], true),
+            (d.prompt_time, "15:48", p.fg, false),
+            (d.prompt_node, "Node v22.0.0", p.fg, true),
+        ] {
+            if enabled {
+                context = context.push(span(value, color));
+                show = true;
+                if badge && prefs.context {
+                    badges = badges.push(container(mono(value, color)).padding([3, 7]).style(
+                        move |_| {
+                            container::background(alpha(p.fg, 0.1)).border(iced::border::rounded(5))
+                        },
+                    ));
+                }
+            }
+        }
+        if show {
+            sample = sample.push(context.wrap());
+        }
+        let marker = d.prompt_symbol.text();
+        let cmd = if self.section == 2 {
+            "ls"
+        } else {
+            "cargo test"
+        };
+        sample = sample.push(row![span(marker, p.accent), span(cmd, p.fg)].spacing(advance));
+        if self.section == 2 {
+            let folder = if d.listing_icons {
+                row![
+                    glyph(icon!("folder"), p.ansi[4], 14),
+                    span("src", p.ansi[4])
+                ]
+                .spacing(5)
+            } else {
+                row![span("src", p.ansi[4])]
+            };
+            sample = sample.push(
+                row![folder.align_y(Center), span("Cargo.toml", p.fg)]
+                    .align_y(Center)
+                    .spacing(18),
+            );
+        } else {
+            sample = sample.push(span("test result: ok", p.ansi[2]));
+        }
+        let (w, h) = match prefs.cursor {
+            1 => (2., height),
+            2 => (advance, height),
+            _ => (advance, 2.),
+        };
+        sample = sample.push(
+            row![
+                span(marker, p.accent),
+                container(space().width(w).height(h)).style(paint(alpha(
+                    p.accent,
+                    if prefs.cursor == 2 { 0.55 } else { 1. }
+                )))
+            ]
+            .spacing(advance)
+            .align_y(iced::Bottom),
+        );
+        if prefs.context && (!d.prompt_hide_directory || !d.prompt_hide_git || d.prompt_node) {
+            sample = sample
+                .push(space().height(10))
+                .push(line(p.fg))
+                .push(space().height(7))
+                .push(badges.wrap());
+        }
+        let preview = container(sample).padding(pad).width(Fill).style(surface(
+            alpha(p.base, prefs.opacity),
+            alpha(p.fg, 0.15),
+            9.,
+        ));
+        // A contrasting backdrop makes alpha visible even on an opaque settings page.
+        let backdrop = row![
+            container(space().height(Fill))
+                .width(iced::Length::FillPortion(2))
+                .style(paint(p.panel)),
+            container(space().height(Fill))
+                .width(Fill)
+                .style(paint(alpha(p.ansi[4], 0.44))),
+            container(space().height(Fill))
+                .width(Fill)
+                .style(paint(alpha(p.ansi[6], 0.36)))
+        ]
+        .height(Fill);
+        iced::widget::stack![preview].push_under(backdrop).into()
+    }
     pub(super) fn appearance(&self) -> El<'_> {
         let p = self.palette();
         let (fg, muted, accent) = (p.fg, p.muted, p.accent);
@@ -105,7 +253,11 @@ impl App {
                 "Window",
                 "Panes",
                 "Keyboard shortcuts",
-                "Create theme",
+                if p.is_custom() {
+                    "Edit theme"
+                } else {
+                    "Create theme"
+                },
             ]
         } else {
             [
@@ -116,7 +268,11 @@ impl App {
                 "Ventana",
                 "Paneles",
                 "Atajos de teclado",
-                "Crear tema",
+                if p.is_custom() {
+                    "Editar tema"
+                } else {
+                    "Crear tema"
+                },
             ]
         };
         let mut rail = column![
@@ -185,7 +341,7 @@ impl App {
             weight: iced::font::Weight::Semibold,
             ..Default::default()
         });
-        let dirty = self.prefs != self.saved || p.name == "user-custom";
+        let dirty = self.appearance_dirty();
         let save = button(label(tr("Guardar cambios", "Save changes"), p.base, 12))
             .padding([9, 12])
             .style(move |_, _| button::Style {
@@ -197,12 +353,22 @@ impl App {
         let header = row![
             title,
             space().width(Fill),
-            label(&self.notice, accent, 12),
+            if !dirty && self.outdated_shells() > 0 {
+                control(
+                    icon!("rotate-ccw"),
+                    tr("Reiniciar terminales…", "Restart terminals…"),
+                    accent,
+                    AskRestart,
+                )
+            } else {
+                space().into()
+            },
+            label(self.tr(&self.notice), accent, 12),
             save
         ]
         .spacing(12)
         .align_y(Center);
-        let edge = alpha(fg, 0.032);
+        let edge = alpha(fg, 0.095);
         let language = container(
             row![
                 label(tr("Idioma", "Language"), fg, 14),
@@ -213,13 +379,8 @@ impl App {
                     Language
                 )
                 .width(160)
-                .style(move |_, _| pick_list::Style {
-                    text_color: fg,
-                    placeholder_color: muted,
-                    handle_color: muted,
-                    background: p.base.into(),
-                    border: iced::border::rounded(10).width(1).color(edge)
-                })
+                .style(selector(p))
+                .menu_style(choices(p))
                 .text_size(14)
                 .padding([8, 12])
             ]
@@ -334,120 +495,380 @@ impl App {
                     .push(container(gallery).height(380).width(Fill));
             }
             1 => {
+                let filter = self.font_query.trim().to_lowercase();
+                let fonts = crate::typography::families()
+                    .iter()
+                    .filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                let matches = fonts.len();
                 content = content
                     .push(
-                        pick_list(
-                            crate::typography::families(),
-                            Some(&self.prefs.family),
-                            Family,
-                        )
+                        row![
+                            text_input(tr("Buscar fuente…", "Find font…"), &self.font_query)
+                                .style(field(p))
+                                .size(13)
+                                .padding(9)
+                                .on_input(FontQuery)
+                                .on_submit_maybe(
+                                    fonts.first().map(|name| Family(name.to_string()))
+                                ),
+                            label(matches.to_string(), muted, 12)
+                        ]
+                        .align_y(Center)
+                        .spacing(10),
+                    )
+                    .push(
+                        pick_list(fonts, Some(self.prefs.family.as_str()), |v| {
+                            Family(v.to_string())
+                        })
+                        .style(selector(p))
+                        .menu_style(choices(p))
+                        .text_size(14)
+                        .padding([9, 12])
+                        .menu_height(290)
                         .width(Fill),
                     )
                     .push(label(format!("{} px", self.prefs.font), fg, 14))
-                    .push(slider(9..=32, self.prefs.font, Font))
-                    .push(control(
-                        icon!("square-terminal"),
-                        &format!(
-                            "Cursor · {}",
-                            ["▁", "▏", "█"][usize::from(self.prefs.cursor.min(2))]
-                        ),
-                        accent,
+                    .push(slider(9..=32, self.prefs.font, Font).style(range_style(p)))
+                    .push(self.segments(
+                        "Cursor",
+                        if en {
+                            ["Underline", "Bar", "Block"]
+                        } else {
+                            ["Subrayado", "Barra", "Bloque"]
+                        },
+                        self.prefs.cursor,
                         Cursor,
-                    ))
+                    ));
             }
             2 => {
-                content = content.push(control(
-                    icon!("folder"),
-                    if self.prefs.context {
-                        tr("Ocultar contexto", "Hide context")
-                    } else {
-                        tr("Mostrar contexto", "Show context")
-                    },
-                    accent,
-                    Context(!self.prefs.context),
-                ))
+                use crate::OptionKey::*;
+                let d = &self.prefs.desktop;
+                let mut toggles = row![].spacing(10);
+                toggles = toggles.push(
+                    iced::widget::toggler(self.prefs.context)
+                        .label(tr("Mostrar contexto", "Show context"))
+                        .style(toggle_style(p))
+                        .size(18)
+                        .text_size(14)
+                        .spacing(10)
+                        .on_toggle(Context)
+                        .width(172),
+                );
+                for (key, name, on) in [
+                    (User, tr("Usuario", "User"), d.prompt_user),
+                    (Host, tr("Equipo", "Host"), d.prompt_host),
+                    (
+                        Directory,
+                        tr("Directorio", "Directory"),
+                        !d.prompt_hide_directory,
+                    ),
+                    (Git, tr("Rama Git", "Git branch"), !d.prompt_hide_git),
+                    (Node, "Node.js", d.prompt_node),
+                    (Time, tr("Hora", "Time"), d.prompt_time),
+                    (
+                        Icons,
+                        tr("Iconos en ls y ll", "Icons in ls and ll"),
+                        d.listing_icons,
+                    ),
+                ] {
+                    toggles = toggles.push(
+                        iced::widget::toggler(on)
+                            .width(172)
+                            .label(name)
+                            .style(toggle_style(p))
+                            .size(18)
+                            .text_size(14)
+                            .spacing(12)
+                            .on_toggle(move |v| OptionChanged(key, v)),
+                    );
+                }
+                content = content
+                    .push(toggles.wrap())
+                    .push(
+                        row![
+                            label(tr("Símbolo de entrada", "Prompt symbol"), fg, 14),
+                            space().width(Fill),
+                            pick_list([">", "$", ":"], Some(d.prompt_symbol.text()), Marker)
+                                .style(selector(p))
+                                .menu_style(choices(p))
+                                .text_size(14)
+                                .padding([9, 12])
+                                .menu_height(290)
+                        ]
+                        .align_y(Center),
+                    )
+                    .push(label(
+                        tr(
+                            "Guarda para usar el prompt en terminales nuevas. Puedes reiniciar las abiertas después.",
+                            "Save to use this prompt in new terminals. You can restart open terminals afterwards.",
+                        ),
+                        muted,
+                        12,
+                    ));
             }
             3 => {
+                let d = &self.prefs.desktop;
                 content = content
-                    .push(control(
-                        icon!("panel-left"),
-                        tr("Alternar barra lateral", "Toggle sidebar"),
-                        accent,
-                        Sidebar,
-                    ))
+                    .push(
+                        iced::widget::toggler(d.vertical_tabs)
+                            .label(tr(
+                                "Pestañas verticales en la barra lateral",
+                                "Vertical tabs in sidebar",
+                            ))
+                            .style(toggle_style(p))
+                            .size(18)
+                            .text_size(14)
+                            .spacing(12)
+                            .on_toggle(|v| OptionChanged(crate::OptionKey::Vertical, v)),
+                    )
+                    .push(
+                        iced::widget::toggler(d.tab_close_left)
+                            .label(tr(
+                                "Botón de cierre a la izquierda",
+                                "Close button on the left",
+                            ))
+                            .style(toggle_style(p))
+                            .size(18)
+                            .text_size(14)
+                            .spacing(12)
+                            .on_toggle(|v| OptionChanged(crate::OptionKey::CloseLeft, v)),
+                    )
                     .push(control(
                         icon!("ellipsis"),
                         tr("Gestionar pestañas", "Manage tabs"),
-                        fg,
-                        Open(Panel::Menu),
-                    ))
+                        accent,
+                        Manage,
+                    ));
             }
             4 => {
+                let pct = (self.prefs.opacity * 100.).round() as u16;
                 content = content
-                    .push(label(
-                        format!(
-                            "{} · {:.0} %",
-                            tr("Opacidad", "Opacity"),
-                            self.prefs.opacity * 100.
-                        ),
-                        fg,
-                        14,
-                    ))
-                    .push(slider(
-                        10..=100,
-                        (self.prefs.opacity * 100.).round() as u16,
-                        Opacity,
-                    ))
+                    .push(
+                        row![
+                            label(tr("Opacidad", "Opacity"), fg, 14),
+                            space().width(Fill),
+                            container(mono(format!("{pct} %"), accent))
+                                .padding([5, 9])
+                                .style(surface(p.base, edge, 6.))
+                        ]
+                        .align_y(Center),
+                    )
+                    .push(
+                        row![
+                            label("10 %", muted, 12),
+                            slider(10..=100, pct, Opacity)
+                                .on_release(OpacityReleased)
+                                .style(range_style(p)),
+                            label("100 %", muted, 12)
+                        ]
+                        .spacing(12)
+                        .align_y(Center),
+                    )
+                    .push(line(fg))
+                    .push(self.segments(
+                        tr("Densidad", "Density"),
+                        if en {
+                            ["Compact", "Normal", "Spacious"]
+                        } else {
+                            ["Compacta", "Normal", "Amplia"]
+                        },
+                        self.prefs.density,
+                        Density,
+                    ));
             }
             5 => {
-                content = content
-                    .push(control(
-                        icon!("rows-2"),
-                        &format!("{} · {}", tr("Densidad", "Density"), self.prefs.density + 1),
-                        accent,
-                        Density,
-                    ))
-                    .push(control(
-                        icon!("columns-2"),
-                        tr("Dividir panel", "Split pane"),
-                        fg,
-                        Open(Panel::Split),
-                    ))
+                content = content.push(
+                    iced::widget::toggler(self.prefs.restore_session)
+                        .label(tr("Recuperar pestañas y paneles al iniciar","Restore tabs and panes at startup"))
+                        .style(toggle_style(p)).size(18).text_size(14).spacing(12).on_toggle(|v| OptionChanged(crate::OptionKey::RestoreSession,v)),
+                ).push(label(tr("Abre nuevos shells en los directorios guardados. No ejecuta comandos anteriores.","Opens new shells in the saved directories. Previous commands are never replayed."),muted,12)).push(
+                    iced::widget::toggler(self.prefs.desktop.show_explorer)
+                        .label(tr(
+                            "Mostrar el explorador al abrir Weft",
+                            "Show explorer at startup",
+                        ))
+                        .style(toggle_style(p)).size(18).text_size(14).spacing(12).on_toggle(|v| OptionChanged(crate::OptionKey::Explorer, v)),
+                );
             }
             6 => {
-                for (shortcut, action) in [
-                    ("Ctrl Shift T", tr("Nueva pestaña", "New tab")),
-                    ("Ctrl Shift D / E", tr("Dividir panel", "Split pane")),
-                    ("Ctrl Shift F", tr("Buscar", "Search")),
-                    ("Ctrl Shift B", sections[3]),
-                    ("Ctrl Shift S", tr("Guardar espacio", "Save workspace")),
-                    ("Esc", tr("Volver a la terminal", "Return to terminal")),
-                ] {
-                    content = content.push(row![
-                        label(action, fg, 14),
-                        space().width(Fill),
-                        mono(shortcut, accent)
-                    ])
+                let options: Vec<_> = ('A'..='Z')
+                    .map(|c| format!("Key{c}"))
+                    .chain(
+                        [
+                            "ArrowLeft",
+                            "ArrowRight",
+                            "ArrowUp",
+                            "ArrowDown",
+                            "PageUp",
+                            "PageDown",
+                            "Home",
+                            "End",
+                            "Comma",
+                            "Escape",
+                        ]
+                        .into_iter()
+                        .map(str::to_owned),
+                    )
+                    .map(PhysicalKey)
+                    .collect();
+                for (i, b) in crate::shortcuts::BINDINGS.iter().enumerate() {
+                    let value = (b.get)(&self.prefs.desktop.shortcuts);
+                    content = content.push(
+                        row![
+                            label(self.tr(b.label), fg, 14),
+                            space().width(Fill),
+                            mono(self.tr(b.group), muted),
+                            pick_list(
+                                options.clone(),
+                                Some(PhysicalKey(value.clone())),
+                                move |v| Bind(i, v.0)
+                            )
+                            .style(selector(p))
+                            .menu_style(choices(p))
+                            .text_size(14)
+                            .padding([9, 12])
+                            .menu_height(290)
+                            .width(146)
+                            .text_size(13)
+                        ]
+                        .align_y(Center)
+                        .spacing(10),
+                    );
                 }
             }
             _ => {
+                if let Ok(draft) = Colors::parse(&self.theme_data) {
+                    let colors = draft.colors();
+                    let names = [
+                        tr("Fondo", "Background"),
+                        tr("Texto", "Text"),
+                        tr("Acento", "Accent"),
+                        "Panel",
+                        tr("Secundario", "Muted"),
+                    ];
+                    content = content.push(
+                        row![
+                            label(tr("Nombre", "Name"), fg, 14),
+                            text_input("", &draft.label)
+                                .style(field(p))
+                                .padding(9)
+                                .on_input(ThemeName)
+                        ]
+                        .spacing(14)
+                        .align_y(Center),
+                    );
+                    for (title, range) in [
+                        ("", 0..5),
+                        ("ANSI normal", 5..13),
+                        (tr("ANSI brillante", "Bright ANSI"), 13..21),
+                    ] {
+                        let mut line = row![label(title, muted, 12).width(105)]
+                            .spacing(6)
+                            .align_y(Center);
+                        for i in range {
+                            let color = colors[i];
+                            let active = self.swatch == i;
+                            let fill = container(space().width(Fill).height(25))
+                                .style(surface(color, edge, 5.));
+                            let mut item = column![fill].spacing(4);
+                            if let Some(name) = names.get(i) {
+                                item = item.push(label(*name, fg, 12));
+                            }
+                            line = line.push(
+                                button(item)
+                                    .width(Fill)
+                                    .padding(4)
+                                    .on_press(Swatch(i))
+                                    .style(move |_, _| button::Style {
+                                        border: iced::border::rounded(8)
+                                            .width(1)
+                                            .color(if active { accent } else { edge }),
+                                        ..Default::default()
+                                    }),
+                            );
+                        }
+                        content = content.push(line);
+                    }
+                    let [r, g, b, _] = colors[self.swatch].into_rgba8();
+                    let mut channels = row![mono(format!("#{r:02X}{g:02X}{b:02X}"), fg)]
+                        .spacing(10)
+                        .align_y(Center);
+                    for (i, v) in [r, g, b].into_iter().enumerate() {
+                        channels = channels
+                            .push(label(["R", "G", "B"][i], muted, 12))
+                            .push(slider(0..=255, v, move |n| Channel(i, n)).style(range_style(p)));
+                    }
+                    content = content.push(channels).push(
+                        container(column![
+                            row![
+                                mono("~/weft ", draft.accent),
+                                mono("$ git status", draft.fg)
+                            ],
+                            mono("working tree clean", draft.ansi[2])
+                        ])
+                        .width(Fill)
+                        .padding(12)
+                        .style(surface(draft.base, edge, 8.)),
+                    );
+                }
                 content = content
-                    .push(text_input("JSON", &self.theme_data).on_input(ThemeData))
+                    .push(
+                        text_input("JSON", &self.theme_data)
+                            .style(field(p))
+                            .padding(9)
+                            .on_input(ThemeData),
+                    )
                     .push(row![
                         control(
                             icon!("clipboard"),
                             tr("Copiar tema", "Copy theme"),
                             fg,
-                            CopyString(p.export())
+                            CopyString(self.theme_data.clone())
                         ),
                         control(
                             icon!("check"),
-                            tr("Aplicar JSON", "Apply JSON"),
+                            if p.is_custom() {
+                                tr("Actualizar tema", "Update theme")
+                            } else {
+                                tr("Crear tema", "Create theme")
+                            },
                             accent,
-                            ApplyTheme
-                        )
+                            ApplyTheme(p.is_custom())
+                        ),
+                        if p.is_custom() {
+                            control(
+                                icon!("plus"),
+                                tr("Crear copia", "Create copy"),
+                                fg,
+                                ApplyTheme(false),
+                            )
+                        } else {
+                            space().into()
+                        }
                     ])
             }
+        }
+        if matches!(self.section, 1 | 2 | 4) {
+            content = content
+                .push(
+                    row![
+                        label(tr("Vista previa", "Preview"), muted, 12),
+                        space().width(Fill),
+                        label(
+                            format!(
+                                "{} px  ·  {:.0} %",
+                                self.prefs.font,
+                                self.prefs.opacity * 100.
+                            ),
+                            muted,
+                            12
+                        )
+                    ]
+                    .align_y(Center),
+                )
+                .push(self.terminal_preview());
         }
         let sheet = container(content)
             .padding(iced::Padding::from([26, 27]).top(38))
@@ -490,6 +911,72 @@ impl App {
         .into()
     }
 }
+fn toggle_style(
+    p: &Colors,
+) -> impl Fn(&iced::Theme, iced::widget::toggler::Status) -> iced::widget::toggler::Style + '_ {
+    use iced::widget::toggler::{self, Status};
+    move |theme, state| {
+        let mut look = toggler::default(theme, state);
+        let active = matches!(
+            state,
+            Status::Active { is_toggled: true } | Status::Hovered { is_toggled: true }
+        );
+        look.background = if active { p.accent } else { alpha(p.fg, 0.16) }.into();
+        look.foreground = if active { p.base } else { p.fg }.into();
+        look.text_color = Some(p.fg);
+        look
+    }
+}
+pub(super) fn selector(
+    p: &Colors,
+) -> impl Fn(&iced::Theme, pick_list::Status) -> pick_list::Style + '_ {
+    move |_, state| pick_list::Style {
+        text_color: p.fg,
+        placeholder_color: p.muted,
+        handle_color: p.muted,
+        background: p.base.into(),
+        border: iced::border::rounded(9).width(1).color(match state {
+            pick_list::Status::Active => alpha(p.fg, 0.14),
+            pick_list::Status::Hovered => alpha(p.accent, 0.55),
+            pick_list::Status::Opened { .. } => p.accent,
+        }),
+    }
+}
+pub(super) fn choices(
+    p: &Colors,
+) -> impl Fn(&iced::Theme) -> iced::widget::overlay::menu::Style + '_ {
+    move |_| iced::widget::overlay::menu::Style {
+        background: p.panel.into(),
+        border: iced::border::rounded(9).width(1).color(alpha(p.fg, 0.14)),
+        text_color: p.fg,
+        selected_text_color: p.base,
+        selected_background: p.accent.into(),
+        shadow: iced::Shadow {
+            color: alpha(Color::BLACK, 0.23),
+            offset: iced::Vector::new(0., 6.),
+            blur_radius: 16.,
+        },
+    }
+}
+fn range_style(p: &Colors) -> impl Fn(&iced::Theme, slider::Status) -> slider::Style + '_ {
+    move |theme, state| {
+        let mut look = slider::default(theme, state).with_circular_handle(
+            if state == slider::Status::Active {
+                6.
+            } else {
+                7.
+            },
+        );
+        look.rail.backgrounds = (p.accent.into(), alpha(p.fg, 0.15).into());
+        look.rail.width = 4.;
+        look.rail.border = iced::border::rounded(3);
+        look.handle.background = p.accent.into();
+        look.handle.border_width = 1.;
+        look.handle.border_color = p.panel;
+        look
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
