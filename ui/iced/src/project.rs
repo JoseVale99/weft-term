@@ -2,7 +2,7 @@ use iced::widget::text_editor;
 use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use serde::Serialize;
@@ -189,7 +189,7 @@ impl Document {
 }
 
 pub fn changes(root: &Path) -> io::Result<Vec<String>> {
-    let mut child = Command::new("git")
+    let mut child = crate::platform::git_command()
         .current_dir(root)
         .args([
             "--no-optional-locks",

@@ -7,6 +7,16 @@ import tempfile
 import time
 
 binary = Path(sys.argv[1]).resolve(strict=True)
+if os.name == "nt":
+    # PE optional header, Subsystem field (same offset for PE32 and PE32+).
+    with binary.open("rb") as exe:
+        exe.seek(0x3C)
+        pe = int.from_bytes(exe.read(4), "little")
+        exe.seek(pe + 24 + 68)
+        subsystem = int.from_bytes(exe.read(2), "little")
+        if subsystem != 2:
+            raise RuntimeError(f"Expected Windows GUI subsystem (2), got {subsystem}")
+
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     env = dict(os.environ, WEFT_DATA_DIR=folder, WEFT_CONFIG=str(root / "config.toml"),
