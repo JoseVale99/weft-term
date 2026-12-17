@@ -48,6 +48,22 @@
     scroll-padding-top: 8rem;
   }
 
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --color-surface: #f7fafc;
+    --color-panel: #ffffff;
+    --color-glow-left: #c6f4e6;
+    --color-glow-right: #d6e8ff;
+    --color-text: #112334;
+    --color-muted: #43586a;
+    --color-border: #cbd8e1;
+    --color-accent: #00694e;
+    --color-blue: #17559b;
+    --color-violet: #6841a0;
+    --color-amber: #855200;
+    --color-red: #b31f43;
+  }
+
   * {
     border-color: var(--color-border);
   }
@@ -233,7 +249,7 @@
 
 @layer components {
   .frame {
-    @apply rounded-2xl border border-white/15 bg-white/6 p-1.5 shadow-2xl sm:p-2;
+    @apply rounded-2xl border border-text/15 bg-panel/60 p-1.5 shadow-2xl sm:p-2;
   }
 
   .card {
@@ -246,7 +262,7 @@
     .card:hover { translate: 0 -5px; }
     .button { transition: background-color 180ms, border-color 180ms, translate 180ms, box-shadow 180ms; }
     .button:hover { translate: 0 -2px; }
-    .button-primary:hover { box-shadow: 0 6px 28px #76efc233; }
+    .button-primary:hover { box-shadow: 0 6px 28px color-mix(in srgb, var(--color-accent) 20%, transparent); }
 
     @supports (animation-timeline: view()) {
       .section-heading, .card, .section .frame, #faq details {
