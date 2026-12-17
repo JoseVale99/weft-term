@@ -4,6 +4,7 @@ mod chrome;
 mod git_context;
 mod links;
 mod messages;
+mod platform;
 mod search;
 mod shell_settings;
 mod shortcuts;
@@ -44,6 +45,10 @@ use iced::{
 use std::path::{Path, PathBuf};
 use workspace::{Layout, Palette, Preferences, Tab, Workspace, profile};
 fn main() -> iced::Result {
+    platform::run(desktop)
+}
+
+fn desktop() -> iced::Result {
     let geometry = chrome::Geometry::load();
     iced::application(
         move || {

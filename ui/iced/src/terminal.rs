@@ -685,3 +685,14 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn committed_text_preserves_utf8_without_reconstructing_the_physical_key() {
+    for text in ["canción", "información", "üñ", "a\u{301}", "東京", "🦀"] {
+        assert_eq!(
+            encode(Key::Character("a"), Modifiers::empty(), Some(text)),
+            text.as_bytes()
+        );
+    }
+    assert!(encode(Key::Character("a"), Modifiers::empty(), None).is_empty());
+}

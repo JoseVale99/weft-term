@@ -421,3 +421,19 @@ fn three_full_histories() {
     );
     assert!(panes.iter().all(|pane| pane.grid.history_len() == 10_000));
 }
+
+#[test]
+fn full_history_recycles_equal_width_rows_without_stale_cells() {
+    use weft_term::grid::SCROLLBACK_LIMIT;
+    let mut t = Terminal::new(8, 1);
+    for _ in 0..SCROLLBACK_LIMIT {
+        t.feed(b"old\r\n");
+    }
+    let first = t.grid.scrollback().next().unwrap().as_ptr();
+    t.feed(b"\x1b[31mnew\r\n");
+    let last = t.grid.scrollback().next_back().unwrap();
+    assert_eq!(last.as_ptr(), first);
+    assert_eq!(last.iter().map(|c| c.ch).collect::<String>(), "new");
+    assert_eq!(last[0].fg, Color::Indexed(1));
+    assert_eq!(t.grid.history_len(), SCROLLBACK_LIMIT);
+}

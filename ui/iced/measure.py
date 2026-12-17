@@ -11,6 +11,7 @@ BINARY = Path(__file__).resolve().parent / "target/release/weft-iced"
 PROBE = r"""#!/bin/sh
 set -eu
 test -t 0 && test -t 1
+test -z "${WEFT_AUTO_GL:-}"
 sleep 1
 printf '\033[36mweft\033[0m  ~/workspace  \033[32mmain\033[0m\n'
 stty size
@@ -50,6 +51,11 @@ def measure(binary=BINARY):
                         raise RuntimeError(f"Three PTYs did not reach {phase}")
                     peak = max(peak, sample(app.pid)[0])
                     time.sleep(0.1)
+                if phase == "done":
+                    elapsed = time.monotonic() - output_start
+                    consumed = sample(app.pid)[1] - output_cpu
+                    print(f"60,000 lines written to PTYs in {elapsed:.2f}s, "
+                          f"host CPU {consumed:.2f}s during writes")
                 time.sleep(1)
                 _, cpu = sample(app.pid)
                 start = time.monotonic()
@@ -61,7 +67,10 @@ def measure(binary=BINARY):
                 usage = (end_cpu - cpu) * 100 / (time.monotonic() - start)
                 print(f"{phase}: median {median(samples):.1f} MiB, sampled peak "
                       f"{max(peak, max(samples)):.1f} MiB, idle CPU {usage:.2f}%")
-                (root / "start").touch()
+                if phase == "ready":
+                    output_cpu = sample(app.pid)[1]
+                    output_start = time.monotonic()
+                    (root / "start").touch()
         finally:
             app.terminate()
             app.wait(timeout=5)

@@ -248,6 +248,12 @@ pub fn spawn_pty_child(
         let stderr = Stdio::from(slave.try_clone()?);
 
         let mut command = Command::new(program);
+        // Do not force the desktop renderer on programs running in the PTY.
+        if std::env::var_os("WEFT_AUTO_GL").is_some() {
+            command
+                .env_remove("WEFT_AUTO_GL")
+                .env_remove("WGPU_BACKEND");
+        }
         if let Some(directory) = directory {
             command.current_dir(directory);
         }

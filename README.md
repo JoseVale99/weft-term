@@ -34,16 +34,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft 0.2.0 terminal, project files and code editor">
+  <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft terminal, project files and code editor">
   <br>
-  <sub>Weft 0.2.0 · Terminal, files and code editor</sub>
+  <sub>Weft · Terminal, files and code editor</sub>
 </p>
 
 Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brings terminal sessions, project files, structured command history, and an optional AI assistant into a single desktop application.
 
 Weft uses [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
 
-[Weft 0.2.0](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.0) is the first stable native release. It keeps a separate workspace profile and supports importing saved workspaces from earlier releases.
+[Weft 0.2.1](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.1) uses less memory on supported Linux Wayland desktops and improves trackpad scrolling. It keeps a separate workspace profile and supports importing saved workspaces from earlier releases.
 
 ---
 
@@ -149,26 +149,26 @@ Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> to browse commands. 
 
 ## Download & Install
 
-Download [Weft 0.2.0](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.0) for your operating system. The [release notes](docs/releases/v0.2.0.md) include direct links and upgrade details.
+Download [Weft 0.2.1](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.1) for your operating system. The [release notes](docs/releases/v0.2.1.md) include direct links and upgrade details.
 
 | Platform | Installers |
 | --- | --- |
-| Linux x86-64 | [RPM](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft-0.2.0-1.x86_64.rpm) · [DEB](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_amd64.deb) · [AppImage](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_amd64.AppImage) |
-| Windows x64 | [Setup EXE](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_x64-setup.exe) |
-| macOS | [Apple silicon](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_arm64.dmg) · [Intel](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_x86_64.dmg) |
+| Linux x86-64 | [RPM](https://github.com/JoseVale99/weft-term/releases/download/v0.2.1/Weft-0.2.1-1.x86_64.rpm) · [DEB](https://github.com/JoseVale99/weft-term/releases/download/v0.2.1/Weft_0.2.1_amd64.deb) · [AppImage](https://github.com/JoseVale99/weft-term/releases/download/v0.2.1/Weft_0.2.1_amd64.AppImage) |
+| Windows x64 | [Setup EXE](https://github.com/JoseVale99/weft-term/releases/download/v0.2.1/Weft_0.2.1_x64-setup.exe) |
+| macOS | [Apple silicon](https://github.com/JoseVale99/weft-term/releases/download/v0.2.1/Weft_0.2.1_arm64.dmg) · [Intel](https://github.com/JoseVale99/weft-term/releases/download/v0.2.1/Weft_0.2.1_x86_64.dmg) |
 
 ### Linux
 
 Install the x86-64 RPM or DEB with your distribution's package manager. Launch Weft from your application menu or run `weft-iced`. To use the standalone AppImage, run the following commands in your downloads folder.
 
 ```bash
-chmod +x Weft_0.2.0_amd64.AppImage
-./Weft_0.2.0_amd64.AppImage
+chmod +x Weft_0.2.1_amd64.AppImage
+./Weft_0.2.1_amd64.AppImage
 ```
 
 ### macOS
 
-Choose the arm64 disk image for Apple silicon or the x86_64 image for Intel. Open the DMG and drag Weft to Applications. The application is ad hoc signed and has not been notarized.
+Choose the arm64 disk image for Apple silicon or the x86_64 image for Intel. Open the DMG, drag Weft to Applications in Finder, eject the disk image, and launch the installed copy. The application is ad hoc signed and has not been notarized. Verify the download before approving it in Privacy & Security. In a focused terminal, use Command+C to copy a selection and Command+V to paste. Control+C still interrupts the foreground command.
 
 ### Windows
 
