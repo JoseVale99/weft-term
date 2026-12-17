@@ -52,10 +52,11 @@ jobs:
           bash scripts/package-linux.sh
           cd ui/iced/target
           export XDG_RUNTIME_DIR="$(mktemp -d)" APPIMAGE_EXTRACT_AND_RUN=1
-          dpkg-deb -x ./*.deb deb
-          mkdir rpm
-          rpm2cpio ./*.rpm | (cd rpm && cpio -id)
-          for app in deb/usr/bin/weft-iced rpm/usr/bin/weft-iced ./*.AppImage; do
+          extracted=$(mktemp -d "$RUNNER_TEMP/weft-packages.XXXXXXXX")
+          dpkg-deb -x ./*.deb "$extracted/deb"
+          mkdir "$extracted/rpm"
+          rpm2cpio ./*.rpm | (cd "$extracted/rpm" && cpio -id)
+          for app in "$extracted"/{deb,rpm}/usr/bin/weft-iced ./*.AppImage; do
             xvfb-run -a python3 ../../../scripts/smoke-native.py "$app"
           done
       - uses: actions/upload-artifact@v4
