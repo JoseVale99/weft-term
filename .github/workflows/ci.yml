@@ -44,6 +44,9 @@ jobs:
           # Keep the compiled dependencies when the job fails, so one red run
           # does not force a cold rebuild on the next one.
           cache-on-failure: true
+      - name: Test macOS volume cleanup
+        if: matrix.os == 'ubuntu-latest'
+        run: bash scripts/test-smoke-macos.sh
       - name: Format
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
@@ -102,10 +105,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           bash ../../scripts/package-macos.sh
-          mount="$RUNNER_TEMP/weft-volume"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" target/*.dmg
-          trap 'hdiutil detach "$mount"' EXIT
-          python3 ../../scripts/smoke-native.py "$mount/Weft.app/Contents/MacOS/weft-iced"
+          bash ../../scripts/smoke-macos.sh target/*.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: weft-native-${{ matrix.os }}
