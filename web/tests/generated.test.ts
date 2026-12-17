@@ -69,7 +69,7 @@ test('404, sitemap, robots, and cache headers are generated', async () => {
   assert.match(sitemap, /https:\/\/www\.weft\.qd\.je\/en\//);
   assert.doesNotMatch(sitemap, /404/);
   const robots = await readFile(join(dist, 'robots.txt'), 'utf8');
-  assert.match(robots, /sitemap-index.xml/);
+  assert.ok(robots.split(/\r?\n/).includes('Sitemap: https://www.weft.qd.je/sitemap-index.xml'));
   const headers = await readFile(join(dist, '_headers'), 'utf8');
   assert.match(headers, /max-age=31536000, immutable/);
   assert.doesNotMatch(headers, /X-Robots-Tag: noindex/);
