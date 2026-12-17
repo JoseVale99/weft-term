@@ -13,7 +13,7 @@ const alternate = otherLocale(locale);
 type NavigationId = Exclude<SectionId, 'hero'>;
 ---
 <header class="sticky top-0 z-20 backdrop-blur-xl border-b border-border/80 bg-surface/85">
-  <div class="shell flex min-h-20 flex-wrap items-center gap-x-5 gap-y-0 pt-1 md:py-4 max-md:[&_a]:inline-flex max-md:[&_a]:min-h-11 max-md:[&_a]:items-center">
+  <div class="shell flex min-h-20 flex-wrap items-center gap-x-2 gap-y-0 sm:gap-x-5 pt-1 md:py-4 max-md:[&_a]:inline-flex max-md:[&_a]:min-h-11 max-md:[&_a]:items-center">
     <a class="mr-auto font-sans text-xl font-semibold tracking-tight" href={localePath(locale)} aria-label="Weft">
       <span class="mr-2 font-mono text-accent" aria-hidden="true">&gt;_</span>Weft
     </a>
@@ -27,6 +27,16 @@ type NavigationId = Exclude<SectionId, 'hero'>;
     <a class="hidden text-sm text-muted transition-colors hover:text-text md:inline" href={site.repository} target="_blank" rel="noreferrer">
       {messages.nav.github}
     </a>
+    <button hidden type="button" data-theme-toggle aria-label={messages.nav.lightMode} title={messages.nav.lightMode}
+      class="group grid size-11 cursor-pointer place-items-center rounded-full text-text transition-colors hover:bg-accent/10 hover:text-accent">
+      <svg aria-hidden="true" class="size-5 group-aria-pressed:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5" />
+      </svg>
+      <svg aria-hidden="true" class="hidden size-5 group-aria-pressed:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z" />
+      </svg>
+    </button>
     <a class="rounded-sm border border-border px-3 py-1.5 text-sm text-accent transition-colors hover:border-accent" href={localePath(alternate)} hreflang={alternate} aria-label={messages.nav.languageLabel}>
       {messages.nav.language}
     </a>

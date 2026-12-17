@@ -22,6 +22,15 @@ const socialImage = new URL('/og.png', base);
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width" />
+    <script is:inline>
+      // Resolve the palette before first paint.
+      (() => {
+        let theme;
+        try { theme = localStorage.getItem('weft-theme'); } catch {}
+        document.documentElement.dataset.theme = theme === 'light' || theme === 'dark'
+          ? theme : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      })();
+    </script>
     <meta name="generator" content={Astro.generator} />
     {!noindex && <ClientRouter fallback="swap" />}
     <title>{title}</title>

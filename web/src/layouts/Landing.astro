@@ -33,10 +33,12 @@ const { locale, messages } = Astro.props;
 </Base>
 
 <script>
+  import { setupTheme } from '../scripts/theme.ts';
   import { animateTerminal } from '../scripts/terminal.ts';
   import { captureView, restoreView } from '../scripts/locale.ts';
 
   function initialize(view?: ReturnType<typeof captureView>) {
+    setupTheme(document);
     restoreView(document, view);
     if (view) document.body.dataset.translated = "true";
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -54,6 +56,7 @@ const { locale, messages } = Astro.props;
 
   initialize();
   document.addEventListener('astro:before-swap', (event) => {
+    event.newDocument.documentElement.dataset.theme = document.documentElement.dataset.theme;
     const view = captureView(document);
     const restoreScroll = event.navigationType !== 'traverse';
     document.addEventListener('astro:after-swap', () => {
