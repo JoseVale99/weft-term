@@ -61,6 +61,9 @@ test('two terminal instances do not share state', async () => {
 function downloads() {
   const { document, window } = parseHTML(`
     <html><body><div data-downloads data-suggested-text="Suggested {os}" data-copied-text="Copied" data-copy-error-text="Failed">
+      <label data-os-picker hidden><select>
+        <option value="">All</option><option value="linux">Linux</option><option value="macos">macOS</option>
+      </select></label>
       <p data-os-status></p>
       <section data-os-group="linux"><h3>Linux</h3><span data-suggested-badge hidden></span></section>
       <section data-os-group="macos"><h3>macOS</h3><span data-suggested-badge hidden></span></section>
@@ -126,4 +129,30 @@ test('gallery keeps all screenshots accessible until enhanced and switches the v
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'true');
   assert.equal(panels[0].hidden, true);
   assert.equal(panels[1].hidden, false);
+});
+
+test('download picker defaults to the detected OS and allows manual overrides', () => {
+  const { root, window } = downloads();
+  setupDownloads(root, { userAgent: 'Linux' });
+  const select = must<HTMLSelectElement>(root, 'select');
+  assert.equal(must(root, '[data-os-picker]').hidden, false);
+  assert.equal(select.value, 'linux');
+  const visible = () => Array.from(root.querySelectorAll<HTMLElement>('[data-os-group]'))
+    .filter(group => !group.hidden).map(group => group.dataset.osGroup);
+  assert.deepEqual(visible(), ['linux']);
+  select.options[2].selected = true;
+  select.dispatchEvent(new window.Event('change'));
+  assert.deepEqual(visible(), ['macos']);
+  select.options[0].selected = true;
+  select.dispatchEvent(new window.Event('change'));
+  assert.deepEqual(visible(), ['linux', 'macos']);
+});
+
+test('unsupported systems keep all desktop downloads available', () => {
+  for (const userAgent of ['Android', 'X11; CrOS', 'Unknown']) {
+    const { root } = downloads();
+    setupDownloads(root, { userAgent });
+    assert.equal(root.querySelectorAll('[data-os-group][hidden]').length, 0);
+    assert.equal(must(root, '[data-os-picker]').hidden, false);
+  }
 });

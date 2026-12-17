@@ -6,10 +6,10 @@ interface DownloadOptions {
 }
 
 export function detectOperatingSystem(userAgent: string): OperatingSystem | null {
-  if (/Android|iPhone|iPad|Mobile/i.test(userAgent)) return null;
+  if (/Android|iPhone|iPad|Mobile|CrOS/i.test(userAgent)) return null;
   if (/Windows/i.test(userAgent)) return 'windows';
   if (/Macintosh|Mac OS X/i.test(userAgent)) return 'macos';
-  if (/Linux|X11/i.test(userAgent)) return 'linux';
+  if (/Linux/i.test(userAgent)) return 'linux';
   return null;
 }
 
@@ -18,6 +18,25 @@ export function setupDownloads(root: HTMLElement, options: DownloadOptions = {})
   root.dataset.ready = 'true';
 
   const os = detectOperatingSystem(options.userAgent ?? navigator.userAgent);
+  const picker = root.querySelector<HTMLElement>('[data-os-picker]');
+  const select = picker?.querySelector('select');
+  if (picker && select) {
+    const groups = root.querySelectorAll<HTMLElement>('[data-os-group]');
+    const initial = Array.from(select.options).find(option => option.value === os);
+    (initial ?? select.options[0]).selected = true;
+
+    function filterDownloads(value: string) {
+      root.toggleAttribute('data-filtered', Boolean(value));
+      groups.forEach(group => {
+        group.hidden = Boolean(value) && group.dataset.osGroup !== value;
+      });
+    }
+
+    select.addEventListener('change', () => filterDownloads(select.value));
+    filterDownloads(select.value);
+    picker.hidden = false;
+  }
+
   if (os) {
     const group = root.querySelector<HTMLElement>(`[data-os-group="${os}"]`);
     const status = root.querySelector<HTMLElement>('[data-os-status]');

@@ -30,39 +30,48 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
     <div data-downloads data-suggested-text={messages.download.suggested} data-copied-text={messages.download.copied} data-copy-error-text={messages.download.copyError}>
       <p class="sr-only" data-os-status aria-live="polite"></p>
       {release.tag ? (
-        <div class="grid items-start gap-4 lg:grid-cols-3">
-          {systems.map((os) => (
-            <section class="card p-4" data-os-group={os} aria-labelledby={`download-${os}`}>
-              <div class="mb-4 flex min-h-7 flex-wrap items-center gap-2 px-1">
-                <h3 id={`download-${os}`} class="text-sm font-semibold">{messages.download.systems[os]}</h3>
-                <span class="rounded-sm border border-accent/40 px-2 py-1 text-[0.6rem] text-accent" data-suggested-badge hidden>{messages.download.suggestedBadge}</span>
-              </div>
-              <div class="space-y-3">
-                {packagesFor(release, os).map((pkg) => {
-                  const text = messages.download.packages[pkg.id];
-                  const command = packageCommand(pkg);
-                  return (
-                    <article class="rounded-sm border border-border bg-surface p-4" data-package>
-                      <h4 class="font-sans text-sm font-semibold">{text.title}</h4>
-                      <p class="mt-1 min-h-8 text-xs leading-5 text-muted">{text.description}</p>
-                      <a class="button button-primary mt-4 w-full" href={assetUrl(release.tag, pkg.file)}>
-                        <Icon name="download" size="small" />{messages.download.downloadPackage} {pkg.format.toUpperCase()}
-                      </a>
-                      <div class="mt-4 rounded-sm border border-border p-3">
-                        <code class="block break-all text-[0.62rem] leading-5 text-muted">{command}</code>
-                        <div class="mt-3 flex items-center gap-2">
-                          <button class="inline-flex min-h-8 items-center gap-2 rounded-sm border border-border px-2 py-1 text-[0.62rem] text-text hover:border-muted" type="button" data-copy={command} aria-label={`${messages.download.copy}: ${text.title}`}>
-                            <Icon name="clipboard" size="small" />{messages.download.copy}
-                          </button>
-                          <p class="text-[0.6rem] leading-4 text-accent" data-copy-status role="status"></p>
+        <div>
+          <label hidden data-os-picker class="mx-auto mb-6 block max-w-sm text-sm font-semibold">
+            {messages.download.osLabel}
+            <select class="mt-2 block min-h-12 w-full cursor-pointer rounded-md border border-accent/60 bg-panel px-4 text-base text-text">
+              <option value="">{messages.download.allSystems}</option>
+              {systems.map(os => <option value={os}>{messages.download.systems[os]}</option>)}
+            </select>
+          </label>
+          <div class="grid items-start gap-4 lg:grid-cols-3">
+            {systems.map((os) => (
+              <section class="card min-w-0 p-4" data-os-group={os} aria-labelledby={`download-${os}`}>
+                <div class="mb-4 flex min-h-7 flex-wrap items-center gap-2 px-1">
+                  <h3 id={`download-${os}`} class="text-sm font-semibold">{messages.download.systems[os]}</h3>
+                  <span class="rounded-sm border border-accent/40 px-2 py-1 text-[0.6rem] text-accent" data-suggested-badge hidden>{messages.download.suggestedBadge}</span>
+                </div>
+                <div class="packages grid gap-3">
+                  {packagesFor(release, os).map((pkg) => {
+                    const text = messages.download.packages[pkg.id];
+                    const command = packageCommand(pkg);
+                    return (
+                      <article class="rounded-sm border border-border bg-surface p-4" data-package>
+                        <h4 class="font-sans text-sm font-semibold">{text.title}</h4>
+                        <p class="mt-1 min-h-8 text-xs leading-5 text-muted">{text.description}</p>
+                        <a class="button button-primary mt-4 w-full" href={assetUrl(release.tag, pkg.file)}>
+                          <Icon name="download" size="small" />{messages.download.downloadPackage} {pkg.format.toUpperCase()}
+                        </a>
+                        <div class="mt-4 rounded-sm border border-border p-3">
+                          <code class="block break-all text-[0.62rem] leading-5 text-muted">{command}</code>
+                          <div class="mt-3 flex items-center gap-2">
+                            <button class="inline-flex min-h-8 items-center gap-2 rounded-sm border border-border px-2 py-1 text-[0.62rem] text-text hover:border-muted" type="button" data-copy={command} aria-label={`${messages.download.copy}: ${text.title}`}>
+                              <Icon name="clipboard" size="small" />{messages.download.copy}
+                            </button>
+                            <p class="text-[0.6rem] leading-4 text-accent" data-copy-status role="status"></p>
+                          </div>
                         </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
         </div>
       ) : (
         <a class="button button-primary" href={site.releases} target="_blank" rel="noreferrer">{messages.download.allReleases}</a>
@@ -93,6 +102,20 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
 </script>
 
 <style>
+  [data-filtered] [data-os-group] {
+    grid-column: 1 / -1;
+  }
+
+  [data-filtered] .packages {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    max-width: 100%;
+  }
+
+  [data-filtered] [data-os-group="windows"] {
+    width: min(100%, 34rem);
+    justify-self: center;
+  }
+
   [data-os-group][data-suggested='true'] {
     border-color: var(--color-accent);
   }
