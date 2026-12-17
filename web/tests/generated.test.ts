@@ -17,11 +17,11 @@ for (const route of routes) {
     const { document } = parseHTML(html);
     assert.equal(document.documentElement.lang, route.lang);
     assert.equal(document.querySelectorAll('h1').length, 1);
-    assert.equal(document.querySelector('link[rel="canonical"]')?.getAttribute('href'), `https://weft-term.pages.dev${route.path}`);
-    assert.equal(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href'), 'https://weft-term.pages.dev/');
-    assert.equal(document.querySelector('link[hreflang="es"]')?.getAttribute('href'), 'https://weft-term.pages.dev/');
-    assert.equal(document.querySelector('link[hreflang="en"]')?.getAttribute('href'), 'https://weft-term.pages.dev/en/');
-    assert.equal(document.querySelector('meta[property="og:image"]')?.getAttribute('content'), 'https://weft-term.pages.dev/og.png');
+    assert.equal(document.querySelector('link[rel="canonical"]')?.getAttribute('href'), `https://www.weft.qd.je${route.path}`);
+    assert.equal(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href'), 'https://www.weft.qd.je/');
+    assert.equal(document.querySelector('link[hreflang="es"]')?.getAttribute('href'), 'https://www.weft.qd.je/');
+    assert.equal(document.querySelector('link[hreflang="en"]')?.getAttribute('href'), 'https://www.weft.qd.je/en/');
+    assert.equal(document.querySelector('meta[property="og:image"]')?.getAttribute('content'), 'https://www.weft.qd.je/og.png');
     assert.doesNotMatch(document.documentElement.textContent ?? '', /[\u2013\u2014]/u);
     for (const meta of document.querySelectorAll('meta[content]')) assert.doesNotMatch(meta.getAttribute('content') ?? '', /[\u2013\u2014]/u);
 
@@ -65,8 +65,8 @@ test('404, sitemap, robots, and cache headers are generated', async () => {
   assert.match(notFound, /404/);
   assert.match(notFound, /noindex/);
   const sitemap = await readFile(join(dist, 'sitemap-0.xml'), 'utf8');
-  assert.match(sitemap, /https:\/\/weft-term.pages.dev\//);
-  assert.match(sitemap, /https:\/\/weft-term.pages.dev\/en\//);
+  assert.match(sitemap, /https:\/\/www\.weft\.qd\.je\//);
+  assert.match(sitemap, /https:\/\/www\.weft\.qd\.je\/en\//);
   assert.doesNotMatch(sitemap, /404/);
   const robots = await readFile(join(dist, 'robots.txt'), 'utf8');
   assert.match(robots, /sitemap-index.xml/);

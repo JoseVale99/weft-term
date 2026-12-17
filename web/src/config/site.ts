@@ -16,7 +16,7 @@ export interface SiteConfig {
 }
 
 export const site: SiteConfig = {
-  url: 'https://weft-term.pages.dev',
+  url: 'https://www.weft.qd.je',
   repository: 'https://github.com/JoseVale99/weft-term',
   releases: 'https://github.com/JoseVale99/weft-term/releases',
   docs: 'https://github.com/JoseVale99/weft-term/tree/main/docs',
