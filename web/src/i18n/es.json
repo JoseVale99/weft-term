@@ -130,6 +130,7 @@
     "kicker": "$ download",
     "title": "Descarga Weft",
     "description": "Elige el paquete compatible con tu equipo. Puedes cambiar de sistema para descargar en otro dispositivo.",
+    "showCommand": "Ver comando",
     "osLabel": "Sistema operativo",
     "allSystems": "Todos los sistemas",
     "version": "Versión estable {version}",

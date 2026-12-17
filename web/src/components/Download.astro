@@ -17,7 +17,7 @@ const release = parseRelease(releaseData);
 const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
 ---
 <section id="download" class="section">
-  <div class="shell">
+  <div class="shell max-w-4xl">
     <SectionHeading {...messages.download}>
       {release.tag && (
         <div class="mt-5 flex justify-center flex-wrap items-center gap-x-5 gap-y-2 text-xs">
@@ -31,40 +31,43 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
       <p class="sr-only" data-os-status aria-live="polite"></p>
       {release.tag ? (
         <div>
-          <label hidden data-os-picker class="mx-auto mb-6 block max-w-sm text-sm font-semibold">
+          <label hidden data-os-picker class="mb-5 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-muted">
             {messages.download.osLabel}
-            <select class="mt-2 block min-h-12 w-full cursor-pointer rounded-md border border-accent/60 bg-panel px-4 text-base text-text">
+            <select class="min-h-12 w-full cursor-pointer rounded-md border border-border bg-panel px-4 text-base text-text hover:border-accent sm:w-64">
               <option value="">{messages.download.allSystems}</option>
               {systems.map(os => <option value={os}>{messages.download.systems[os]}</option>)}
             </select>
           </label>
-          <div class="grid items-start gap-4 lg:grid-cols-3">
+          <div class="space-y-5">
             {systems.map((os) => (
-              <section class="card min-w-0 p-4" data-os-group={os} aria-labelledby={`download-${os}`}>
-                <div class="mb-4 flex min-h-7 flex-wrap items-center gap-2 px-1">
-                  <h3 id={`download-${os}`} class="text-sm font-semibold">{messages.download.systems[os]}</h3>
-                  <span class="rounded-sm border border-accent/40 px-2 py-1 text-[0.6rem] text-accent" data-suggested-badge hidden>{messages.download.suggestedBadge}</span>
+              <section class="overflow-hidden rounded-2xl border border-border bg-panel/40" data-os-group={os} aria-labelledby={`download-${os}`}>
+                <div class="flex flex-wrap items-center gap-3 border-b border-border bg-panel px-5 py-4 sm:px-7">
+                  <h3 id={`download-${os}`} class="text-lg font-semibold">{messages.download.systems[os]}</h3>
+                  <span class="rounded-full bg-accent/10 px-3 py-1 text-xs text-accent" data-suggested-badge hidden>{messages.download.suggestedBadge}</span>
                 </div>
-                <div class="packages grid gap-3">
+                <div class="divide-y divide-border">
                   {packagesFor(release, os).map((pkg) => {
                     const text = messages.download.packages[pkg.id];
                     const command = packageCommand(pkg);
                     return (
-                      <article class="rounded-sm border border-border bg-surface p-4" data-package>
-                        <h4 class="font-sans text-sm font-semibold">{text.title}</h4>
-                        <p class="mt-1 min-h-8 text-xs leading-5 text-muted">{text.description}</p>
-                        <a class="button button-primary mt-4 w-full" href={assetUrl(release.tag, pkg.file)}>
-                          <Icon name="download" size="small" />{messages.download.downloadPackage} {pkg.format.toUpperCase()}
+                      <article class="grid items-center gap-x-5 px-5 py-4 sm:grid-cols-[1fr_13rem] sm:px-7" data-package>
+                        <div>
+                          <h4 class="text-lg font-semibold">{text.title}</h4>
+                          <p class="mt-1 text-sm leading-5 text-muted">{text.description}</p>
+                        </div>
+                        <a class="button button-primary mt-4 sm:mt-0" href={assetUrl(release.tag, pkg.file)} aria-label={`${messages.download.downloadPackage} ${text.title}`}>
+                          <Icon name="download" size="small" />{messages.download.downloadPackage} {pkg.format === 'appimage' ? 'AppImage' : pkg.format.toUpperCase()}
                         </a>
-                        <div class="mt-4 rounded-sm border border-border p-3">
-                          <code class="block break-all text-[0.62rem] leading-5 text-muted">{command}</code>
-                          <div class="mt-3 flex items-center gap-2">
-                            <button class="inline-flex min-h-8 items-center gap-2 rounded-sm border border-border px-2 py-1 text-[0.62rem] text-text hover:border-muted" type="button" data-copy={command} aria-label={`${messages.download.copy}: ${text.title}`}>
+                        <details class="col-span-full min-w-0">
+                          <summary class="w-fit cursor-pointer py-3 text-sm text-blue hover:underline">{messages.download.showCommand}</summary>
+                          <div class="flex flex-wrap items-center gap-3 rounded-md bg-surface p-3">
+                            <code class="min-w-0 flex-auto break-all text-xs leading-5">{command}</code>
+                            <button class="button button-secondary cursor-pointer px-3 text-xs" type="button" data-copy={command} aria-label={`${messages.download.copy}: ${text.title}`}>
                               <Icon name="clipboard" size="small" />{messages.download.copy}
                             </button>
-                            <p class="text-[0.6rem] leading-4 text-accent" data-copy-status role="status"></p>
+                            <p class="text-xs text-accent empty:hidden" data-copy-status role="status"></p>
                           </div>
-                        </div>
+                        </details>
                       </article>
                     );
                   })}
@@ -78,7 +81,7 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
       )}
 
       {release.tag && (
-        <div class="mt-6 grid gap-5 rounded-md border border-border p-5 text-xs leading-6 text-muted sm:p-6 lg:grid-cols-2">
+        <div class="mt-8 grid gap-6 text-sm leading-6 text-muted sm:grid-cols-2">
           <div>
             <h3 class="text-sm font-semibold text-text">{messages.download.verifyTitle}</h3>
             <p class="mt-2">{messages.download.verifyText}</p>
@@ -102,25 +105,6 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
 </script>
 
 <style>
-  [data-filtered] [data-os-group] {
-    grid-column: 1 / -1;
-  }
-
-  [data-filtered] .packages {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
-    max-width: 100%;
-  }
-
-  [data-filtered] [data-os-group="windows"] {
-    width: min(100%, 34rem);
-    justify-self: center;
-  }
-
-  [data-os-group][data-suggested='true'] {
-    border-color: var(--color-accent);
-  }
-
-  [data-copy][data-state='error'] + [data-copy-status],
   [data-copy-status][data-state='error'] {
     color: var(--color-red);
   }

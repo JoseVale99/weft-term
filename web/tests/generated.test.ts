@@ -37,7 +37,13 @@ for (const route of routes) {
 
     assert.equal(document.querySelectorAll('[data-os-group]').length, 3);
     assert.equal(document.querySelectorAll('[data-package]').length, releaseData.packages.length);
-    assert.equal(document.querySelectorAll('details').length, 4);
+    assert.equal(document.querySelectorAll('#faq details').length, 4);
+    assert.equal(document.querySelectorAll('[data-os-picker] option').length, 4);
+    for (const row of document.querySelectorAll('[data-package]')) {
+      assert.ok(row.querySelector('a[href]'));
+      assert.ok(row.querySelector('details:not([open]) > summary'));
+      assert.equal(row.querySelector('code')?.textContent, row.querySelector('[data-copy]')?.getAttribute('data-copy'));
+    }
     assert.equal(document.querySelector('[data-terminal-static]')?.hasAttribute('hidden'), false);
     for (const pkg of releaseData.packages) {
       const url = `https://github.com/JoseVale99/weft-term/releases/download/${releaseData.tag}/${pkg.file}`;

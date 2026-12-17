@@ -248,7 +248,7 @@
     .button-primary:hover { box-shadow: 0 6px 28px #76efc233; }
 
     @supports (animation-timeline: view()) {
-      .section-heading, .card, .section .frame, .section details {
+      .section-heading, .card, .section .frame, #faq details {
         animation: arrive linear both;
         animation-timeline: view();
         animation-range: entry 0% entry 32%;

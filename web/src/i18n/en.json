@@ -130,6 +130,7 @@
     "kicker": "$ download",
     "title": "Download Weft",
     "description": "Choose a package for your computer, or switch systems to download for another device.",
+    "showCommand": "Show command",
     "osLabel": "Operating system",
     "allSystems": "All systems",
     "version": "Stable version {version}",

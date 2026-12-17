@@ -26,7 +26,6 @@ export function setupDownloads(root: HTMLElement, options: DownloadOptions = {})
     (initial ?? select.options[0]).selected = true;
 
     function filterDownloads(value: string) {
-      root.toggleAttribute('data-filtered', Boolean(value));
       groups.forEach(group => {
         group.hidden = Boolean(value) && group.dataset.osGroup !== value;
       });
