@@ -1,12 +1,14 @@
 @import "tailwindcss";
 
 @theme static {
-  --color-surface: #12151a;
-  --color-panel: #191e25;
-  --color-text: #d6d9e0;
-  --color-muted: #9ba5b5;
+  --color-surface: #080d12;
+  --color-glow-left: #154c43;
+  --color-glow-right: #18365c;
+  --color-panel: #101820;
+  --color-text: #f4f7fa;
+  --color-muted: #abbaca;
   --color-border: #2a2f38;
-  --color-accent: #93d9b0;
+  --color-accent: #76efc2;
   --color-blue: #82c3f5;
   --color-violet: #c3a6ec;
   --color-amber: #e9ca83;
@@ -16,8 +18,8 @@
   --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
 
   --radius-sm: 4px;
-  --radius-md: 6px;
-  --spacing-section: 6rem;
+  --radius-md: 12px;
+  --spacing-section: clamp(4rem, 8vw, 7rem);
   --shadow-focus: 0 0 0 3px color-mix(in srgb, var(--color-blue) 30%, transparent);
 }
 
@@ -43,7 +45,7 @@
   :root {
     color-scheme: dark;
     scroll-behavior: smooth;
-    scroll-padding-top: 6rem;
+    scroll-padding-top: 8rem;
   }
 
   * {
@@ -55,11 +57,10 @@
   }
 
   body {
-    min-width: 320px;
     margin: 0;
     background: var(--color-surface);
     color: var(--color-text);
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
   }
@@ -135,6 +136,7 @@
   }
 
   .kicker {
+    font-family: var(--font-mono);
     margin-bottom: 0.75rem;
     color: var(--color-accent);
     font-size: 0.75rem;
@@ -143,7 +145,7 @@
   }
 
   .section-title {
-    font-size: clamp(1.8rem, 4vw, 2.65rem);
+    font-size: clamp(1.8rem, 4vw, 3.4rem);
     line-height: 1.12;
     letter-spacing: -0.035em;
   }
@@ -151,7 +153,7 @@
   .section-copy {
     margin-top: 1rem;
     color: var(--color-muted);
-    font-size: 0.9rem;
+    font-size: 1.1rem;
     line-height: 1.8;
   }
 
@@ -163,8 +165,8 @@
     gap: 0.55rem;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
-    padding: 0.7rem 1rem;
-    font-size: 0.8rem;
+    padding: 0.9rem 1.35rem;
+    font-size: 0.95rem;
     font-weight: 600;
     line-height: 1.2;
     transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
@@ -226,5 +228,35 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border-width: 0;
+  }
+}
+
+@layer components {
+  .frame {
+    @apply rounded-2xl border border-white/15 bg-white/6 p-1.5 shadow-2xl sm:p-2;
+  }
+
+  .card {
+    @apply rounded-2xl border border-border bg-linear-to-br from-panel to-surface transition duration-300 hover:border-accent/50;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .enter { animation: arrive 700ms cubic-bezier(.2,.7,.2,1) both; }
+    .card:hover { translate: 0 -5px; }
+    .button { transition: background-color 180ms, border-color 180ms, translate 180ms, box-shadow 180ms; }
+    .button:hover { translate: 0 -2px; }
+    .button-primary:hover { box-shadow: 0 6px 28px #76efc233; }
+
+    @supports (animation-timeline: view()) {
+      .section-heading, .card, .section .frame, .section details {
+        animation: arrive linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 32%;
+      }
+    }
+  }
+
+  @keyframes arrive {
+    from { opacity: 0; transform: translateY(24px); }
   }
 }

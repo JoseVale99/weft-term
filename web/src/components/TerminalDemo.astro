@@ -7,7 +7,7 @@ interface Props {
 
 const { messages } = Astro.props;
 ---
-<figure class="overflow-hidden rounded-md border border-border bg-panel" data-terminal aria-label={messages.label}>
+<figure class="font-mono overflow-hidden rounded-md border border-border bg-panel" data-terminal aria-label={messages.label}>
   <div class="flex items-center gap-4 border-b border-border px-4 py-3 text-xs text-muted">
     <span class="terminal-dots" aria-hidden="true"><span></span></span>
     <span class="truncate">{messages.title}</span>
@@ -46,7 +46,13 @@ const { messages } = Astro.props;
   import { animateTerminal } from '../scripts/terminal.ts';
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   document.querySelectorAll<HTMLElement>('[data-terminal]').forEach((root) => {
-    void animateTerminal(root, { reducedMotion });
+    if (reducedMotion || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void animateTerminal(root);
+    }, { threshold: 0.25 });
+    observer.observe(root);
   });
 </script>
 

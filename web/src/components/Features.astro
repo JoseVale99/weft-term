@@ -1,4 +1,5 @@
 ---
+import SectionHeading from './SectionHeading.astro';
 import type { Locale } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
 import FeatureCard from './FeatureCard.astro';
@@ -13,11 +14,7 @@ const { messages } = Astro.props;
 ---
 <section id="features" class="section">
   <div class="shell">
-    <div class="section-heading">
-      <p class="kicker">{messages.features.kicker}</p>
-      <h2 class="section-title">{messages.features.title}</h2>
-      <p class="section-copy">{messages.features.description}</p>
-    </div>
+    <SectionHeading {...messages.features} />
     <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {messages.features.items.map((item) => (
         <FeatureCard icon={item.icon as IconName} title={item.title} description={item.description} />

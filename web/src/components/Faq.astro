@@ -1,4 +1,5 @@
 ---
+import SectionHeading from './SectionHeading.astro';
 import type { Locale } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
 
@@ -11,10 +12,7 @@ const { messages } = Astro.props;
 ---
 <section id="faq" class="section">
   <div class="shell">
-    <div class="section-heading">
-      <p class="kicker">{messages.faq.kicker}</p>
-      <h2 class="section-title">{messages.faq.title}</h2>
-    </div>
+    <SectionHeading {...messages.faq} />
     <div class="divide-y divide-border border-y border-border">
       {messages.faq.items.map((item) => (
         <details class="group py-1">

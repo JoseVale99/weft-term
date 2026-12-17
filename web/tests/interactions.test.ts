@@ -110,3 +110,20 @@ test('copy success and failure stay in their own package', async () => {
   assert.equal(statuses[1].textContent, 'Failed');
   assert.equal(statuses[1].dataset.state, 'error');
 });
+
+test('gallery keeps all screenshots accessible until enhanced and switches the visible view', async () => {
+  const { setupGallery } = await import('../src/scripts/gallery.ts');
+  const { document } = parseHTML('<main><div data-controls hidden><button></button><button></button></div><figure></figure><figure></figure></main>');
+  const root = document.querySelector('main')!;
+  const panels = root.querySelectorAll('figure');
+  assert.equal(panels[1].hidden, false);
+  setupGallery(root);
+  assert.equal(root.querySelector('div')!.hidden, false);
+  assert.equal(panels[1].hidden, true);
+  const buttons = root.querySelectorAll('button');
+  buttons[1].click();
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(buttons[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(panels[0].hidden, true);
+  assert.equal(panels[1].hidden, false);
+});

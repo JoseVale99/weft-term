@@ -2,7 +2,9 @@
 import { sectionHref, site, type Locale } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
 import Icon from './Icon.astro';
-import TerminalDemo from './TerminalDemo.astro';
+import ProductShot from './ProductShot.astro';
+import terminal from '../assets/screenshots/terminal.png';
+import release from '../data/release.json';
 
 interface Props {
   locale: Locale;
@@ -11,43 +13,52 @@ interface Props {
 
 const { locale, messages } = Astro.props;
 ---
-<section id="hero" class="relative isolate overflow-hidden py-16 sm:py-24">
-  <div class="hero-glow pointer-events-none absolute inset-x-0 top-0 -z-10 mx-auto h-[32rem] max-w-4xl" aria-hidden="true"></div>
+<section id="hero" class="relative isolate overflow-hidden pt-10 pb-12 md:pt-20 md:pb-28">
+  <svg aria-hidden="true" class="threads pointer-events-none absolute top-32 sm:top-44 -z-10 h-[36rem] w-full" viewBox="0 0 1440 600" preserveAspectRatio="none" fill="none">
+    <defs>
+      <linearGradient id="thread">
+        <stop stop-color="var(--color-accent)" />
+        <stop offset="1" stop-color="var(--color-blue)" />
+      </linearGradient>
+    </defs>
+    {Array.from({ length: 32 }, (_, i) => (
+      <path stroke="url(#thread)" stroke-opacity=".32" d={`M-20 ${112+i*8} C340 ${580-i*12} 660 610 920 400 S1250 ${30+i*15} 1460 ${225-i*5}`} />
+    ))}
+  </svg>
   <div class="shell flex flex-col items-center text-center">
-    <p class="mb-5 text-xs text-accent">{messages.hero.eyebrow}</p>
-    <h1 class="font-mono text-5xl font-semibold tracking-[-0.06em] sm:text-7xl">
-      <span class="text-accent">$</span> weft<span class="hero-cursor text-accent" aria-hidden="true">_</span>
+    <p class="enter kicker max-sm:text-[0.65rem]">Weft {release.tag} · {messages.hero.eyebrow}</p>
+    <h1 class="enter text-[clamp(1.875rem,9.8vw,6rem)] leading-[1.02] font-bold tracking-[-0.065em]">
+      {messages.hero.headline}
+      <span class="block bg-linear-to-r from-accent to-blue bg-clip-text text-transparent">{messages.hero.highlight}</span>
     </h1>
-    <p class="mt-6 max-w-2xl text-sm leading-7 text-muted sm:text-base sm:leading-8">{messages.hero.tagline}</p>
-    <div class="mt-8 flex flex-wrap justify-center gap-3">
+    <p class="enter mt-6 max-w-xl text-base leading-relaxed text-muted sm:text-xl">{messages.hero.tagline}</p>
+    <div class="enter mt-6 flex w-full max-w-sm flex-col justify-center gap-3 min-[370px]:flex-row sm:mt-8 sm:max-w-none max-sm:[&>.button]:px-3 max-sm:[&>.button]:text-sm">
       <a class="button button-primary" href={sectionHref(locale, 'download')}>
         <Icon name="download" size="small" />{messages.hero.download}
       </a>
       <a class="button button-secondary" href={site.repository} target="_blank" rel="noreferrer">{messages.hero.github}</a>
     </div>
-    <ul class="mt-7 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[0.7rem] text-muted" aria-label="Linux, macOS, Windows, MIT">
+    <ul class="mt-5 font-mono flex flex-wrap justify-center gap-x-5 gap-y-2 text-[0.7rem] text-muted" aria-label="Linux, macOS, Windows, MIT">
       {messages.hero.platforms.map((platform) => <li>{platform}</li>)}
     </ul>
-    <div class="mt-12 w-full max-w-4xl text-left">
-      <TerminalDemo messages={messages.terminal} />
-    </div>
+    <a href={sectionHref(locale, 'screenshots')} class="frame enter mt-8 sm:mt-12 w-full max-w-[60rem]" aria-label={messages.nav.screenshots}>
+      <ProductShot image={terminal} alt={messages.screenshots.items[0].alt} priority />
+    </a>
   </div>
 </section>
 
 <style>
-  .hero-glow {
-    background: radial-gradient(ellipse, color-mix(in srgb, var(--color-accent) 8%, transparent), transparent 68%);
+  #hero {
+    background: radial-gradient(ellipse at 35% 52%, var(--color-glow-left), transparent 49%),
+                radial-gradient(ellipse at 78% 46%, var(--color-glow-right), transparent 44%);
   }
-
-  .hero-cursor {
-    animation: cursor-blink 700ms steps(1) 5;
+  @media (prefers-reduced-motion: no-preference) {
+    .threads { animation: drift 4s ease-in-out both; }
+    h1 { animation-delay: 80ms; }
+    h1 + p { animation-delay: 160ms; }
+    .frame { animation-delay: 260ms; }
   }
-
-  @keyframes cursor-blink {
-    50% { opacity: 0; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .hero-cursor { animation: none; }
+  @keyframes drift {
+    from { transform: translateY(65px) scaleY(.72); opacity: 0; }
   }
 </style>

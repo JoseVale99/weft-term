@@ -12,22 +12,22 @@ const links = navigation();
 const alternate = otherLocale(locale);
 type NavigationId = Exclude<SectionId, 'hero'>;
 ---
-<header class="relative z-20 border-b border-border/80 bg-surface">
-  <div class="shell flex min-h-20 flex-wrap items-center gap-x-5 gap-y-3 py-4">
+<header class="sticky top-0 z-20 backdrop-blur-xl border-b border-border/80 bg-surface/85">
+  <div class="shell flex min-h-20 flex-wrap items-center gap-x-5 gap-y-0 pt-1 md:py-4 max-md:[&_a]:inline-flex max-md:[&_a]:min-h-11 max-md:[&_a]:items-center">
     <a class="mr-auto font-sans text-xl font-semibold tracking-tight" href={localePath(locale)} aria-label="Weft">
       <span class="mr-2 font-mono text-accent" aria-hidden="true">&gt;_</span>Weft
     </a>
-    <nav class="order-3 flex w-full items-center justify-between gap-4 text-xs text-muted sm:order-none sm:w-auto sm:justify-start" aria-label={messages.nav.label}>
+    <nav class="order-3 flex w-full items-center justify-between gap-4 text-sm text-muted md:order-none md:w-auto md:justify-start" aria-label={messages.nav.label}>
       {links.map(({ id }) => (
         <a class="transition-colors hover:text-text" href={sectionHref(locale, id)}>
           {messages.nav[id as NavigationId]}
         </a>
       ))}
     </nav>
-    <a class="hidden text-xs text-muted transition-colors hover:text-text md:inline" href={site.repository} target="_blank" rel="noreferrer">
+    <a class="hidden text-sm text-muted transition-colors hover:text-text md:inline" href={site.repository} target="_blank" rel="noreferrer">
       {messages.nav.github}
     </a>
-    <a class="rounded-sm border border-border px-2.5 py-1.5 text-xs text-accent transition-colors hover:border-accent" href={localePath(alternate)} hreflang={alternate} aria-label={messages.nav.languageLabel}>
+    <a class="rounded-sm border border-border px-3 py-1.5 text-sm text-accent transition-colors hover:border-accent" href={localePath(alternate)} hreflang={alternate} aria-label={messages.nav.languageLabel}>
       {messages.nav.language}
     </a>
   </div>

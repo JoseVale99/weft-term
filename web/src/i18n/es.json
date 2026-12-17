@@ -16,7 +16,9 @@
     "languageLabel": "Switch to English"
   },
   "hero": {
-    "eyebrow": "Tu espacio de trabajo, en la terminal",
+    "eyebrow": "Código abierto · Rust",
+    "headline": "Tu terminal.",
+    "highlight": "Todo tu proyecto.",
     "tagline": "Abre una terminal, edita archivos y revisa tus cambios de Git en la misma ventana.",
     "download": "Descargar Weft",
     "github": "Ver en GitHub",

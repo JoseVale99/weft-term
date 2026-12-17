@@ -1,0 +1,21 @@
+---
+import { Picture } from 'astro:assets';
+interface Props {
+  image: ImageMetadata;
+  alt: string;
+  priority?: boolean;
+}
+const { image, alt, priority = false } = Astro.props;
+---
+<Picture
+  src={image}
+  formats={['avif', 'webp']}
+  fallbackFormat="png"
+  widths={[480, 768, 1080, ...(image.width > 1080 ? [image.width] : [])]}
+  sizes="(min-width: 1024px) 60rem, calc(100vw - 2rem)"
+  alt={alt}
+  loading={priority ? 'eager' : 'lazy'}
+  fetchpriority={priority ? 'high' : 'auto'}
+  quality={85}
+  class="block h-auto w-full rounded-xl"
+/>

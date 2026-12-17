@@ -1,4 +1,5 @@
 ---
+import SectionHeading from './SectionHeading.astro';
 import type { Locale } from '../config/site.ts';
 import { site } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
@@ -17,24 +18,21 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
 ---
 <section id="download" class="section">
   <div class="shell">
-    <div class="section-heading">
-      <p class="kicker">{messages.download.kicker}</p>
-      <h2 class="section-title">{messages.download.title}</h2>
-      <p class="section-copy">{messages.download.description}</p>
+    <SectionHeading {...messages.download}>
       {release.tag && (
-        <div class="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+        <div class="mt-5 flex justify-center flex-wrap items-center gap-x-5 gap-y-2 text-xs">
           <span class="text-violet">{messages.download.version.replace('{version}', release.tag.slice(1))}</span>
           <a class="text-blue underline decoration-border underline-offset-4 hover:decoration-blue" href={releaseNotesUrl(release.tag)} target="_blank" rel="noreferrer">{messages.download.notes}</a>
         </div>
       )}
-    </div>
+    </SectionHeading>
 
     <div data-downloads data-suggested-text={messages.download.suggested} data-copied-text={messages.download.copied} data-copy-error-text={messages.download.copyError}>
       <p class="sr-only" data-os-status aria-live="polite"></p>
       {release.tag ? (
         <div class="grid items-start gap-4 lg:grid-cols-3">
           {systems.map((os) => (
-            <section class="rounded-md border border-border bg-panel p-4" data-os-group={os} aria-labelledby={`download-${os}`}>
+            <section class="card p-4" data-os-group={os} aria-labelledby={`download-${os}`}>
               <div class="mb-4 flex min-h-7 flex-wrap items-center gap-2 px-1">
                 <h3 id={`download-${os}`} class="text-sm font-semibold">{messages.download.systems[os]}</h3>
                 <span class="rounded-sm border border-accent/40 px-2 py-1 text-[0.6rem] text-accent" data-suggested-badge hidden>{messages.download.suggestedBadge}</span>
@@ -46,7 +44,7 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
                   return (
                     <article class="rounded-sm border border-border bg-surface p-4" data-package>
                       <h4 class="font-sans text-sm font-semibold">{text.title}</h4>
-                      <p class="mt-1 min-h-8 text-[0.65rem] leading-5 text-muted">{text.description}</p>
+                      <p class="mt-1 min-h-8 text-xs leading-5 text-muted">{text.description}</p>
                       <a class="button button-primary mt-4 w-full" href={assetUrl(release.tag, pkg.file)}>
                         <Icon name="download" size="small" />{messages.download.downloadPackage} {pkg.format.toUpperCase()}
                       </a>
