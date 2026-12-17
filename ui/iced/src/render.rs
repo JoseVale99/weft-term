@@ -408,7 +408,9 @@ impl canvas::Program<Message> for Surface<'_> {
             }
             layers.push(frame.into_geometry());
         }
-        if (!self.active || self.blink)
+        let alpha = cursor_alpha(self.active, self.prefs.cursor == 2);
+        if alpha > 0.0
+            && self.blink
             && self.screen.selection.is_none()
             && grid.cursor_visible
             && self.screen.offset == 0
@@ -421,17 +423,23 @@ impl canvas::Program<Message> for Surface<'_> {
                 2 => (width, height),
                 _ => (width, 2.),
             };
-            frame.fill_rectangle(
-                Point::new(
-                    padding + c.x as f32 * width,
-                    padding + (c.y + 1) as f32 * height - h,
-                ),
-                Size::new(w, h),
-                Color {
-                    a: cursor_alpha(self.active, self.prefs.cursor == 2),
-                    ..p.accent
-                },
-            );
+            let cursor = Rectangle {
+                x: padding + c.x as f32 * width,
+                y: padding + (c.y + 1) as f32 * height - h,
+                width: w,
+                height: h,
+            };
+            // The PTY can still report the old grid size during a split.
+            if let Some(rect) = cursor.intersection(&Rectangle::with_size(bounds.size())) {
+                frame.fill_rectangle(
+                    rect.position(),
+                    rect.size(),
+                    Color {
+                        a: alpha,
+                        ..p.accent
+                    },
+                );
+            }
             layers.push(frame.into_geometry());
         }
         layers
@@ -553,13 +561,14 @@ mod tests {
 }
 
 fn cursor_alpha(active: bool, block: bool) -> f32 {
-    let opacity = if active { 0.8 } else { 0.35 };
+    let opacity = if active { 0.8 } else { 0.0 };
     if block { opacity * 0.48 } else { opacity }
 }
 
 #[test]
-fn inactive_cursor_is_dim_and_block_keeps_text_visible() {
-    assert_eq!(cursor_alpha(false, false), 0.35);
+fn inactive_cursor_is_hidden_and_block_keeps_text_visible() {
+    assert_eq!(cursor_alpha(false, false), 0.0);
+    assert_eq!(cursor_alpha(false, true), 0.0);
     assert_eq!(cursor_alpha(true, false), 0.8);
     assert!((cursor_alpha(true, true) - 0.384).abs() < 0.001);
 }
