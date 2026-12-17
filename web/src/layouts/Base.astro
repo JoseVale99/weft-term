@@ -1,0 +1,57 @@
+---
+import '../styles/theme.css';
+import { localePath, locales, openGraphLocales, site, type Locale } from '../config/site.ts';
+import type { Messages } from '../i18n/index.ts';
+
+interface Props {
+  locale: Locale;
+  messages: Messages;
+  title?: string;
+  description?: string;
+  noindex?: boolean;
+}
+
+const { locale, messages, title = messages.meta.title, description = messages.meta.description, noindex = false } = Astro.props;
+const base = Astro.site ?? new URL(site.url);
+const canonical = new URL(localePath(locale), base);
+const socialImage = new URL('/og.png', base);
+---
+<!doctype html>
+<html lang={locale}>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="generator" content={Astro.generator} />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="canonical" href={canonical} />
+    {locales.map((language) => <link rel="alternate" hreflang={language} href={new URL(localePath(language), base)} />)}
+    <link rel="alternate" hreflang="x-default" href={new URL('/', base)} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/weft.png" />
+    <link rel="preload" href="/fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Weft" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:locale" content={openGraphLocales[locale]} />
+    <meta property="og:image" content={socialImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Weft" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={socialImage} />
+    <meta name="twitter:image:alt" content="Weft" />
+  </head>
+  <body>
+    <a class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-accent focus:px-4 focus:py-3 focus:text-surface" href="#content">
+      {messages.skip}
+    </a>
+    <slot />
+  </body>
+</html>

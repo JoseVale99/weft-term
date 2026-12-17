@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { parseHTML } from 'linkedom';
+import releaseData from '../src/data/release.json' with { type: 'json' };
+
+const dist = new URL('../dist/', import.meta.url).pathname;
+const routes = [
+  { file: 'index.html', lang: 'es', path: '/' },
+  { file: 'en/index.html', lang: 'en', path: '/en/' },
+];
+
+for (const route of routes) {
+  test(`${route.path} has valid SEO, sections, links, images, and a small JS budget`, async () => {
+    const html = await readFile(join(dist, route.file), 'utf8');
+    const { document } = parseHTML(html);
+    assert.equal(document.documentElement.lang, route.lang);
+    assert.equal(document.querySelectorAll('h1').length, 1);
+    assert.equal(document.querySelector('link[rel="canonical"]')?.getAttribute('href'), `https://weft-term.pages.dev${route.path}`);
+    assert.equal(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href'), 'https://weft-term.pages.dev/');
+    assert.equal(document.querySelector('link[hreflang="es"]')?.getAttribute('href'), 'https://weft-term.pages.dev/');
+    assert.equal(document.querySelector('link[hreflang="en"]')?.getAttribute('href'), 'https://weft-term.pages.dev/en/');
+    assert.equal(document.querySelector('meta[property="og:image"]')?.getAttribute('content'), 'https://weft-term.pages.dev/og.png');
+    assert.doesNotMatch(document.documentElement.textContent ?? '', /[\u2013\u2014]/u);
+    for (const meta of document.querySelectorAll('meta[content]')) assert.doesNotMatch(meta.getAttribute('content') ?? '', /[\u2013\u2014]/u);
+
+    const ids = Array.from(document.querySelectorAll('[id]'), (element) => element.id);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const id of ['content', 'hero', 'features', 'screenshots', 'native', 'download', 'faq']) assert.ok(ids.includes(id), id);
+    for (const anchor of document.querySelectorAll('a[href*="#"]')) {
+      const href = anchor.getAttribute('href') ?? '';
+      const [path, fragment] = href.split('#');
+      if (!fragment || (path && path !== route.path)) continue;
+      assert.ok(document.getElementById(fragment), href);
+    }
+
+    assert.equal(document.querySelectorAll('[data-os-group]').length, 3);
+    assert.equal(document.querySelectorAll('[data-package]').length, releaseData.packages.length);
+    assert.equal(document.querySelectorAll('details').length, 4);
+    assert.equal(document.querySelector('[data-terminal-static]')?.hasAttribute('hidden'), false);
+    for (const pkg of releaseData.packages) {
+      const url = `https://github.com/JoseVale99/weft-term/releases/download/${releaseData.tag}/${pkg.file}`;
+      assert.ok(document.querySelector(`a[href="${url}"]`), url);
+      assert.ok(document.body.textContent?.includes(pkg.file), pkg.file);
+    }
+
+    for (const image of document.querySelectorAll('img')) {
+      assert.ok(image.getAttribute('alt'));
+      assert.ok(Number(image.getAttribute('width')) > 0);
+      assert.ok(Number(image.getAttribute('height')) > 0);
+    }
+    assert.ok(document.querySelectorAll('source[type="image/avif"]').length >= 3);
+    assert.ok(document.querySelectorAll('source[type="image/webp"]').length >= 3);
+
+    const scripts = [...new Set(Array.from(document.querySelectorAll('script[src]'), (script) => script.getAttribute('src') ?? ''))];
+    let bytes = 0;
+    for (const script of scripts) bytes += (await stat(join(dist, script))).size;
+    assert.ok(bytes < 50 * 1024, `${bytes} bytes of JavaScript`);
+  });
+}
+
+test('404, sitemap, robots, and cache headers are generated', async () => {
+  const notFound = await readFile(join(dist, '404.html'), 'utf8');
+  assert.match(notFound, /404/);
+  assert.match(notFound, /noindex/);
+  const sitemap = await readFile(join(dist, 'sitemap-0.xml'), 'utf8');
+  assert.match(sitemap, /https:\/\/weft-term.pages.dev\//);
+  assert.match(sitemap, /https:\/\/weft-term.pages.dev\/en\//);
+  assert.doesNotMatch(sitemap, /404/);
+  const robots = await readFile(join(dist, 'robots.txt'), 'utf8');
+  assert.match(robots, /sitemap-index.xml/);
+  const headers = await readFile(join(dist, '_headers'), 'utf8');
+  assert.match(headers, /max-age=31536000, immutable/);
+  assert.doesNotMatch(headers, /X-Robots-Tag: noindex/);
+});

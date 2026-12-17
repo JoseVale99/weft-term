@@ -1,0 +1,19 @@
+---
+import { defaultLocale, localePath, otherLocale } from '../config/site.ts';
+import { getDictionary } from '../i18n/index.ts';
+import Base from '../layouts/Base.astro';
+
+const messages = getDictionary(defaultLocale);
+const alternate = getDictionary(otherLocale(defaultLocale));
+---
+<Base locale={defaultLocale} {messages} title={`${messages.notFound.title} | Weft`} description={messages.notFound.description} noindex>
+  <main id="content" class="shell flex min-h-screen flex-col items-center justify-center py-16 text-center" tabindex="-1">
+    <p class="font-mono text-7xl font-semibold text-accent">404</p>
+    <h1 class="mt-6 text-3xl">{messages.notFound.title}</h1>
+    <p class="mt-4 text-sm text-muted">{messages.notFound.description}</p>
+    <div class="mt-8 flex flex-wrap justify-center gap-3">
+      <a class="button button-primary" href={localePath(defaultLocale)}>{messages.notFound.home}</a>
+      <a class="button button-secondary" href={localePath(otherLocale(defaultLocale))}>{alternate.notFound.home}</a>
+    </div>
+  </main>
+</Base>

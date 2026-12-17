@@ -1,0 +1,70 @@
+---
+import type { Messages } from '../i18n/index.ts';
+
+interface Props {
+  messages: Messages['terminal'];
+}
+
+const { messages } = Astro.props;
+---
+<figure class="overflow-hidden rounded-md border border-border bg-panel" data-terminal aria-label={messages.label}>
+  <div class="flex items-center gap-4 border-b border-border px-4 py-3 text-xs text-muted">
+    <span class="terminal-dots" aria-hidden="true"><span></span></span>
+    <span class="truncate">{messages.title}</span>
+    <span class="ml-auto hidden text-accent sm:inline">weft</span>
+  </div>
+  <div class="min-h-[22rem] p-4 text-left text-[0.68rem] leading-6 sm:p-6 sm:text-xs">
+    <div data-terminal-static aria-hidden="true">
+      {messages.steps.map((step) => (
+        <div class="mb-5 last:mb-0" data-demo-step>
+          <div class="flex gap-2">
+            <span class="text-accent">orbit &gt;</span>
+            <span class="break-all text-text" data-demo-command>{step.command}</span>
+            <span class="terminal-cursor ml-0.5 text-accent"></span>
+          </div>
+          <div data-demo-output>
+            <div class="mt-1 text-muted">
+              {step.output.map((line) => <div class="break-words">{line}</div>)}
+            </div>
+            <div class="mt-1 flex gap-3 text-[0.62rem] text-muted/70">
+              <span class="text-accent">{messages.exit}</span><span>{step.duration}</span>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+    <div data-terminal-live aria-hidden="true" hidden></div>
+  </div>
+  <figcaption class="sr-only">
+    {messages.note}
+    {messages.steps.map((step) => <span>{step.command}. {step.output.join('. ')}. {messages.exit}. {step.duration}. </span>)}
+  </figcaption>
+  <p class="border-t border-border px-4 py-2 text-[0.62rem] text-muted" aria-hidden="true">{messages.note}</p>
+</figure>
+
+<script>
+  import { animateTerminal } from '../scripts/terminal.ts';
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.querySelectorAll<HTMLElement>('[data-terminal]').forEach((root) => {
+    void animateTerminal(root, { reducedMotion });
+  });
+</script>
+
+<style>
+  .terminal-cursor::after {
+    content: "_";
+    animation: terminal-blink 700ms steps(1) 5;
+  }
+
+  [data-running='true'] .terminal-cursor {
+    display: none;
+  }
+
+  @keyframes terminal-blink {
+    50% { opacity: 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .terminal-cursor::after { animation: none; }
+  }
+</style>

@@ -1,0 +1,20 @@
+---
+export const iconNames = ['columns-2', 'rows-2', 'folder-open', 'bot', 'palette', 'square-terminal', 'download', 'clipboard', 'check', 'git-branch', 'keyboard'] as const;
+export type IconName = (typeof iconNames)[number];
+
+interface Props {
+  name: IconName;
+  size?: 'small' | 'medium';
+  label?: string;
+}
+
+const { name, size = 'medium', label } = Astro.props;
+if (!iconNames.includes(name)) throw new Error(`Unknown icon: ${name}`);
+---
+<span
+  class:list={['icon', size === 'small' && 'h-4 w-4']}
+  style={`--icon-url: url('/icons/${name}.svg')`}
+  aria-hidden={label ? undefined : 'true'}
+  aria-label={label}
+  role={label ? 'img' : undefined}
+></span>

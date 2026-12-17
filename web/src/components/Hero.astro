@@ -1,0 +1,53 @@
+---
+import { sectionHref, site, type Locale } from '../config/site.ts';
+import type { Messages } from '../i18n/index.ts';
+import Icon from './Icon.astro';
+import TerminalDemo from './TerminalDemo.astro';
+
+interface Props {
+  locale: Locale;
+  messages: Messages;
+}
+
+const { locale, messages } = Astro.props;
+---
+<section id="hero" class="relative isolate overflow-hidden py-16 sm:py-24">
+  <div class="hero-glow pointer-events-none absolute inset-x-0 top-0 -z-10 mx-auto h-[32rem] max-w-4xl" aria-hidden="true"></div>
+  <div class="shell flex flex-col items-center text-center">
+    <p class="mb-5 text-xs text-accent">{messages.hero.eyebrow}</p>
+    <h1 class="font-mono text-5xl font-semibold tracking-[-0.06em] sm:text-7xl">
+      <span class="text-accent">$</span> weft<span class="hero-cursor text-accent" aria-hidden="true">_</span>
+    </h1>
+    <p class="mt-6 max-w-2xl text-sm leading-7 text-muted sm:text-base sm:leading-8">{messages.hero.tagline}</p>
+    <div class="mt-8 flex flex-wrap justify-center gap-3">
+      <a class="button button-primary" href={sectionHref(locale, 'download')}>
+        <Icon name="download" size="small" />{messages.hero.download}
+      </a>
+      <a class="button button-secondary" href={site.repository} target="_blank" rel="noreferrer">{messages.hero.github}</a>
+    </div>
+    <ul class="mt-7 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[0.7rem] text-muted" aria-label="Linux, macOS, Windows, MIT">
+      {messages.hero.platforms.map((platform) => <li>{platform}</li>)}
+    </ul>
+    <div class="mt-12 w-full max-w-4xl text-left">
+      <TerminalDemo messages={messages.terminal} />
+    </div>
+  </div>
+</section>
+
+<style>
+  .hero-glow {
+    background: radial-gradient(ellipse, color-mix(in srgb, var(--color-accent) 8%, transparent), transparent 68%);
+  }
+
+  .hero-cursor {
+    animation: cursor-blink 700ms steps(1) 5;
+  }
+
+  @keyframes cursor-blink {
+    50% { opacity: 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hero-cursor { animation: none; }
+  }
+</style>

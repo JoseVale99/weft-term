@@ -1,0 +1,25 @@
+---
+import { site, type Locale } from '../config/site.ts';
+import type { Messages } from '../i18n/index.ts';
+
+interface Props {
+  locale: Locale;
+  messages: Messages;
+}
+
+const { messages } = Astro.props;
+const links = [
+  { label: messages.footer.github, href: site.repository },
+  { label: messages.footer.releases, href: site.releases },
+  { label: messages.footer.docs, href: site.docs },
+  { label: messages.footer.guide, href: site.userGuide },
+];
+---
+<footer class="border-t border-border py-8">
+  <div class="shell flex flex-col gap-5 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
+    <p><span class="mr-2 text-accent" aria-hidden="true">&gt;_</span>© Weft · <a class="hover:text-text" href={site.license} target="_blank" rel="noreferrer">MIT</a></p>
+    <nav class="flex flex-wrap gap-x-5 gap-y-3" aria-label={messages.footer.docs}>
+      {links.map((link) => <a class="hover:text-text" href={link.href} target="_blank" rel="noreferrer">{link.label}</a>)}
+    </nav>
+  </div>
+</footer>

@@ -1,0 +1,8 @@
+---
+import { defaultLocale } from '../config/site.ts';
+import { getDictionary } from '../i18n/index.ts';
+import Landing from '../layouts/Landing.astro';
+
+const locale = defaultLocale;
+---
+<Landing {locale} messages={getDictionary(locale)} />

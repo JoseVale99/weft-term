@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseHTML } from 'linkedom';
+import { detectOperatingSystem, setupDownloads } from '../src/scripts/download.ts';
+import { animateTerminal } from '../src/scripts/terminal.ts';
+
+function must<T extends Element = HTMLElement>(root: ParentNode, selector: string): T {
+  const result = root.querySelector(selector);
+  assert.ok(result);
+  return result as T;
+}
+
+function terminal(document: Document): HTMLElement {
+  document.body.innerHTML = `
+    <div data-terminal>
+      <div data-terminal-static>
+        <div data-demo-step><span data-demo-command>weft</span><div data-demo-output>Ready</div></div>
+        <div data-demo-step><span data-demo-command>cargo test</span><div data-demo-output>ok</div></div>
+      </div>
+      <div data-terminal-live hidden></div>
+    </div>`;
+  return document.querySelector('[data-terminal]') as unknown as HTMLElement;
+}
+
+test('terminal types once under five seconds and restores the full static example', async () => {
+  const { document } = parseHTML('<html><body></body></html>');
+  const root = terminal(document);
+  let elapsed = 0;
+  await animateTerminal(root, { wait: async (milliseconds) => { elapsed += milliseconds; } });
+  assert.ok(elapsed > 0);
+  assert.ok(elapsed < 5000);
+  assert.equal(must(root, '[data-terminal-static]').hidden, false);
+  assert.equal(must(root, '[data-terminal-live]').hidden, true);
+  assert.equal(root.dataset.running, undefined);
+});
+
+test('reduced motion leaves the terminal static', async () => {
+  const { document } = parseHTML('<html><body></body></html>');
+  const root = terminal(document);
+  let waited = false;
+  await animateTerminal(root, { reducedMotion: true, wait: async () => { waited = true; } });
+  assert.equal(waited, false);
+  assert.equal(must(root, '[data-terminal-static]').hidden, false);
+});
+
+test('two terminal instances do not share state', async () => {
+  const { document } = parseHTML('<html><body></body></html>');
+  const first = terminal(document);
+  first.id = 'first';
+  const second = first.cloneNode(true) as HTMLElement;
+  second.id = 'second';
+  document.body.append(second);
+  const animation = animateTerminal(first, { wait: async () => { await Promise.resolve(); } });
+  assert.equal(must(first, '[data-terminal-static]').hidden, true);
+  assert.equal(must(second, '[data-terminal-static]').hidden, false);
+  await Promise.all([animation, animateTerminal(second, { reducedMotion: true })]);
+  assert.equal(must(first, '[data-terminal-static]').hidden, false);
+  assert.equal(must(second, '[data-terminal-static]').hidden, false);
+});
+
+function downloads() {
+  const { document, window } = parseHTML(`
+    <html><body><div data-downloads data-suggested-text="Suggested {os}" data-copied-text="Copied" data-copy-error-text="Failed">
+      <p data-os-status></p>
+      <section data-os-group="linux"><h3>Linux</h3><span data-suggested-badge hidden></span></section>
+      <section data-os-group="macos"><h3>macOS</h3><span data-suggested-badge hidden></span></section>
+      <article data-package><button data-copy="first command"></button><p data-copy-status></p></article>
+      <article data-package><button data-copy="second command"></button><p data-copy-status></p></article>
+    </div></body></html>`);
+  return { document, window, root: document.querySelector('[data-downloads]') as unknown as HTMLElement };
+}
+
+test('OS detection suggests only a desktop system', () => {
+  assert.equal(detectOperatingSystem('X11; Linux x86_64'), 'linux');
+  assert.equal(detectOperatingSystem('Windows NT 10.0; Win64; x64'), 'windows');
+  assert.equal(detectOperatingSystem('Macintosh; Intel Mac OS X 10_15_7'), 'macos');
+  assert.equal(detectOperatingSystem('Linux; Android 15; Mobile'), null);
+  assert.equal(detectOperatingSystem('iPhone; CPU iPhone OS 18_0 like Mac OS X'), null);
+});
+
+test('OS suggestion is local to the matching group', () => {
+  const { root } = downloads();
+  setupDownloads(root, { userAgent: 'X11; Linux x86_64', clipboard: { writeText: async () => {} } });
+  assert.equal(must(root, '[data-os-group="linux"]').dataset.suggested, 'true');
+  assert.equal(must(root, '[data-os-group="macos"]').dataset.suggested, undefined);
+  assert.equal(must(root, '[data-os-group="linux"] [data-suggested-badge]').hidden, false);
+  assert.equal(must(root, '[data-os-status]').textContent, 'Suggested Linux');
+});
+
+test('copy success and failure stay in their own package', async () => {
+  const { root, window } = downloads();
+  const written: string[] = [];
+  setupDownloads(root, {
+    userAgent: 'Android Mobile',
+    clipboard: { writeText: async (text) => { written.push(text); if (text === 'second command') throw new Error('Denied'); } },
+  });
+  const buttons = root.querySelectorAll('button');
+  buttons[0].dispatchEvent(new window.Event('click'));
+  await Promise.resolve();
+  await Promise.resolve();
+  const statuses = root.querySelectorAll<HTMLElement>('[data-copy-status]');
+  assert.deepEqual(written, ['first command']);
+  assert.equal(statuses[0].textContent, 'Copied');
+  assert.equal(statuses[1].textContent, '');
+
+  buttons[1].dispatchEvent(new window.Event('click'));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(statuses[0].textContent, 'Copied');
+  assert.equal(statuses[1].textContent, 'Failed');
+  assert.equal(statuses[1].dataset.state, 'error');
+});

@@ -1,0 +1,210 @@
+{
+  "meta": {
+    "title": "Weft | Terminal, editor y Git en una sola ventana",
+    "description": "Weft es una terminal nativa en Rust con paneles, bloques de comandos, editor, Git local y un asistente de IA opcional."
+  },
+  "skip": "Saltar al contenido",
+  "nav": {
+    "label": "Navegación principal",
+    "features": "Funciones",
+    "screenshots": "Capturas",
+    "native": "Tecnología",
+    "download": "Descargar",
+    "faq": "Preguntas",
+    "github": "GitHub",
+    "language": "EN",
+    "languageLabel": "Switch to English"
+  },
+  "hero": {
+    "eyebrow": "Tu espacio de trabajo, en la terminal",
+    "tagline": "Abre una terminal, edita archivos y revisa tus cambios de Git en la misma ventana.",
+    "download": "Descargar Weft",
+    "github": "Ver en GitHub",
+    "platforms": ["Linux", "macOS", "Windows", "MIT"]
+  },
+  "terminal": {
+    "title": "orbit · zsh",
+    "label": "Demostración ilustrativa de bloques de comandos en Weft",
+    "note": "Salida ilustrativa. No se ejecuta ningún comando.",
+    "exit": "exit 0",
+    "steps": [
+      {
+        "command": "weft",
+        "output": ["Terminal, editor y Git en una sola ventana."],
+        "duration": "18 ms"
+      },
+      {
+        "command": "git status --short",
+        "output": ["M src/main.ts", "?? notes.md"],
+        "duration": "24 ms"
+      },
+      {
+        "command": "cargo test",
+        "output": ["test result: ok. 24 passed; 0 failed"],
+        "duration": "0.42 s"
+      }
+    ]
+  },
+  "features": {
+    "kicker": "$ features",
+    "title": "Todo lo necesario, sin cambiar de ventana",
+    "description": "Herramientas integradas para trabajar con el shell y el código sin perder el contexto.",
+    "items": [
+      {
+        "icon": "columns-2",
+        "title": "Terminal multipanel",
+        "description": "Divide paneles y organiza pestañas para mantener cada tarea a la vista."
+      },
+      {
+        "icon": "rows-2",
+        "title": "Bloques de comandos",
+        "description": "Consulta comandos, salidas, códigos de salida y duración en un historial estructurado."
+      },
+      {
+        "icon": "folder-open",
+        "title": "Workspace integrado",
+        "description": "Explora archivos, edita código y revisa el estado de Git local en el mismo espacio."
+      },
+      {
+        "icon": "bot",
+        "title": "Asistente de IA",
+        "description": "Conecta un proveedor compatible con OpenAI y aprueba cada comando antes de ejecutarlo."
+      },
+      {
+        "icon": "palette",
+        "title": "A tu manera",
+        "description": "Elige entre 79 temas y ajusta fuentes, cursor y atajos de teclado."
+      },
+      {
+        "icon": "square-terminal",
+        "title": "Nativo de verdad",
+        "description": "Iced y WGPU dibujan la interfaz directamente, sin WebView ni Electron."
+      }
+    ]
+  },
+  "screenshots": {
+    "kicker": "$ screenshots",
+    "title": "Weft, tal como lo verás",
+    "description": "Terminal, proyecto y apariencia comparten una interfaz sobria y configurable.",
+    "open": "Ver captura completa",
+    "items": [
+      {
+        "title": "Terminal",
+        "caption": "Bloques de comandos con salida clara y estado visible.",
+        "alt": "Fastfetch muestra Fedora y la paleta de colores en Weft."
+      },
+      {
+        "title": "Proyecto",
+        "caption": "Archivos y pruebas del proyecto sin abandonar la terminal.",
+        "alt": "Árbol de archivos de Orbit y dos pruebas de Python superadas en Weft."
+      },
+      {
+        "title": "Apariencia",
+        "caption": "Vista previa inmediata de tipografía, tamaño y cursor.",
+        "alt": "Ajustes de tipografía y cursor con vista previa de la terminal."
+      }
+    ]
+  },
+  "native": {
+    "kicker": "$ native",
+    "title": "Sin Electron. Puro Rust.",
+    "description": "El escritorio nativo de Weft usa Iced para la interfaz y WGPU para el renderizado. La terminal, el editor y las herramientas de Git comparten el mismo proceso de aplicación, sin cargar una WebView.",
+    "items": [
+      {
+        "title": "Iced",
+        "description": "Una interfaz nativa escrita en Rust, con estado y comportamiento tipados."
+      },
+      {
+        "title": "WGPU",
+        "description": "Renderizado acelerado por GPU mediante la API gráfica multiplataforma de Rust."
+      },
+      {
+        "title": "Sin cifras inventadas",
+        "description": "Las mediciones públicas deben indicar versión, equipo y una prueba reproducible."
+      }
+    ]
+  },
+  "download": {
+    "kicker": "$ download",
+    "title": "Descarga Weft",
+    "description": "Elige tu sistema y paquete. La sugerencia automática solo identifica el sistema, nunca la arquitectura ni la distribución.",
+    "version": "Versión estable {version}",
+    "notes": "Notas de la versión",
+    "allReleases": "Ver versiones en GitHub",
+    "systems": {
+      "linux": "Linux",
+      "windows": "Windows",
+      "macos": "macOS"
+    },
+    "suggested": "Sugerencia para este dispositivo: {os}. Confirma el paquete antes de descargar.",
+    "suggestedBadge": "Sistema sugerido",
+    "downloadPackage": "Descargar",
+    "copy": "Copiar comando",
+    "copied": "Comando copiado.",
+    "copyError": "No se pudo copiar. Selecciona el comando manualmente.",
+    "packages": {
+      "linux-rpm": {
+        "title": "RPM",
+        "description": "Fedora y otras distribuciones RPM · x86-64"
+      },
+      "linux-deb": {
+        "title": "DEB",
+        "description": "Debian y Ubuntu · amd64"
+      },
+      "linux-appimage": {
+        "title": "AppImage",
+        "description": "Linux portátil · x86-64"
+      },
+      "windows-exe": {
+        "title": "Instalador EXE",
+        "description": "Instalación para el usuario actual · x64"
+      },
+      "macos-arm64": {
+        "title": "DMG para Apple silicon",
+        "description": "Mac con procesador Apple · arm64"
+      },
+      "macos-x86_64": {
+        "title": "DMG para Intel",
+        "description": "Mac con procesador Intel · x86-64"
+      }
+    },
+    "verifyTitle": "Comprueba la descarga",
+    "verifyText": "Descarga SHA256SUMS junto al paquete y ejecuta este comando en el mismo directorio.",
+    "checksums": "Descargar SHA256SUMS",
+    "requirements": "En Windows, el instalador no está firmado. En macOS, la aplicación tiene firma ad hoc y no está notarizada, por lo que el sistema puede mostrar una advertencia. Guarda tu trabajo antes de actualizar. Los procesos del shell no sobreviven al reinicio."
+  },
+  "faq": {
+    "kicker": "$ faq",
+    "title": "Preguntas frecuentes",
+    "items": [
+      {
+        "question": "¿Weft es gratuito?",
+        "answer": "Sí. Weft es software de código abierto publicado bajo la licencia MIT. Puedes usarlo, modificarlo y distribuirlo según los términos de esa licencia."
+      },
+      {
+        "question": "¿Funciona en Linux, Windows y macOS?",
+        "answer": "Sí. Hay paquetes para los tres sistemas. Revisa la arquitectura y los avisos de firma de cada paquete antes de instalarlo."
+      },
+      {
+        "question": "¿Dónde se guarda la configuración?",
+        "answer": "Weft usa config.toml en su directorio de configuración. La guía de usuario explica la ubicación en cada sistema y todas las opciones disponibles."
+      },
+      {
+        "question": "¿Cómo funciona el asistente de IA?",
+        "answer": "Puedes configurar un proveedor compatible con OpenAI y usar tu propia API key. La IA es opcional y los comandos propuestos requieren tu aprobación antes de ejecutarse."
+      }
+    ]
+  },
+  "footer": {
+    "docs": "Documentación",
+    "guide": "Guía de usuario",
+    "github": "GitHub",
+    "releases": "Versiones"
+  },
+  "notFound": {
+    "title": "Página no encontrada",
+    "description": "La dirección que has abierto no existe.",
+    "home": "Ir al inicio en español",
+    "other": "Go to the English home page"
+  }
+}
