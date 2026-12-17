@@ -1,4 +1,4 @@
-# Weft nativo 0.2.1
+# Weft nativo 0.2.2
 
 Aplicación en Rust, Iced y WGPU con el motor de terminal de Weft.
 Es el único escritorio de esta rama. Se puede ejecutar junto a la versión 0.1.5
@@ -6,6 +6,10 @@ con un perfil independiente. La importación opcional lee una copia de la base
 de datos de la versión anterior.
 
 ## Novedades de esta versión
+
+La versión 0.2.2 reduce la latencia de escritura y conserva el orden de las teclas al combinar texto, navegación y atajos.
+
+## Funciones del escritorio
 
 - Restauración de hasta 64 pestañas. Solo se inician los procesos de las pestañas que visitas.
 - Explorador con editor, borradores y confirmación antes de descartar cambios.
