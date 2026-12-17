@@ -1,11 +1,7 @@
 //! Event-driven Git context for the visible pane. No idle timer or per-tab workers.
 use crate::{App, Message};
 use iced::{Task, widget::pane_grid::Pane};
-use std::{
-    io::Read,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{io::Read, path::Path, process::Stdio};
 
 #[derive(Clone, Debug)]
 pub struct Status {
@@ -40,7 +36,7 @@ fn read(directory: &Path) -> Option<Status> {
     if !directory.is_absolute() || !directory.ancestors().any(|p| p.join(".git").exists()) {
         return None;
     }
-    let mut child = Command::new("git")
+    let mut child = crate::platform::git_command()
         .current_dir(directory)
         .args([
             "--no-optional-locks",

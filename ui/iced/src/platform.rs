@@ -1,4 +1,4 @@
-//! Linux renderer selection. Keep explicit WGPU settings and X11 untouched.
+//! Desktop process and renderer settings.
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{env, os::unix::process::CommandExt, process::Command};
@@ -58,4 +58,18 @@ pub fn run(start: fn() -> iced::Result) -> iced::Result {
     return linux::run(start);
     #[cfg(not(target_os = "linux"))]
     start()
+}
+
+pub(crate) fn git_command() -> std::process::Command {
+    let command = std::process::Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = command;
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    }
+    #[cfg(not(windows))]
+    command
 }

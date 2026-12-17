@@ -109,7 +109,7 @@ fn directories(cwd: &Path, shell: &str) -> Result<Vec<Choice>, String> {
 }
 
 fn branches(cwd: &Path, shell: &str) -> Vec<Choice> {
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::platform::git_command()
         .args(["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"])
         .current_dir(cwd)
         .output()
