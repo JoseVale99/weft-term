@@ -1,4 +1,4 @@
-export function setupGallery(root: HTMLElement) {
+export function setupGallery(root: HTMLElement, activePanel?: string) {
   const controls = root.querySelector<HTMLElement>('[data-controls]');
   if (!controls) return;
   const buttons = controls.querySelectorAll('button');
@@ -13,6 +13,7 @@ export function setupGallery(root: HTMLElement) {
   }
 
   buttons.forEach((button, index) => button.addEventListener('click', () => select(index)));
-  select(0);
+  const index = Array.from(panels).findIndex(panel => panel.id === activePanel);
+  select(Math.max(0, index));
   controls.hidden = false;
 }

@@ -156,3 +156,27 @@ test('unsupported systems keep all desktop downloads available', () => {
     assert.equal(must(root, '[data-os-picker]').hidden, false);
   }
 });
+
+test('switching language restores the selected OS, screenshot and expanded content', async () => {
+  const { captureView, restoreView } = await import('../src/scripts/locale.ts');
+  function page() {
+    const { document } = downloads();
+    document.body.insertAdjacentHTML('beforeend', `
+      <div data-gallery><div data-controls><button></button><button></button></div>
+      <figure id="terminal"></figure><figure id="project"></figure></div><details></details>`);
+    return document;
+  }
+  const source = page();
+  restoreView(source);
+  must<HTMLOptionElement>(source, 'option[value="macos"]').selected = true;
+  must(source, '[data-controls] button:last-child').click();
+  must<HTMLDetailsElement>(source, 'details').open = true;
+  const translated = page();
+  restoreView(translated, captureView(source));
+  assert.equal(must<HTMLSelectElement>(translated, 'select').value, 'macos');
+  assert.equal(must(translated, '[data-os-group="linux"]').hidden, true);
+  assert.equal(must(translated, '#project').hidden, false);
+  assert.equal(must<HTMLDetailsElement>(translated, 'details').open, true);
+  must(translated, '[data-controls] button').click();
+  assert.equal(must(translated, '#project').hidden, true);
+});

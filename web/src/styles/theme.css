@@ -242,6 +242,7 @@
 
   @media (prefers-reduced-motion: no-preference) {
     .enter { animation: arrive 700ms cubic-bezier(.2,.7,.2,1) both; }
+    [data-translated] #hero .enter, [data-translated] #hero .threads { animation: none; }
     .card:hover { translate: 0 -5px; }
     .button { transition: background-color 180ms, border-color 180ms, translate 180ms, box-shadow 180ms; }
     .button:hover { translate: 0 -2px; }
