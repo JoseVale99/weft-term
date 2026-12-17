@@ -1,6 +1,6 @@
 [package]
 name = "weft-iced"
-version = "0.2.0-alpha.4"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
@@ -22,3 +22,6 @@ weft-agent = { version = "0.1.4", path = "../../crates/weft-agent" }
 weft-config = { version = "0.1.4", path = "../../crates/weft-config" }
 weft-store = { version = "0.1.4", path = "../../crates/weft-store" }
 weft-term = { version = "0.1.0", path = "../../crates/weft-term" }
+
+[patch.crates-io]
+cosmic-text = { path = "vendor/cosmic-text" }

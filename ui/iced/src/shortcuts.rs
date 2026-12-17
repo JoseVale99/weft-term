@@ -196,6 +196,13 @@ impl App {
         {
             return None;
         }
+        if group == "Ctrl Shift"
+            && code == iced::keyboard::key::Code::Space
+            && self.terminal_input_enabled()
+            && !self.tab().current().term.grid.alt_active()
+        {
+            return Some(Message::Open(Panel::Prompt(crate::prompt::Kind::Command)));
+        }
         let key = format!("{code:?}");
         let b = BINDINGS
             .iter()

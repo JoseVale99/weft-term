@@ -27,12 +27,12 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb1 libxi6 libxrandr2 libxcursor1 libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers xvfb xauth
+          sudo apt-get install -y rpm cpio squashfs-tools fonts-firacode libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb1 libxi6 libxrandr2 libxcursor1 libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers xvfb xauth
       - name: Validate and build native Linux desktop
         working-directory: ui/iced
         run: |
           cargo fmt --check
-          rustfmt --edition 2024 --check ../shared/agent.rs ../shared/browse.rs ../shared/shell.rs
+          rustfmt --edition 2024 --check support/agent.rs support/browse.rs support/shell.rs
           cargo clippy --release --locked --all-targets -- -D warnings
           cargo test --release --locked
           cargo build --release --locked
@@ -46,8 +46,25 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           tar -xzf target/Weft-Native-*.tar.gz -C "$RUNNER_TEMP"
           xvfb-run -a python3 measure.py "$RUNNER_TEMP"/Weft-Native-*/weft-iced
+      - name: Build and launch Linux packages
+        if: "!contains(github.ref, 'native-') || startsWith(github.ref, 'refs/heads/')"
+        run: |
+          bash scripts/package-linux.sh
+          cd ui/iced/target
+          export XDG_RUNTIME_DIR="$(mktemp -d)" APPIMAGE_EXTRACT_AND_RUN=1
+          extracted=$(mktemp -d "$RUNNER_TEMP/weft-packages.XXXXXXXX")
+          dpkg-deb -x ./*.deb "$extracted/deb"
+          mkdir "$extracted/rpm"
+          rpm2cpio ./*.rpm | (cd "$extracted/rpm" && cpio -id)
+          for app in "$extracted"/{deb,rpm}/usr/bin/weft-iced ./*.AppImage; do
+            xvfb-run -a python3 ../../../scripts/smoke-native.py "$app"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: weft-native-linux
-          path: ui/iced/target/Weft-Native-*.tar.gz
+          path: |
+            ui/iced/target/Weft-Native-*.tar.gz
+            ui/iced/target/*.rpm
+            ui/iced/target/*.deb
+            ui/iced/target/*.AppImage
           if-no-files-found: error

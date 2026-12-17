@@ -1,9 +1,9 @@
-//! Read-only choices for the terminal prompt. The UI executes the chosen
-//! command at once, so every choice carries a complete, quoted command.
+//! Prompt actions execute quoted commands. Command suggestions only insert text.
 
 use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
+    Command,
     Directory,
     Branch,
     Node,
@@ -15,11 +15,55 @@ pub struct Choice {
 }
 pub fn choices(kind: Kind, cwd: &Path, shell: &str) -> Result<Vec<Choice>, String> {
     match kind {
+        Kind::Command => Ok(commands(std::iter::empty())),
         Kind::Directory => directories(cwd, shell),
         Kind::Branch => Ok(branches(cwd, shell)),
         Kind::Node => Ok(node_versions(shell)),
     }
 }
+// Only use executable names from this pane. Never surface arguments, tokens
+// or control sequences from the shell transcript.
+pub fn commands<'a>(history: impl Iterator<Item = &'a str>) -> Vec<Choice> {
+    let mut names = Vec::new();
+    for name in history
+        .take(100)
+        .filter_map(|line| line.split_whitespace().next())
+        .chain([
+            "git status",
+            "git diff",
+            "git log",
+            "git switch",
+            "cargo build",
+            "cargo test",
+            "cargo run",
+            "npm run dev",
+            "npm test",
+            "php artisan serve",
+            "docker compose ps",
+            "ls",
+            "pwd",
+            "cd",
+            "vim",
+            "htop",
+            "opencode",
+        ])
+    {
+        if name.len() <= 64
+            && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b))
+            && !names.iter().any(|c: &Choice| c.label == name)
+        {
+            names.push(Choice {
+                label: name.into(),
+                command: name.into(),
+            });
+        }
+    }
+    names
+}
+
 fn quote(value: &str, shell: &str) -> Option<String> {
     if value.chars().any(char::is_control) {
         return None;

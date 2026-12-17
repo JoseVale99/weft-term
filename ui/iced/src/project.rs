@@ -7,7 +7,7 @@ use std::{
 
 use serde::Serialize;
 use std::{fs, path::Component};
-include!("../../shared/browse.rs");
+include!("../support/browse.rs");
 pub fn search(root: &Path, query: &str) -> Result<(Vec<PathBuf>, bool), String> {
     if !root.is_absolute() || root.canonicalize().ok().as_deref() != Some(root) {
         return Err("Ruta no válida".into());
@@ -22,6 +22,11 @@ pub fn search(root: &Path, query: &str) -> Result<(Vec<PathBuf>, bool), String> 
         listing.limited,
     ))
 }
+const MAX_BYTES: usize = 2 * 1024 * 1024;
+fn editable(text: &str) -> bool {
+    text.len() <= MAX_BYTES && !text.contains('\0') && text.lines().all(|line| line.len() <= 65536)
+}
+
 pub const ROW: f32 = 24.;
 pub const NUMBERED_ROWS: usize = 2048;
 pub struct Document {
@@ -43,10 +48,12 @@ fn read(root: &Path, path: &Path) -> io::Result<String> {
     }
     let mut text = String::new();
     std::fs::File::open(path)?
-        .take(65537)
+        .take(MAX_BYTES as u64 + 1)
         .read_to_string(&mut text)?;
-    if text.len() > 65536 || text.contains('\0') {
-        return Err(io::Error::other("Solo texto UTF-8 de hasta 64 KiB"));
+    if !editable(&text) {
+        return Err(io::Error::other(
+            "Solo texto UTF-8 de hasta 2 MiB y 64 KiB por línea",
+        ));
     }
     Ok(text)
 }
@@ -142,7 +149,9 @@ impl Document {
         self.content.perform(action);
         if changed {
             let value = self.content.text();
-            self.longest = Self::columns(&value);
+            if self.content.line_count() <= NUMBERED_ROWS {
+                self.longest = Self::columns(&value);
+            }
             self.dirty = value != self.original
         }
     }
@@ -151,7 +160,7 @@ impl Document {
             return Ok(());
         }
         let text = self.content.text();
-        if text.len() > 65536 || text.contains('\0') {
+        if !editable(&text) {
             return Err(io::Error::other("El texto supera los límites del editor"));
         }
         let parent = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
@@ -250,6 +259,28 @@ mod tests {
         assert!(doc.save(&root).is_err());
         assert!(doc.dirty);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
+    }
+    #[test]
+    fn large_file_selection_edit_scroll_and_save() {
+        use text_editor::{Action, Edit, Motion};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("large.rs");
+        let original = "let number = 123;\n".repeat(12000);
+        std::fs::write(&path, &original).unwrap();
+        let mut doc = Document::open(&root, path.clone()).unwrap();
+        doc.edit(Action::Move(Motion::DocumentEnd));
+        assert!(doc.follow_cursor(400.) > 0.);
+        doc.edit(Action::Select(Motion::Left));
+        assert!(doc.content.selection().is_some());
+        assert!(!doc.dirty);
+        doc.edit(Action::Edit(Edit::Insert('!')));
+        doc.save(&root).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("{}!", original.trim_end())
+        );
+        assert!(!editable(&"a\n".repeat(MAX_BYTES / 2 + 1)));
     }
     #[test]
     fn refuses_truncation_binary_and_outside_paths() {

@@ -38,13 +38,13 @@ impl ShellIntegration {
                 let prompt = include_str!("shell/prompt.sh");
                 let bash = format!(
                     "if [ -r \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n{prompt}\n{}\n{}\n{listing}",
-                    include_str!("../../shell/weft.bash"),
+                    include_str!("../../../shell/weft.bash"),
                     include_str!("shell/prompt.bash")
                 );
                 let zsh = format!(
                     "{}\n{prompt}\n{}\n{}\n{listing}",
                     include_str!("shell/zshrc"),
-                    include_str!("../../shell/weft.zsh"),
+                    include_str!("../../../shell/weft.zsh"),
                     include_str!("shell/prompt.zsh")
                 );
                 std::fs::write(directory.join("bashrc"), bash)
@@ -121,7 +121,7 @@ impl ShellIntegration {
                     concat!(
                         include_str!("shell/prompt.fish"),
                         "\n",
-                        include_str!("../../shell/weft.fish"),
+                        include_str!("../../../shell/weft.fish"),
                         "\n",
                         "if test \"$WEFT_LISTING_ICONS\" = 1\n",
                         include_str!("shell/listing.fish"),

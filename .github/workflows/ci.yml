@@ -65,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-26-intel]
+        os: [windows-latest, macos-26-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -83,6 +83,27 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --release
+      - name: Build and test the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $compiler)) { choco install nsis -y --no-progress }
+          $version = ((Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value)
+          & $compiler "/DVERSION=$version" ../../scripts/windows.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $setup = (Get-Item target/*-setup.exe).FullName
+          $installed = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($installed.ExitCode) { exit $installed.ExitCode }
+          python ../../scripts/smoke-native.py "$env:LOCALAPPDATA\Programs\Weft Native\weft-iced.exe"
+      - name: Build and test the macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          bash ../../scripts/package-macos.sh
+          mount="$RUNNER_TEMP/weft-volume"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" target/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          python3 ../../scripts/smoke-native.py "$mount/Weft.app/Contents/MacOS/weft-iced"
       - uses: actions/upload-artifact@v4
         with:
           name: weft-native-${{ matrix.os }}
@@ -90,7 +111,10 @@ jobs:
           path: |
             ui/iced/target/release/weft-iced
             ui/iced/target/release/weft-iced.exe
+            ui/iced/target/*-setup.exe
+            ui/iced/target/*.dmg
+            ui/iced/vendor/cosmic-text/LICENSE-*
             ui/iced/README.md
             ui/iced/icons/LICENSE
-            ui/public/heritage-themes-license.txt
+            ui/iced/support/heritage-themes-license.txt
             LICENSE

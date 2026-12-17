@@ -319,7 +319,7 @@ pub fn save_custom(path: &Path, themes: &[Palette]) -> io::Result<()> {
 }
 
 fn builtins() -> Vec<Palette> {
-    serde_json::from_str::<Vec<Custom>>(include_str!("../../shared/themes.json"))
+    serde_json::from_str::<Vec<Custom>>(include_str!("../support/themes.json"))
         .expect("shared theme catalog")
         .into_iter()
         .map(|v| v.palette().expect("shared palette"))
@@ -782,7 +782,7 @@ mod tests {
 }
 
 #[test]
-fn fresh_desktop_matches_svelte_layout() {
+fn fresh_desktop_uses_default_layout() {
     let prefs = Preferences::default();
     assert!(!prefs.desktop.vertical_tabs && !prefs.sidebar);
     assert_eq!(

@@ -1,7 +1,7 @@
 name: Release
 on:
   push:
-    tags: ['native-*']
+    tags: ['native-*', 'v*']
 permissions:
   contents: read
 jobs:
@@ -18,7 +18,22 @@ jobs:
         with:
           pattern: weft-native-*
           path: packages
+      - name: Collect stable installers
+        if: startsWith(github.ref_name, 'v')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' ui/iced/Cargo.toml | head -1)
+          test "$GITHUB_REF_NAME" = "v$version"
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+          bash scripts/collect-release.sh
+      - name: Publish stable release
+        if: startsWith(github.ref_name, 'v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest \
+            --title "Weft $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
       - name: Prepare native archives
+        if: startsWith(github.ref_name, 'native-')
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' ui/iced/Cargo.toml | head -1)
           test "$GITHUB_REF_NAME" = "native-$version"
@@ -28,7 +43,8 @@ jobs:
             src="packages/weft-native-$os"
             name="Weft-Native-$version-${os%%-*}-x86_64"
             mkdir "$name"
-            cp "$src/LICENSE" "$src/ui/iced/README.md" "$src/ui/public/heritage-themes-license.txt" "$name/"
+            cp "$src/LICENSE" "$src/ui/iced/README.md" "$src/ui/iced/support/heritage-themes-license.txt" "$name/"
+            cp "$src"/ui/iced/vendor/cosmic-text/LICENSE-* "$name/"
             cp "$src/ui/iced/icons/LICENSE" "$name/lucide.txt"
             if [[ $os == windows-* ]]; then
               cp "$src/ui/iced/target/release/weft-iced.exe" "$name/"
@@ -41,6 +57,7 @@ jobs:
           cd dist
           sha256sum Weft-* > SHA256SUMS
       - name: Publish tested prerelease
+        if: startsWith(github.ref_name, 'native-')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

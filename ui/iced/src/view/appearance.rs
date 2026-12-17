@@ -130,6 +130,7 @@ impl App {
         let span = |value: &str, color| {
             label(value, color, prefs.font.into())
                 .font(font)
+                .shaping(crate::typography::TERMINAL_SHAPING)
                 .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
                     height,
                 )))
@@ -179,22 +180,19 @@ impl App {
         };
         sample = sample.push(row![span(marker, p.accent), span(cmd, p.fg)].spacing(advance));
         if self.section == 2 {
-            let folder = if d.listing_icons {
-                row![
-                    glyph(icon!("folder"), p.ansi[4], 14),
-                    span("src", p.ansi[4])
-                ]
-                .spacing(5)
+            let (folder, file) = if d.listing_icons {
+                ("📁 src/", "📄 Cargo.toml")
             } else {
-                row![span("src", p.ansi[4])]
+                ("src", "Cargo.toml")
             };
             sample = sample.push(
-                row![folder.align_y(Center), span("Cargo.toml", p.fg)]
+                row![span(folder, p.ansi[4]), span(file, p.fg)]
                     .align_y(Center)
                     .spacing(18),
             );
         } else {
             sample = sample.push(span("test result: ok", p.ansi[2]));
+            sample = sample.push(span(crate::typography::OPERATOR_SAMPLE, p.fg));
         }
         let (w, h) = match prefs.cursor {
             1 => (2., height),
@@ -219,25 +217,11 @@ impl App {
                 .push(space().height(7))
                 .push(badges.wrap());
         }
-        let preview = container(sample).padding(pad).width(Fill).style(surface(
-            alpha(p.base, prefs.opacity),
-            alpha(p.fg, 0.15),
-            9.,
-        ));
-        // A contrasting backdrop makes alpha visible even on an opaque settings page.
-        let backdrop = row![
-            container(space().height(Fill))
-                .width(iced::Length::FillPortion(2))
-                .style(paint(p.panel)),
-            container(space().height(Fill))
-                .width(Fill)
-                .style(paint(alpha(p.ansi[4], 0.44))),
-            container(space().height(Fill))
-                .width(Fill)
-                .style(paint(alpha(p.ansi[6], 0.36)))
-        ]
-        .height(Fill);
-        iced::widget::stack![preview].push_under(backdrop).into()
+        container(sample)
+            .padding(pad)
+            .width(Fill)
+            .style(surface(Color::TRANSPARENT, alpha(p.fg, 0.15), 9.))
+            .into()
     }
     pub(super) fn appearance(&self) -> El<'_> {
         let p = self.palette();
@@ -495,38 +479,19 @@ impl App {
                     .push(container(gallery).height(386).width(Fill));
             }
             1 => {
-                let filter = self.font_query.trim().to_lowercase();
-                let fonts = crate::typography::families()
-                    .iter()
-                    .filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter))
-                    .map(String::as_str)
-                    .collect::<Vec<_>>();
-                let matches = fonts.len();
                 content = content
                     .push(
-                        row![
-                            text_input(tr("Buscar fuente…", "Find font…"), &self.font_query)
-                                .style(field(p))
-                                .size(13)
-                                .padding(9)
-                                .on_input(FontQuery)
-                                .on_submit_maybe(
-                                    fonts.first().map(|name| Family(name.to_string()))
-                                ),
-                            label(matches.to_string(), muted, 12)
-                        ]
-                        .align_y(Center)
-                        .spacing(10),
-                    )
-                    .push(
-                        pick_list(fonts, Some(self.prefs.family.as_str()), |v| {
-                            Family(v.to_string())
-                        })
-                        .style(selector(p))
+                        iced::widget::combo_box(
+                            &self.font_selector,
+                            tr("Buscar fuente…", "Find font…"),
+                            Some(&self.prefs.family),
+                            Family,
+                        )
+                        .input_style(field(p))
                         .menu_style(choices(p))
-                        .text_size(14)
+                        .size(14)
                         .padding([9, 12])
-                        .menu_height(290)
+                        .menu_height(iced::Length::Fixed(290.))
                         .width(Fill),
                     )
                     .push(label(format!("{} px", self.prefs.font), fg, 14))
@@ -567,11 +532,7 @@ impl App {
                     (Git, tr("Rama Git", "Git branch"), !d.prompt_hide_git),
                     (Node, "Node.js", d.prompt_node),
                     (Time, tr("Hora", "Time"), d.prompt_time),
-                    (
-                        Icons,
-                        tr("Iconos en ls y ll", "Icons in ls and ll"),
-                        d.listing_icons,
-                    ),
+                    (Icons, tr("Iconos", "Icons"), d.listing_icons),
                 ] {
                     toggles = toggles.push(
                         iced::widget::toggler(on)
@@ -595,14 +556,13 @@ impl App {
                                 .menu_style(choices(p))
                                 .text_size(14)
                                 .padding([9, 12])
-                                .menu_height(290)
                         ]
                         .align_y(Center),
                     )
                     .push(label(
                         tr(
-                            "Guarda para usar el prompt en terminales nuevas. Puedes reiniciar las abiertas después.",
-                            "Save to use this prompt in new terminals. You can restart open terminals afterwards.",
+                            "Guarda los cambios y abre una terminal nueva o reinicia las abiertas para aplicar el prompt y los iconos.",
+                            "Save changes and open a new terminal or restart existing ones to apply the prompt and icons.",
                         ),
                         muted,
                         12,
@@ -850,7 +810,8 @@ impl App {
                     ])
             }
         }
-        if matches!(self.section, 1 | 2 | 4) {
+        let has_preview = matches!(self.section, 1 | 2 | 4);
+        if has_preview {
             content = content
                 .push(
                     row![
@@ -870,16 +831,27 @@ impl App {
                 )
                 .push(self.terminal_preview());
         }
+        // The window already applies terminal opacity. Leave the layers behind the preview clear.
+        let sheet_bg = if has_preview {
+            Color::TRANSPARENT
+        } else {
+            p.panel
+        };
+        let page_bg = if has_preview {
+            Color::TRANSPARENT
+        } else {
+            p.base
+        };
         let sheet = container(content)
             .padding(iced::Padding::from([26, 27]).top(38))
             .width(Fill)
-            .style(surface(p.panel, edge, 16.));
+            .style(surface(sheet_bg, edge, 16.));
         let legend = container(label(sections[self.section], fg, 14).font(Font {
             weight: iced::font::Weight::Semibold,
             ..Default::default()
         }))
         .padding([0, 4])
-        .style(paint(p.panel));
+        .style(paint(if has_preview { p.base } else { p.panel }));
         let body = iced::widget::stack![
             column![space().height(9), sheet],
             container(legend).padding(iced::Padding::default().left(24))
@@ -906,7 +878,7 @@ impl App {
             container(main)
                 .width(Fill)
                 .height(Fill)
-                .style(paint(p.base)),
+                .style(paint(page_bg)),
             container(space().height(Fill).width(1)).style(paint(edge)),
             nav
         ]

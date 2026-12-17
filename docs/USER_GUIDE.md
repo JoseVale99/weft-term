@@ -4,7 +4,7 @@
 
 Descarga el paquete de [GitHub Releases](https://github.com/JoseVale99/weft-term/releases).
 En Fedora, instala el RPM con `sudo dnf install ./Weft-*.rpm` y abre Weft
-desde el menú o con `weft-desktop`. Para la AppImage, dale permiso de
+desde el menú o con `weft-iced`. Para la AppImage, dale permiso de
 ejecución con `chmod +x`. Si falla el montaje FUSE, añade
 `--appimage-extract-and-run` al ejecutarla.
 

@@ -462,6 +462,18 @@ impl Screen {
 pub fn encode(key: Key<&str>, mods: Modifiers, text: Option<&str>) -> Vec<u8> {
     let value = match key {
         Key::Named(n) => match n {
+            Named::F1 => "\x1bOP",
+            Named::F2 => "\x1bOQ",
+            Named::F3 => "\x1bOR",
+            Named::F4 => "\x1bOS",
+            Named::F5 => "\x1b[15~",
+            Named::F6 => "\x1b[17~",
+            Named::F7 => "\x1b[18~",
+            Named::F8 => "\x1b[19~",
+            Named::F9 => "\x1b[20~",
+            Named::F10 => "\x1b[21~",
+            Named::F11 => "\x1b[23~",
+            Named::F12 => "\x1b[24~",
             Named::Enter => "\r",
             Named::Backspace => "\x7f",
             Named::Escape => "\x1b",
@@ -605,8 +617,63 @@ mod tests {
         assert!((0..24).any(|y| screen.term.grid.view_line(y, 0).contains("received:a")));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn listing_icons_reach_the_terminal_for_ls_and_ll() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = crate::shell::ShellIntegration::new(dir.path().join("config.toml"));
+        std::fs::write(dir.path().join("sample.txt"), "").unwrap();
+        for shell in ["/bin/bash", "/bin/zsh"] {
+            if !std::path::Path::new(shell).exists() {
+                continue;
+            }
+            let mut init = hooks
+                .startup(
+                    shell,
+                    &weft_config::Desktop {
+                        listing_icons: true,
+                        terminal_context: false,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            init.env.push(("HOME", dir.path().display().to_string()));
+            init.env.retain(|(key, _)| *key != "WEFT_USER_ZDOTDIR_SET");
+            init.env.push(("WEFT_USER_ZDOTDIR_SET", "0".into()));
+            let mut args: Vec<_> = init.args.iter().map(String::as_str).collect();
+            args.extend(["-c", "ls; ll; ls .; ls -lh .; ls | cat"]);
+            let session =
+                Session::spawn_stamped_in(shell, &args, 100, 24, &init.env, Some(dir.path()))
+                    .unwrap();
+            let mut reader = session.try_clone_master().unwrap();
+            let mut bytes = Vec::new();
+            let _ = reader.read_to_end(&mut bytes);
+            let mut screen = Screen::new();
+            screen.feed(&bytes);
+            let text = screen.copy_text();
+            assert!(
+                text.matches("📁 shell-startup/").count() == 2
+                    && text.matches("📄 sample.txt").count() == 2
+                    && text.lines().any(|line| line == "sample.txt"),
+                "{shell}: {text}"
+            );
+            assert!(
+                text.matches("📁 d").count() >= 4 && text.matches("📄 -").count() == 2,
+                "{shell}: {text}"
+            );
+        }
+    }
+
     #[test]
     fn input() {
+        assert_eq!(
+            encode(Key::Named(Named::F1), Modifiers::empty(), None),
+            b"\x1bOP"
+        );
+        assert_eq!(
+            encode(Key::Named(Named::F10), Modifiers::empty(), None),
+            b"\x1b[21~"
+        );
         assert_eq!(encode(Key::Character("c"), Modifiers::CTRL, None), [3]);
         assert_eq!(
             encode(Key::Named(Named::ArrowLeft), Modifiers::empty(), None),

@@ -4,6 +4,9 @@ use iced::widget::{column, opaque};
 impl App {
     pub(super) fn action_menu(&self, kind: Panel) -> El<'_> {
         let p = self.palette();
+        let lift = self
+            .menu_started
+            .map_or(0., |t| menu_lift(t.elapsed().as_secs_f32()));
         let keys = &self.prefs.desktop.shortcuts;
         let tab = self.tab();
         let entry = move |title: &str, hint: String, action: Message, enabled: bool| {
@@ -25,10 +28,21 @@ impl App {
         let shortcut = |key: &str| split_hint(key, self.tr("Ctrl Shift"));
         if let Panel::ClipboardAt(id, at) = kind {
             let selected = tab.panes.get(id).is_some_and(|s| s.selection.is_some());
+            let cells = tab
+                .panes
+                .get(id)
+                .map_or(0, |s| s.term.grid.cols() * s.term.grid.rows());
             return iced::widget::responsive(move |size| {
                 let menu = column![
                     entry("Copiar", shortcut(&keys.copy), Copy(id), selected),
-                    entry("Pegar", shortcut(&keys.paste), Clipboard(id), true)
+                    entry("Pegar", shortcut(&keys.paste), Clipboard(id), true),
+                    line(p.fg),
+                    entry(
+                        "Seleccionar vista",
+                        String::new(),
+                        Select(id, 0, cells),
+                        cells > 0
+                    )
                 ]
                 .spacing(2);
                 let popup = opaque(
@@ -41,7 +55,7 @@ impl App {
                     .padding(
                         iced::Padding::default()
                             .left(at.x.min((size.width - 220.).max(0.)))
-                            .top(at.y.min((size.height - 92.).max(0.))),
+                            .top((at.y.min((size.height - 128.).max(0.)) - lift).max(0.)),
                     )
                     .into()
             })
@@ -80,6 +94,12 @@ impl App {
                     hint(&keys.save_workspace),
                     Open(Panel::SaveSpace),
                     true,
+                ))
+                .push(entry(
+                    "Completar comando",
+                    format!("{} Space", self.tr("Ctrl Shift")),
+                    Open(Panel::Prompt(crate::prompt::Kind::Command)),
+                    !tab.current().term.grid.alt_active(),
                 ))
                 .push(entry("Administrar espacios", String::new(), Manage, true))
                 .push(entry("Archivos", String::new(), Open(Panel::Files), true))
@@ -127,7 +147,7 @@ impl App {
                 ));
         }
         let popup = opaque(
-            container(menu)
+            container(scrollable(menu))
                 .width(292)
                 .padding(5)
                 .style(move |_| popup_style(p)),
@@ -136,7 +156,8 @@ impl App {
             .align_right(Fill)
             .padding(
                 iced::Padding::default()
-                    .top(43)
+                    .top(51. - lift)
+                    .bottom(8)
                     .right(if split { 46 } else { 10 }),
             )
             .into()
@@ -178,4 +199,17 @@ pub(super) fn popup_style(p: &Colors) -> container::Style {
         ..container::background(p.panel)
             .border(iced::border::rounded(9).width(1).color(alpha(p.fg, 0.15)))
     }
+}
+
+// Stop requesting frames after the short opening transition.
+fn menu_lift(seconds: f32) -> f32 {
+    6. * (1. - (seconds / 0.110).clamp(0., 1.)).powi(3)
+}
+
+#[test]
+fn menu_settles_without_overshoot() {
+    assert_eq!(menu_lift(0.), 6.);
+    assert!(menu_lift(0.055) < 1.);
+    assert_eq!(menu_lift(0.110), 0.);
+    assert_eq!(menu_lift(1.), 0.);
 }

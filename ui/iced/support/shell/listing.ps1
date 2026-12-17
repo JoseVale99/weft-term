@@ -8,7 +8,7 @@ function global:WeftList {
     $name = @{
         Label = 'Name'
         Expression = {
-            $icon = if ($_.PSIsContainer) { [char]0x25B8 } else { [char]0x25AA }
+            $icon = if ($_.PSIsContainer) { [char]::ConvertFromUtf32(0x1F4C1) } else { [char]::ConvertFromUtf32(0x1F4C4) }
             "$icon " + ($_.Name -replace '[\x00-\x1f\x7f]', '?')
         }
     }
@@ -21,14 +21,32 @@ function global:WeftList {
 
 if ($env:WEFT_LISTING_ICONS -eq '1') {
     Remove-Item Alias:ls, Alias:ll -Force -ErrorAction SilentlyContinue
+    # Mirror of listing.sh: decorate bare ls, option clusters that include -l,
+    # and explicit paths. Unrecognized flags fall through to Get-ChildItem.
     function global:ls {
-        if ($args.Count -eq 0) {
-            WeftList -Plain:($MyInvocation.PipelineLength -gt 1 -or [Console]::IsOutputRedirected)
-        } elseif ($args[0] -in '-la', '-al') {
-            WeftList -Long -Plain:($MyInvocation.PipelineLength -gt 1 -or [Console]::IsOutputRedirected) -Paths ($args | Select-Object -Skip 1)
-        } else {
-            Get-ChildItem @args
+        $plain = $MyInvocation.PipelineLength -gt 1 -or [Console]::IsOutputRedirected
+        $long = $false
+        $known = $true
+        $paths = @()
+        foreach ($arg in $args) {
+            $flag = "$arg"
+            if ($flag -match '^--format=(long|verbose)$') {
+                $long = $true
+            } elseif ($flag -match '^--format=') {
+                $known = $false
+            } elseif ($flag -match '^-\w*l\w*$') {
+                $long = $true
+            } elseif ($flag -match '^-') {
+                $known = $false
+            } else {
+                $paths += $arg
+            }
         }
+        if ($known) {
+            WeftList -Long:$long -Plain:$plain -Paths $paths
+            return
+        }
+        Get-ChildItem @args
     }
     function global:ll {
         WeftList -Long -Plain:($MyInvocation.PipelineLength -gt 1 -or [Console]::IsOutputRedirected) -Paths $args
