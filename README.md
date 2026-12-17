@@ -43,7 +43,7 @@ Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brin
 
 Weft uses [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
 
-[Weft 0.2.3](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.3) opens directly on Windows without flashing a separate console window. See the [release notes](docs/releases/v0.2.3.md).
+[Weft 0.2.3](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.3) keeps Files in sync with the active terminal directory and opens on Windows without flashing a separate console window. See the [release notes](docs/releases/v0.2.3.md).
 
 ---
 

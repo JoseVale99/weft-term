@@ -379,6 +379,7 @@ struct App {
     chat: chat::Chat,
     files: Vec<(PathBuf, bool)>,
     file_root: PathBuf,
+    file_cwd: Option<String>,
     file_search_focused: bool,
     file_query: String,
     theme_data: String,
@@ -465,6 +466,7 @@ impl App {
             chat: Default::default(),
             files: vec![],
             file_root: PathBuf::new(),
+            file_cwd: None,
             file_search_focused: false,
             file_query: String::new(),
             theme_data: String::new(),
@@ -677,6 +679,21 @@ impl App {
             self.index.min(self.tabs.len() - 1)
         })
     }
+    fn follow_directory(&mut self) {
+        // Manual browsing changes folder, while only shell navigation changes cwd.
+        let cwd = self.tab().current().directory.clone();
+        let root = PathBuf::from(&cwd);
+        self.file_cwd = Some(cwd);
+        self.generation += 1;
+        self.files.clear();
+        self.file_query.clear();
+        self.folder.clear();
+        self.file_root = root.canonicalize().unwrap_or_default();
+        if let Err(e) = self.open_file(&root) {
+            self.notice = e.to_string();
+        }
+    }
+
     fn set_entries(&mut self, files: Vec<PathBuf>) {
         self.files = files
             .into_iter()
@@ -820,6 +837,14 @@ impl App {
         }
         let previous_menu = self.menu;
         let task = self.dispatch(msg);
+        if self.panel == Some(Panel::Files)
+            && self.document.is_none()
+            && self.drafts.is_empty()
+            && !self.tabs.is_empty()
+            && self.file_cwd.as_deref() != Some(self.tab().current().directory.as_str())
+        {
+            self.follow_directory();
+        }
         if self.menu != previous_menu {
             self.menu_started = self.menu.map(|_| std::time::Instant::now());
         }
@@ -1325,15 +1350,8 @@ impl App {
                         move |r| ChangesReady(generation, r),
                     );
                 }
-                if p == Panel::Files && self.document.is_none() && self.drafts.is_empty() {
-                    self.document = None;
-                    self.files.clear();
-                    self.file_query.clear();
-                    let root = PathBuf::from(&self.tab().current().directory);
-                    self.file_root = root.canonicalize().unwrap_or_default();
-                    if let Err(e) = self.open_file(&root) {
-                        self.notice = e.to_string()
-                    }
+                if p == Panel::Files {
+                    self.file_cwd = None;
                 }
                 if matches!(p, Panel::Search | Panel::History) {
                     self.queue_search();
@@ -2518,4 +2536,31 @@ fn startup_explorer_keeps_terminal_input_and_modal_panels_block_it() {
     let _ = app.update(Message::Open(Panel::Settings));
     let _ = app.update(key);
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn files_follow_shell_directory_and_ignore_stale_search_results() {
+    let mut app = App::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let child = root.join("project");
+    std::fs::create_dir(&child).unwrap();
+    let file = child.join("README.md");
+    std::fs::write(&file, "").unwrap();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    let id = app.tab().active;
+    app.active().panes.get_mut(id).unwrap().directory = root.display().to_string();
+    let _ = app.update(Message::Open(Panel::Files));
+    let old = app.generation;
+    app.active().panes.get_mut(id).unwrap().directory = child.display().to_string();
+    let _ = app.update(Message::FileSearchFocused(false));
+    assert_eq!(app.folder, child);
+    let _ = app.update(Message::Found(old, Ok((vec![], false))));
+    assert_eq!(app.files, vec![(file, false)]);
+    app.active().panes.get_mut(id).unwrap().directory = root.display().to_string();
+    let _ = app.update(Message::FileSearchFocused(false));
+    assert_eq!(app.folder, root);
+    app.open_file(&child).unwrap();
+    let _ = app.update(Message::FileSearchFocused(false));
+    assert_eq!(app.folder, child);
 }
