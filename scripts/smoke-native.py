@@ -1,0 +1,32 @@
+"""Start the real desktop in a fresh profile and check the rendered frame."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    env = dict(os.environ, WEFT_DATA_DIR=folder, WEFT_CONFIG=str(root / "config.toml"),
+               SHELL="cmd.exe" if os.name == "nt" else "/bin/sh")
+    proc = subprocess.Popen([binary, "--single", "--capture"], cwd=root, env=env)
+    try:
+        frame = root / "weft-preview.ppm"
+        for _ in range(120):
+            if proc.poll() is not None:
+                raise RuntimeError(f"Desktop exited with {proc.returncode}")
+            if frame.exists():
+                header = frame.read_bytes().split(b"\n", 3)
+                if len(header) == 4:
+                    w, h = map(int, header[1].split())
+                    if len(header[3]) == w * h * 3 and len(set(header[3])) > 12:
+                        print(f"Rendered {w}x{h} on {sys.platform}")
+                        break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("No complete rendered frame")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
