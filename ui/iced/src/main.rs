@@ -83,6 +83,11 @@ fn main() -> iced::Result {
                     .map(|_| Message::OpacityDue),
             );
         }
+        if app.menu_started.is_some() {
+            subs.push(
+                iced::time::every(std::time::Duration::from_millis(16)).map(|_| Message::MenuFrame),
+            );
+        }
         if app.capture {
             subs.push(
                 iced::time::every(std::time::Duration::from_secs(4)).map(|_| Message::Capture),
@@ -286,6 +291,8 @@ enum Message {
     PinTab,
     Manage,
     MenuAction(Box<Message>),
+    MenuFrame,
+    EditorFocused(bool),
     EditorOffset(f32),
     EditorLeft(f32),
     EditorAction(iced::widget::text_editor::Action, iced::Size),
@@ -349,6 +356,8 @@ struct App {
     panel: Option<Panel>,
     last_tool: Panel,
     menu: Option<Panel>,
+    menu_started: Option<std::time::Instant>,
+    editor_focused: bool,
     pending_leave: Option<Box<Message>>,
     confirm_restart: bool,
     session_error: Option<String>,
@@ -433,6 +442,8 @@ impl App {
             panel: None,
             last_tool: Panel::Files,
             menu: None,
+            menu_started: None,
+            editor_focused: false,
             pending_leave: None,
             confirm_restart: false,
             session_error: None,
@@ -474,7 +485,7 @@ impl App {
     fn terminal_input_enabled(&self) -> bool {
         self.panel.is_none()
             || (self.panel == Some(Panel::Files)
-                && self.document.is_none()
+                && !self.editor_focused
                 && !self.file_search_focused)
     }
     fn tab(&self) -> &Tab {
@@ -718,6 +729,7 @@ impl App {
             let next = project::Document::open(&self.file_root, path)?;
             self.stash();
             self.document = Some(next);
+            self.editor_focused = true;
         }
         Ok(())
     }
@@ -798,7 +810,14 @@ impl App {
             }
             _ => {}
         }
+        let previous_menu = self.menu;
         let task = self.dispatch(msg);
+        if self.menu != previous_menu {
+            self.menu_started = self.menu.map(|_| std::time::Instant::now());
+        }
+        if self.document.is_none() || self.panel != Some(Panel::Files) {
+            self.editor_focused = false;
+        }
         if self.panel != Some(Panel::Files) {
             self.file_search_focused = false;
         }
@@ -942,6 +961,14 @@ impl App {
             Open(p @ (Panel::Split | Panel::Menu)) => {
                 self.menu = if self.menu == Some(p) { None } else { Some(p) };
             }
+            MenuFrame => {
+                if self
+                    .menu_started
+                    .is_some_and(|t| t.elapsed().as_millis() >= 110)
+                {
+                    self.menu_started = None;
+                }
+            }
             MenuAction(action) => {
                 self.menu = None;
                 return self.update(*action);
@@ -1019,6 +1046,8 @@ impl App {
                     self.panel = None;
                 }
                 self.active().active = id;
+                self.editor_focused = false;
+                self.file_search_focused = false;
                 self.blink = true;
                 self.blinks_left = 6;
             }
@@ -1174,15 +1203,20 @@ impl App {
                 };
                 let t = self.tab();
                 let s = t.current();
+                let insert = self.panel == Some(Panel::Prompt(prompt::Kind::Command));
                 if s.term.grid.alt_active()
-                    || !s.prompt_ready
+                    || (!insert && !s.prompt_ready)
                     || self.target.as_ref()
                         != Some(&(t.id, t.active, s.prompt_epoch, s.directory.clone()))
                 {
                     self.notice = "Vuelve a abrir el menú con el prompt vacío".into();
                     return Task::none();
                 }
-                let bytes = format!("{}\r", choice.command).into_bytes();
+                let bytes = if insert {
+                    choice.command.as_bytes().to_vec()
+                } else {
+                    format!("{}\r", choice.command).into_bytes()
+                };
                 let id = t.active;
                 if let Some(s) = self.active().panes.get_mut(id) {
                     s.clear_selection();
@@ -1210,6 +1244,14 @@ impl App {
                     self.prompt_query.clear();
                     let t = self.tab();
                     let s = t.current();
+                    if kind == prompt::Kind::Command && !s.term.grid.alt_active() {
+                        let target = (t.id, t.active, s.prompt_epoch, s.directory.clone());
+                        self.choices = prompt::commands(
+                            s.term.blocks.iter().rev().map(|b| b.command.as_str()),
+                        );
+                        self.target = Some(target);
+                        return iced::widget::operation::focus("prompt");
+                    }
                     if s.term.grid.alt_active() || !s.prompt_ready {
                         self.notice = "Espera a que el prompt esté vacío".into();
                         return Task::none();
@@ -1399,8 +1441,18 @@ impl App {
             }
             DiscardFile => {}
             CheckFileFocus => {
-                return iced::widget::operation::is_focused("file-search").map(FileSearchFocused);
+                let search =
+                    iced::widget::operation::is_focused("file-search").map(FileSearchFocused);
+                return if self.document.is_some() {
+                    Task::batch([
+                        search,
+                        iced::widget::operation::is_focused("source-input").map(EditorFocused),
+                    ])
+                } else {
+                    search
+                };
             }
+            EditorFocused(focused) => self.editor_focused = focused,
             FileSearchFocused(focused) => self.file_search_focused = focused,
             FileQuery(q) => self.file_query = q,
             FindFiles => {
@@ -1961,6 +2013,50 @@ fn chat_draft_survives_navigation() {
     let _ = app.update(Message::Open(Panel::Assistant));
     assert_eq!(app.chat.input.text(), "a\nb");
 }
+#[test]
+fn editor_focus_is_exclusive_and_terminal_click_restores_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("example.rs");
+    std::fs::write(&file, "let a = 0;").unwrap();
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.panel = Some(Panel::Files);
+    app.file_root = root;
+    app.open_file(&file).unwrap();
+    assert!(!app.terminal_input_enabled());
+    let _ = app.update(Message::Focus(app.tab().active));
+    assert!(app.terminal_input_enabled());
+    assert!(app.document.is_some());
+    let _ = app.update(Message::EditorFocused(true));
+    assert!(!app.terminal_input_enabled());
+}
+
+#[test]
+fn suggestions_insert_without_running_or_revealing_arguments() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    let id = app.tab().active;
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    app.active().panes.get_mut(id).unwrap().input = Some(std::sync::Arc::new(tx));
+    let _ = app.update(Message::Open(Panel::Prompt(prompt::Kind::Command)));
+    let index = app
+        .choices
+        .iter()
+        .position(|c| c.command == "cargo test")
+        .unwrap();
+    let _ = app.update(Message::RunChoice(index));
+    assert_eq!(rx.try_recv().unwrap(), b"cargo test");
+    let names = prompt::commands(["tool --token abc", "tool arg", "malicious;cmd"].into_iter());
+    assert_eq!(names[0].command, "tool");
+    assert_eq!(names.iter().filter(|v| v.label == "tool").count(), 1);
+    assert!(
+        !names
+            .iter()
+            .any(|v| v.command.contains("abc") || v.command.contains(';'))
+    );
+}
+
 #[test]
 fn a_stale_choice_never_runs_in_a_new_prompt() {
     let mut app = App::empty();

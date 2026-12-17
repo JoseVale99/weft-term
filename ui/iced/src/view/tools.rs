@@ -280,6 +280,7 @@ impl App {
         let p = self.palette();
         let s = self.tab().current();
         let (title, current) = match kind {
+            Kind::Command => (self.tr("Completar comando"), ""),
             Kind::Directory => (self.tr("Buscar carpetas"), ""),
             Kind::Branch => (self.tr("Buscar ramas locales"), s.branch.as_str()),
             Kind::Node => (self.tr("Versión de Node"), s.node.as_str()),
@@ -338,6 +339,7 @@ impl App {
                     row![search, control(icon!("x"), "", p.muted, Dismiss)].align_y(Center),
                     label(
                         self.tr(match kind {
+                            Kind::Command => "Insertar sin ejecutar",
                             Kind::Node => "Instaladas",
                             Kind::Directory => "Carpetas",
                             Kind::Branch => "Ramas",

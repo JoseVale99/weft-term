@@ -117,7 +117,7 @@ fn prompt_offset(
         width(branch, 26)
     };
     match kind {
-        crate::prompt::Kind::Directory => 0.,
+        crate::prompt::Kind::Command | crate::prompt::Kind::Directory => 0.,
         crate::prompt::Kind::Branch => folder,
         crate::prompt::Kind::Node => (folder + git + width(node, 24) - 318.).max(0.),
     }
