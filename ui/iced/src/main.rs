@@ -78,7 +78,9 @@ fn desktop() -> iced::Result {
         text_color: app.palette().fg,
     })
     .subscription(|app: &App| {
-        let mut subs = vec![keyboard::listen().map(Message::Keyboard)];
+        let mut subs = vec![keyboard::listen().filter_map(|event| {
+            matches!(event, keyboard::Event::KeyPressed { .. }).then_some(Message::Keyboard(event))
+        })];
         if app.panel == Some(Panel::Search) && app.search.pending.is_some() {
             subs.push(iced::time::every(search::DELAY).map(|_| Message::SearchDue));
         }
@@ -1026,7 +1028,16 @@ impl App {
                 if let Some(s) = self.screen(tab, id)
                     && s.epoch == epoch
                 {
-                    s.feed(&bytes)
+                    s.feed(&bytes);
+                    if s.awaiting_echo.take()
+                        && self.focused
+                        && self.terminal_input_enabled()
+                        && self.tab().id == tab
+                        && self.tab().active == id
+                    {
+                        self.blink = true;
+                        self.blinks_left = 6;
+                    }
                 }
             }
             Ended(tab, id, epoch, err) => {
