@@ -1,0 +1,33 @@
+---
+import type { Locale } from '../config/site.ts';
+import { isVisible } from '../config/site.ts';
+import type { Messages } from '../i18n/index.ts';
+import Base from './Base.astro';
+import Nav from '../components/Nav.astro';
+import Hero from '../components/Hero.astro';
+import Features from '../components/Features.astro';
+import Screenshots from '../components/Screenshots.astro';
+import NativeEdge from '../components/NativeEdge.astro';
+import Download from '../components/Download.astro';
+import Faq from '../components/Faq.astro';
+import Footer from '../components/Footer.astro';
+
+interface Props {
+  locale: Locale;
+  messages: Messages;
+}
+
+const { locale, messages } = Astro.props;
+---
+<Base {locale} {messages}>
+  <Nav {locale} {messages} />
+  <main id="content" tabindex="-1">
+    {isVisible('hero') && <Hero {locale} {messages} />}
+    {isVisible('features') && <Features {locale} {messages} />}
+    {isVisible('screenshots') && <Screenshots {locale} {messages} />}
+    {isVisible('native') && <NativeEdge {locale} {messages} />}
+    {isVisible('download') && <Download {locale} {messages} />}
+    {isVisible('faq') && <Faq {locale} {messages} />}
+  </main>
+  <Footer {locale} {messages} />
+</Base>

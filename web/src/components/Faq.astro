@@ -1,0 +1,29 @@
+---
+import type { Locale } from '../config/site.ts';
+import type { Messages } from '../i18n/index.ts';
+
+interface Props {
+  locale: Locale;
+  messages: Messages;
+}
+
+const { messages } = Astro.props;
+---
+<section id="faq" class="section">
+  <div class="shell">
+    <div class="section-heading">
+      <p class="kicker">{messages.faq.kicker}</p>
+      <h2 class="section-title">{messages.faq.title}</h2>
+    </div>
+    <div class="divide-y divide-border border-y border-border">
+      {messages.faq.items.map((item) => (
+        <details class="group py-1">
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-sm font-medium marker:hidden">
+            {item.question}<span class="text-accent transition-transform group-open:rotate-45" aria-hidden="true">+</span>
+          </summary>
+          <p class="max-w-3xl pb-6 text-xs leading-7 text-muted">{item.answer}</p>
+        </details>
+      ))}
+    </div>
+  </div>
+</section>

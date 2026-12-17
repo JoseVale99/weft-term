@@ -1,0 +1,106 @@
+---
+import type { Locale } from '../config/site.ts';
+import { site } from '../config/site.ts';
+import type { Messages } from '../i18n/index.ts';
+import releaseData from '../data/release.json';
+import { assetUrl, packageCommand, packagesFor, parseRelease, releaseNotesUrl, type OperatingSystem } from '../lib/release.ts';
+import Icon from './Icon.astro';
+
+interface Props {
+  locale: Locale;
+  messages: Messages;
+}
+
+const { messages } = Astro.props;
+const release = parseRelease(releaseData);
+const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
+---
+<section id="download" class="section">
+  <div class="shell">
+    <div class="section-heading">
+      <p class="kicker">{messages.download.kicker}</p>
+      <h2 class="section-title">{messages.download.title}</h2>
+      <p class="section-copy">{messages.download.description}</p>
+      {release.tag && (
+        <div class="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+          <span class="text-violet">{messages.download.version.replace('{version}', release.tag.slice(1))}</span>
+          <a class="text-blue underline decoration-border underline-offset-4 hover:decoration-blue" href={releaseNotesUrl(release.tag)} target="_blank" rel="noreferrer">{messages.download.notes}</a>
+        </div>
+      )}
+    </div>
+
+    <div data-downloads data-suggested-text={messages.download.suggested} data-copied-text={messages.download.copied} data-copy-error-text={messages.download.copyError}>
+      <p class="sr-only" data-os-status aria-live="polite"></p>
+      {release.tag ? (
+        <div class="grid items-start gap-4 lg:grid-cols-3">
+          {systems.map((os) => (
+            <section class="rounded-md border border-border bg-panel p-4" data-os-group={os} aria-labelledby={`download-${os}`}>
+              <div class="mb-4 flex min-h-7 flex-wrap items-center gap-2 px-1">
+                <h3 id={`download-${os}`} class="text-sm font-semibold">{messages.download.systems[os]}</h3>
+                <span class="rounded-sm border border-accent/40 px-2 py-1 text-[0.6rem] text-accent" data-suggested-badge hidden>{messages.download.suggestedBadge}</span>
+              </div>
+              <div class="space-y-3">
+                {packagesFor(release, os).map((pkg) => {
+                  const text = messages.download.packages[pkg.id];
+                  const command = packageCommand(pkg);
+                  return (
+                    <article class="rounded-sm border border-border bg-surface p-4" data-package>
+                      <h4 class="font-sans text-sm font-semibold">{text.title}</h4>
+                      <p class="mt-1 min-h-8 text-[0.65rem] leading-5 text-muted">{text.description}</p>
+                      <a class="button button-primary mt-4 w-full" href={assetUrl(release.tag, pkg.file)}>
+                        <Icon name="download" size="small" />{messages.download.downloadPackage} {pkg.format.toUpperCase()}
+                      </a>
+                      <div class="mt-4 rounded-sm border border-border p-3">
+                        <code class="block break-all text-[0.62rem] leading-5 text-muted">{command}</code>
+                        <div class="mt-3 flex items-center gap-2">
+                          <button class="inline-flex min-h-8 items-center gap-2 rounded-sm border border-border px-2 py-1 text-[0.62rem] text-text hover:border-muted" type="button" data-copy={command} aria-label={`${messages.download.copy}: ${text.title}`}>
+                            <Icon name="clipboard" size="small" />{messages.download.copy}
+                          </button>
+                          <p class="text-[0.6rem] leading-4 text-accent" data-copy-status role="status"></p>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <a class="button button-primary" href={site.releases} target="_blank" rel="noreferrer">{messages.download.allReleases}</a>
+      )}
+
+      {release.tag && (
+        <div class="mt-6 grid gap-5 rounded-md border border-border p-5 text-xs leading-6 text-muted sm:p-6 lg:grid-cols-2">
+          <div>
+            <h3 class="text-sm font-semibold text-text">{messages.download.verifyTitle}</h3>
+            <p class="mt-2">{messages.download.verifyText}</p>
+            <code class="mt-3 block rounded-sm bg-panel p-3 text-accent">sha256sum -c {release.checksums}</code>
+            {release.checksums && <a class="mt-3 inline-block text-blue underline decoration-border underline-offset-4 hover:decoration-blue" href={assetUrl(release.tag, release.checksums)}>{messages.download.checksums}</a>}
+          </div>
+          <div>
+            <h3 class="text-sm font-semibold text-text">{messages.download.notes}</h3>
+            <p class="mt-2">{messages.download.requirements}</p>
+            <a class="mt-3 inline-block text-blue underline decoration-border underline-offset-4 hover:decoration-blue" href={site.releases} target="_blank" rel="noreferrer">{messages.download.allReleases}</a>
+          </div>
+        </div>
+      )}
+    </div>
+  </div>
+</section>
+
+<script>
+  import { setupDownloads } from '../scripts/download.ts';
+  document.querySelectorAll<HTMLElement>('[data-downloads]').forEach((root) => setupDownloads(root));
+</script>
+
+<style>
+  [data-os-group][data-suggested='true'] {
+    border-color: var(--color-accent);
+  }
+
+  [data-copy][data-state='error'] + [data-copy-status],
+  [data-copy-status][data-state='error'] {
+    color: var(--color-red);
+  }
+</style>

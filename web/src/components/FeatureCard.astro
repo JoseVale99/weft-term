@@ -1,0 +1,16 @@
+---
+import Icon, { type IconName } from './Icon.astro';
+
+interface Props {
+  icon: IconName;
+  title: string;
+  description: string;
+}
+
+const { icon, title, description } = Astro.props;
+---
+<article class="rounded-md border border-border bg-panel p-5 transition-colors hover:border-muted/60 sm:p-6">
+  <div class="mb-5 text-accent"><Icon name={icon} /></div>
+  <h3 class="text-base font-semibold">{title}</h3>
+  <p class="mt-2 text-xs leading-6 text-muted">{description}</p>
+</article>
