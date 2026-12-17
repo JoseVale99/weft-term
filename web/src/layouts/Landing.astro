@@ -31,3 +31,37 @@ const { locale, messages } = Astro.props;
   </main>
   <Footer {locale} {messages} />
 </Base>
+
+<script>
+  import { animateTerminal } from '../scripts/terminal.ts';
+  import { captureView, restoreView } from '../scripts/locale.ts';
+
+  function initialize(view?: ReturnType<typeof captureView>) {
+    restoreView(document, view);
+    if (view) document.body.dataset.translated = "true";
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.querySelectorAll<HTMLElement>('[data-terminal]').forEach((root) => {
+      if (reducedMotion || !("IntersectionObserver" in window)) return;
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        void animateTerminal(root);
+      }, { threshold: 0.25 });
+      observer.observe(root);
+      document.addEventListener('astro:before-swap', () => observer.disconnect(), { once: true });
+    });
+  }
+
+  initialize();
+  document.addEventListener('astro:before-swap', (event) => {
+    const view = captureView(document);
+    const restoreScroll = event.navigationType !== 'traverse';
+    document.addEventListener('astro:after-swap', () => {
+      initialize(view);
+      if (restoreScroll && view.section) {
+        const section = document.getElementById(view.section);
+        if (section) window.scrollBy({ top: section.getBoundingClientRect().top - view.top, behavior: 'instant' });
+      }
+    }, { once: true });
+  });
+</script>
