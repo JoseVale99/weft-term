@@ -34,16 +34,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft 0.1.5 desktop workspace">
+  <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft 0.2.0 terminal, project files and code editor">
   <br>
-  <sub>Previous desktop · v0.1.5</sub>
+  <sub>Weft 0.2.0 · Terminal, files and code editor</sub>
 </p>
 
 Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brings terminal sessions, project files, structured command history, and an optional AI assistant into a single desktop application.
 
-This branch builds the native desktop with [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
+Weft uses [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
 
-[Weft 0.2.0](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.0) is the first stable native release. It keeps a separate workspace profile and supports importing saved workspaces from 0.1.5.
+[Weft 0.2.0](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.0) is the first stable native release. It keeps a separate workspace profile and supports importing saved workspaces from earlier releases.
 
 ---
 
@@ -128,19 +128,19 @@ This branch builds the native desktop with [Iced](https://github.com/iced-rs/ice
 
 ## Screenshots
 
-The screenshots below show the previous 0.1.5 desktop.
+Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> to browse commands. Choose a font in Appearance to preview programming ligatures.
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft Carbon theme">
+      <img src="docs/screenshots/weft-suggestions.png" width="100%" alt="Command suggestions in the terminal">
       <br>
-      <sub>Terminal workspace · Carbon</sub>
+      <sub>Command suggestions</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/weft-appearance.png" width="100%" alt="Weft Paper theme">
+      <img src="docs/screenshots/weft-appearance.png" width="100%" alt="Font and cursor preferences">
       <br>
-      <sub>Appearance settings · Paper</sub>
+      <sub>FiraCode Nerd Font Mono · Ligature preview</sub>
     </td>
   </tr>
 </table>
@@ -150,6 +150,12 @@ The screenshots below show the previous 0.1.5 desktop.
 ## Download & Install
 
 Download [Weft 0.2.0](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.0) for your operating system. The [release notes](docs/releases/v0.2.0.md) include direct links and upgrade details.
+
+| Platform | Installers |
+| --- | --- |
+| Linux x86-64 | [RPM](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft-0.2.0-1.x86_64.rpm) · [DEB](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_amd64.deb) · [AppImage](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_amd64.AppImage) |
+| Windows x64 | [Setup EXE](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_x64-setup.exe) |
+| macOS | [Apple silicon](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_arm64.dmg) · [Intel](https://github.com/JoseVale99/weft-term/releases/download/v0.2.0/Weft_0.2.0_x86_64.dmg) |
 
 ### Linux
 
@@ -237,7 +243,7 @@ The native desktop builds with Cargo. Node.js and npm are only needed for projec
 ### Clone the Repository
 
 ```bash
-git clone --branch codex/native-desktop https://github.com/JoseVale99/weft-term.git
+git clone https://github.com/JoseVale99/weft-term.git
 cd weft-term
 ```
 
@@ -312,7 +318,7 @@ Weft separates terminal functionality from the desktop presentation layer throug
 | `weft-agent` | AI integration and agent tools |
 | `weft` | Standalone command-line interface |
 | `ui/iced` | Native window, terminal panes, editor, settings, and chat |
-| `ui/shared` | Shell integration, theme catalog, file browsing, and agent support |
+| `ui/iced/support` | Shell integration, theme catalog, file browsing, and agent support |
 
 The terminal engine operates independently of the desktop interface.
 

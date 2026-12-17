@@ -7,7 +7,7 @@ use std::{
 
 use serde::Serialize;
 use std::{fs, path::Component};
-include!("../../shared/browse.rs");
+include!("../support/browse.rs");
 pub fn search(root: &Path, query: &str) -> Result<(Vec<PathBuf>, bool), String> {
     if !root.is_absolute() || root.canonicalize().ok().as_deref() != Some(root) {
         return Err("Ruta no válida".into());

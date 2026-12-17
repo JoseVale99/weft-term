@@ -7,7 +7,7 @@ trap 'rm -rf -- "$stage"' EXIT
 app="$stage/Weft.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
 install -m755 ui/iced/target/release/weft-iced "$app/MacOS/weft-iced"
-cp ui/iced/icons-app/icon.icns LICENSE README.md ui/iced/vendor/cosmic-text/LICENSE-* ui/public/heritage-themes-license.txt "$app/Resources/"
+cp ui/iced/icons-app/icon.icns LICENSE README.md ui/iced/vendor/cosmic-text/LICENSE-* ui/iced/support/heritage-themes-license.txt "$app/Resources/"
 cp ui/iced/icons/LICENSE "$app/Resources/lucide.txt"
 cat >"$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

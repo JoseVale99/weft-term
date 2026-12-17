@@ -21,7 +21,7 @@ Type=Application
 Terminal=false
 Categories=System;TerminalEmulator;
 DESKTOP
-cp LICENSE README.md ui/iced/vendor/cosmic-text/LICENSE-* ui/public/heritage-themes-license.txt "$root/usr/share/doc/weft-iced/"
+cp LICENSE README.md ui/iced/vendor/cosmic-text/LICENSE-* ui/iced/support/heritage-themes-license.txt "$root/usr/share/doc/weft-iced/"
 cp ui/iced/icons/LICENSE "$root/usr/share/doc/weft-iced/lucide.txt"
 mkdir "$root/DEBIAN"
 cat >"$root/DEBIAN/control" <<CONTROL
