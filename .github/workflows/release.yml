@@ -43,7 +43,7 @@ jobs:
             src="packages/weft-native-$os"
             name="Weft-Native-$version-${os%%-*}-x86_64"
             mkdir "$name"
-            cp "$src/LICENSE" "$src/ui/iced/README.md" "$src/ui/public/heritage-themes-license.txt" "$name/"
+            cp "$src/LICENSE" "$src/ui/iced/README.md" "$src/ui/iced/support/heritage-themes-license.txt" "$name/"
             cp "$src"/ui/iced/vendor/cosmic-text/LICENSE-* "$name/"
             cp "$src/ui/iced/icons/LICENSE" "$name/lucide.txt"
             if [[ $os == windows-* ]]; then

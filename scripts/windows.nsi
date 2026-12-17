@@ -14,7 +14,7 @@ Section
   File "..\LICENSE"
   File "..\README.md"
   File "..\ui\iced\vendor\cosmic-text\LICENSE-*"
-  File "..\ui\public\heritage-themes-license.txt"
+  File "..\ui\iced\support\heritage-themes-license.txt"
   File /oname=lucide.txt "..\ui\iced\icons\LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Weft Native.lnk" "$INSTDIR\weft-iced.exe"

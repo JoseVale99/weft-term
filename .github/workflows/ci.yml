@@ -116,5 +116,5 @@ jobs:
             ui/iced/vendor/cosmic-text/LICENSE-*
             ui/iced/README.md
             ui/iced/icons/LICENSE
-            ui/public/heritage-themes-license.txt
+            ui/iced/support/heritage-themes-license.txt
             LICENSE

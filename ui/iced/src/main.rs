@@ -28,7 +28,7 @@ mod session {
 mod project;
 mod prompt;
 mod render;
-#[path = "../../shared/shell.rs"]
+#[path = "../support/shell.rs"]
 mod shell;
 mod terminal;
 mod transfer;

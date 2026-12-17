@@ -3,7 +3,7 @@ use iced::{Task, futures::channel::mpsc};
 fn spawn_worker(work: impl FnOnce() + Send + 'static) {
     std::thread::spawn(work);
 }
-include!("../../shared/agent.rs");
+include!("../support/agent.rs");
 
 #[derive(Default)]
 pub struct Chat {
