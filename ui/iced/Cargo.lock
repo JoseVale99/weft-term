@@ -3913,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "weft-iced"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iced",
  "pollster 1.0.3",

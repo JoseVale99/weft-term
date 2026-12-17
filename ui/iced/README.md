@@ -1,8 +1,8 @@
-# Weft Native 0.2.3
+# Weft Native 0.2.4
 
 Weft is a native terminal workspace built with Rust, Iced, and WGPU.
 
-This release prevents a separate console window from appearing on Windows during startup and background Git checks.
+In split views, only the focused terminal shows a cursor. The cursor stays inside its pane while you resize it.
 
 ## Getting started
 
@@ -16,4 +16,4 @@ This release prevents a separate console window from appearing on Windows during
 
 From this directory, run `cargo run --release --locked`. For a portable Linux build keep the launcher and `weft-iced-bin` together. The launcher accepts `--opengl`.
 
-See the [project README](../../README.md), [release notes](../../docs/releases/v0.2.3.md), and [Spanish desktop guide](README.es.md).
+See the [project README](../../README.md), [release notes](../../docs/releases/v0.2.4.md), and [Spanish desktop guide](README.es.md).
