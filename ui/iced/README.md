@@ -1,4 +1,4 @@
-# Weft Native 0.2.0
+# Weft Native 0.2.1
 
 Weft is a native terminal workspace built with Rust, Iced, and WGPU.
 
@@ -14,4 +14,4 @@ Weft is a native terminal workspace built with Rust, Iced, and WGPU.
 
 From this directory, run `cargo run --release --locked`. For a portable Linux build keep the launcher and `weft-iced-bin` together. The launcher accepts `--opengl`.
 
-See the [project README](../../README.md), [release notes](../../docs/releases/v0.2.0.md), and [Spanish desktop guide](README.es.md).
+See the [project README](../../README.md), [release notes](../../docs/releases/v0.2.1.md), and [Spanish desktop guide](README.es.md).

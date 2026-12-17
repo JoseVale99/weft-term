@@ -55,6 +55,7 @@ pub struct Pointer {
     command: bool,
     shift: bool,
     forwarded: Option<mouse::Button>,
+    scroll_pixels: f32,
 }
 impl Surface<'_> {
     fn link(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<&crate::links::Link> {
@@ -167,6 +168,7 @@ impl canvas::Program<Message> for Surface<'_> {
                             )
                         }
                         mouse::Event::WheelScrolled { delta } => {
+                            state.scroll_pixels = 0.;
                             let dy = match delta {
                                 mouse::ScrollDelta::Lines { y, .. }
                                 | mouse::ScrollDelta::Pixels { y, .. } => *y,
@@ -233,11 +235,25 @@ impl canvas::Program<Message> for Surface<'_> {
                 Message::Resize(self.id, cols, rows)
             }
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
-                let lines = match delta {
-                    mouse::ScrollDelta::Lines { y, .. } => y * 3.,
-                    mouse::ScrollDelta::Pixels { y, .. } => y / height,
+                let rows = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => {
+                        state.scroll_pixels = 0.;
+                        ((y.abs() * 3.).ceil() * y.signum()) as isize
+                    }
+                    mouse::ScrollDelta::Pixels { y, .. } => {
+                        if state.scroll_pixels * y < 0. {
+                            state.scroll_pixels = 0.;
+                        }
+                        state.scroll_pixels += y;
+                        let rows = (state.scroll_pixels / height) as isize;
+                        state.scroll_pixels -= rows as f32 * height;
+                        rows
+                    }
                 };
-                Message::Scroll(self.id, (lines.abs().ceil() * lines.signum()) as isize)
+                if rows == 0 {
+                    return None;
+                }
+                Message::Scroll(self.id, rows)
             }
             _ => return None,
         };
@@ -507,4 +523,39 @@ fn inactive_cursor_is_dim_and_block_keeps_text_visible() {
     assert_eq!(cursor_alpha(false, false), 0.35);
     assert_eq!(cursor_alpha(true, false), 0.8);
     assert!((cursor_alpha(true, true) - 0.384).abs() < 0.001);
+}
+
+#[test]
+fn trackpad_accumulates_fractional_rows_before_scrolling() {
+    use canvas::Program;
+    let (_, id) = iced::widget::pane_grid::State::new(());
+    let mut screen = Screen::new();
+    screen.feed(&[b'\n'; 200]);
+    let prefs = Preferences::default();
+    let surface = Surface {
+        screen: &screen,
+        id,
+        active: true,
+        palette: &crate::workspace::catalog()[0],
+        prefs: &prefs,
+        blink: true,
+    };
+    let mut state = Pointer::default();
+    let mut wheel = |y| {
+        surface
+            .update(
+                &mut state,
+                &iced::Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Pixels { x: 0., y },
+                }),
+                Rectangle::with_size(Size::new(700., 500.)),
+                mouse::Cursor::Available(Point::new(50., 50.)),
+            )
+            .and_then(|a| a.into_inner().0)
+    };
+    let half = metrics(&prefs).1 / 2.;
+    assert!(wheel(half).is_none());
+    assert!(matches!(wheel(half), Some(Message::Scroll(_, 1))));
+    assert!(wheel(-half).is_none());
+    assert!(matches!(wheel(-half * 3.), Some(Message::Scroll(_, -2))));
 }

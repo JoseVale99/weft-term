@@ -716,22 +716,26 @@ impl Grid {
         let full = top == 0 && bottom + 1 == self.rows && !self.alt_active;
         if full {
             // As in reflow, keep wrapped runs intact and pad short rows on read.
-            let row = &self.screen().cells[..cols];
-            let used = if self.screen().wraps[0] != 0 {
+            let row = &self.main.cells[..cols];
+            let wrap = self.main.wraps[0];
+            let used = if wrap != 0 {
                 cols
             } else {
                 row.iter()
                     .rposition(|cell| *cell != Cell::default())
                     .map_or(0, |x| x + 1)
             };
-            let line = row[..used].to_vec();
-            self.scrollback.push_back(HistoryRow {
-                cells: line,
-                wrap: self.screen().wraps[0],
-            });
-            while self.scrollback.len() > SCROLLBACK_LIMIT {
-                self.scrollback.pop_front();
-            }
+            // Recycle equal-sized buffers without retaining long lines for short output.
+            let cells = if self.scrollback.len() == SCROLLBACK_LIMIT
+                && let Some(mut oldest) = self.scrollback.pop_front()
+                && oldest.cells.len() == used
+            {
+                oldest.cells.copy_from_slice(&row[..used]);
+                oldest.cells
+            } else {
+                row[..used].to_vec()
+            };
+            self.scrollback.push_back(HistoryRow { cells, wrap });
         }
         let start = (top + 1) * cols;
         let end = (bottom + 1) * cols;

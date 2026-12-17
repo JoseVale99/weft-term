@@ -204,9 +204,20 @@ impl App {
             return Some(Message::Open(Panel::Prompt(crate::prompt::Kind::Command)));
         }
         let key = format!("{code:?}");
+        let keys = &self.prefs.desktop.shortcuts;
         let b = BINDINGS
             .iter()
-            .find(|b| b.group == group && (b.get)(&self.prefs.desktop.shortcuts) == &key)?;
+            .find(|b| b.group == group && (b.get)(keys) == &key)
+            .or_else(|| {
+                // Only Command on macOS is both the platform command key and Logo.
+                // Explicit bindings in the unshifted group take precedence.
+                if group != "Ctrl" || !m.logo() || m.control() {
+                    return None;
+                }
+                BINDINGS
+                    .iter()
+                    .find(|b| matches!(b.name, "copy" | "paste") && (b.get)(keys) == &key)
+            })?;
         let id = self.tab().active;
         let screen = self.tab().current();
         let page = screen.term.grid.rows() as isize;
@@ -266,4 +277,38 @@ mod tests {
         assert!(change(&mut keys, 0, "KeyR".into()).is_ok());
         assert_eq!(keys.new_tab, "KeyR");
     }
+}
+
+#[test]
+fn native_clipboard_respects_terminal_focus_and_rebindings() {
+    use iced::keyboard::key::Code;
+    let mut app = App::empty();
+    app.prefs.desktop.shortcuts = Shortcuts::default();
+    let v = Physical::Code(Code::KeyV);
+    assert!(matches!(
+        app.shortcut(v, Modifiers::COMMAND | Modifiers::SHIFT),
+        Some(Message::Clipboard(_))
+    ));
+    assert_eq!(
+        matches!(
+            app.shortcut(Physical::Code(Code::KeyC), Modifiers::LOGO),
+            Some(Message::Copy(_))
+        ),
+        Modifiers::LOGO.command()
+    );
+    let native = app.shortcut(v, Modifiers::LOGO);
+    assert_eq!(
+        matches!(native, Some(Message::Clipboard(_))),
+        Modifiers::LOGO.command()
+    );
+    assert!(
+        app.shortcut(Physical::Code(Code::KeyC), Modifiers::CTRL)
+            .is_none()
+    );
+    app.panel = Some(Panel::Files);
+    app.editor_focused = true;
+    assert!(app.shortcut(v, Modifiers::LOGO).is_none());
+    app.editor_focused = false;
+    app.prefs.desktop.shortcuts.paste = "KeyP".into();
+    assert!(app.shortcut(v, Modifiers::LOGO).is_none());
 }
