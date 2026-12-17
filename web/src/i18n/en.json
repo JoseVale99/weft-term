@@ -129,7 +129,9 @@
   "download": {
     "kicker": "$ download",
     "title": "Download Weft",
-    "description": "Choose your system and package. Automatic detection only suggests the system, never the architecture or distribution.",
+    "description": "Choose a package for your computer, or switch systems to download for another device.",
+    "osLabel": "Operating system",
+    "allSystems": "All systems",
     "version": "Stable version {version}",
     "notes": "Release notes",
     "allReleases": "View releases on GitHub",
