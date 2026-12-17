@@ -746,6 +746,13 @@ impl App {
                 palette: p,
                 prefs: &self.prefs,
                 blink: self.blink,
+                direct_input: (self.panel.is_none()
+                    && self.menu.is_none()
+                    && self.transfer.is_none()
+                    && self.session_error.is_none()
+                    && !self.confirm_restart
+                    && self.pending_leave.is_none())
+                .then(|| true.into()),
             })
             .width(Fill)
             .height(Fill);

@@ -61,6 +61,7 @@ pub struct Screen {
     pub node: String,
     pub shell: String,
     pub prompt_ready: bool,
+    pub awaiting_echo: std::cell::Cell<bool>,
     pub prompt_epoch: u64,
     pub epoch: u64,
     pub started_with: Option<crate::shell_settings::Options>,
@@ -93,6 +94,7 @@ impl Screen {
             node: String::new(),
             shell: String::new(),
             prompt_ready: false,
+            awaiting_echo: false.into(),
             prompt_epoch: 0,
             epoch: 0,
             started_with: None,
@@ -263,6 +265,25 @@ impl Screen {
         self.matches.get_mut().query.clear();
         self.links.take();
         self.cache.clear();
+    }
+    /// Only bypass the application update when no UI state needs clearing.
+    /// Failure leaves the key unhandled so the usual error path still runs.
+    pub fn queue_live_text(&self, text: &str) -> bool {
+        if text.is_empty()
+            || self.prompt_ready
+            || self.directory_fallback
+            || self.offset != 0
+            || self.selection.is_some()
+            || self.error.is_some()
+        {
+            return false;
+        }
+        let Some(tx) = &self.input else { return false };
+        if tx.try_send(text.as_bytes().to_vec()).is_err() {
+            return false;
+        }
+        self.awaiting_echo.set(true);
+        true
     }
     pub fn write(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() {
@@ -695,4 +716,27 @@ fn committed_text_preserves_utf8_without_reconstructing_the_physical_key() {
         );
     }
     assert!(encode(Key::Character("a"), Modifiers::empty(), None).is_empty());
+}
+
+#[test]
+fn direct_input_defers_state_changes_and_backpressure_to_normal_dispatch() {
+    let mut s = Screen::new();
+    let (tx, rx) = sync_channel(1);
+    s.input = Some(std::sync::Arc::new(tx));
+    s.offset = 1;
+    assert!(!s.queue_live_text("x"));
+    s.offset = 0;
+    s.selection = Some((0, 1));
+    assert!(!s.queue_live_text("x"));
+    s.selection = None;
+    s.prompt_ready = true;
+    assert!(!s.queue_live_text("x"));
+    s.prompt_ready = false;
+    assert!(!s.awaiting_echo.get());
+    assert!(s.queue_live_text("ñ"));
+    assert!(s.awaiting_echo.take());
+    assert!(!s.queue_live_text("b"));
+    assert!(!s.awaiting_echo.get());
+    assert_eq!(rx.try_recv().unwrap(), "ñ".as_bytes());
+    assert!(rx.try_recv().is_err());
 }

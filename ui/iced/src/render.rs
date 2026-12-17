@@ -48,6 +48,7 @@ pub struct Surface<'a> {
     pub palette: &'a Palette,
     pub prefs: &'a Preferences,
     pub blink: bool,
+    pub direct_input: Option<std::cell::Cell<bool>>,
 }
 #[derive(Default)]
 pub struct Pointer {
@@ -97,6 +98,42 @@ impl canvas::Program<Message> for Surface<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
+        // A normal key at the live edge doesn't change any visible state
+        // until the PTY responds. Let that output drive the next frame.
+        if self.active
+            && let Some(direct) = &self.direct_input
+        {
+            match event {
+                iced::Event::Keyboard(key @ iced::keyboard::Event::KeyPressed { .. }) => {
+                    if direct.get()
+                        && let iced::keyboard::Event::KeyPressed {
+                            key: iced::keyboard::Key::Character(_),
+                            modifiers,
+                            text: Some(text),
+                            ..
+                        } = key
+                        && modifiers.is_empty()
+                        && self.screen.queue_live_text(text)
+                    {
+                        return Some(canvas::Action::capture());
+                    }
+                    // Queue remaining keys in this view synchronously. Falling back
+                    // to the asynchronous subscription here can reorder keystrokes.
+                    direct.set(false);
+                    return Some(
+                        canvas::Action::publish(Message::Keyboard(key.clone())).and_capture(),
+                    );
+                }
+                iced::Event::Mouse(
+                    mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. },
+                )
+                | iced::Event::Touch(iced::touch::Event::FingerPressed { .. })
+                | iced::Event::Window(
+                    iced::window::Event::Unfocused | iced::window::Event::FileDropped(_),
+                ) => direct.set(false),
+                _ => {}
+            }
+        }
         let grid = &self.screen.term.grid;
         let (width, height, padding) = metrics(self.prefs);
         match event {
@@ -420,6 +457,7 @@ mod tests {
                 palette: p,
                 prefs: &prefs,
                 blink: true,
+                direct_input: None,
             }
             .update(
                 state,
@@ -467,6 +505,7 @@ mod tests {
             palette: &crate::workspace::catalog()[0],
             prefs: &Preferences::default(),
             blink: true,
+            direct_input: None,
         };
         let pos = Point::new(240., 140.);
         let msg = surface
@@ -539,6 +578,7 @@ fn trackpad_accumulates_fractional_rows_before_scrolling() {
         palette: &crate::workspace::catalog()[0],
         prefs: &prefs,
         blink: true,
+        direct_input: None,
     };
     let mut state = Pointer::default();
     let mut wheel = |y| {
@@ -558,4 +598,65 @@ fn trackpad_accumulates_fractional_rows_before_scrolling() {
     assert!(matches!(wheel(half), Some(Message::Scroll(_, 1))));
     assert!(wheel(-half).is_none());
     assert!(matches!(wheel(-half * 3.), Some(Message::Scroll(_, -2))));
+}
+
+#[test]
+fn focused_text_queues_once_without_requesting_an_extra_frame() {
+    use canvas::Program;
+    use iced::keyboard::{Event, Key, Modifiers, key};
+    let (_, id) = iced::widget::pane_grid::State::new(());
+    let mut screen = Screen::new();
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    screen.input = Some(std::sync::Arc::new(tx));
+    let mut surface = Surface {
+        screen: &screen,
+        id,
+        active: true,
+        palette: &crate::workspace::catalog()[0],
+        prefs: &Preferences::default(),
+        blink: true,
+        direct_input: Some(true.into()),
+    };
+    let event = iced::Event::Keyboard(Event::KeyPressed {
+        key: Key::Character("e".into()),
+        modified_key: Key::Character("é".into()),
+        physical_key: key::Physical::Code(key::Code::KeyE),
+        location: iced::keyboard::Location::Standard,
+        modifiers: Modifiers::empty(),
+        text: Some("é".into()),
+        repeat: false,
+    });
+    let dispatch = |surface: &Surface<'_>| {
+        surface.update(
+            &mut Pointer::default(),
+            &event,
+            Rectangle::with_size(Size::new(700., 500.)),
+            mouse::Cursor::Unavailable,
+        )
+    };
+    let (msg, _, status) = dispatch(&surface).expect("key captured").into_inner();
+    assert!(msg.is_none());
+    assert_eq!(status, iced::event::Status::Captured);
+    assert_eq!(rx.try_recv().unwrap(), "é".as_bytes());
+    surface.active = false;
+    assert!(dispatch(&surface).is_none());
+    surface.active = true;
+    let mut shortcut = event.clone();
+    if let iced::Event::Keyboard(Event::KeyPressed { modifiers, .. }) = &mut shortcut {
+        *modifiers = Modifiers::CTRL;
+    }
+    let first = surface.update(
+        &mut Pointer::default(),
+        &shortcut,
+        Rectangle::with_size(Size::new(700., 500.)),
+        mouse::Cursor::Unavailable,
+    );
+    // A queued control key and the following text must use the same FIFO,
+    // even when both events arrive before the next application update.
+    for action in [first, dispatch(&surface)] {
+        let (message, _, status) = action.expect("queued key").into_inner();
+        assert!(matches!(message, Some(Message::Keyboard(_))));
+        assert_eq!(status, iced::event::Status::Captured);
+    }
+    assert!(rx.try_recv().is_err());
 }

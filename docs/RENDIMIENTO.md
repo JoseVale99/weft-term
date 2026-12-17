@@ -70,3 +70,45 @@ python3 ui/iced/measure_project.py /ruta/al/proyecto --opencode
 
 El proyecto de confianza debe tener instaladas sus dependencias de PHP y
 Node. El ensayo ejecuta los comandos del proyecto en una copia temporal.
+
+## Latencia de entrada con tres paneles en Fedora
+
+La rama `codex/input-latency`, basada en el merge 51f58ed de 0.2.1,
+envía texto sin modificadores directamente a la cola de la PTY cuando
+la terminal activa no necesita actualizar selección, prompt ni historial.
+La salida del programa provoca el redibujado. Si una tecla necesita una
+acción de interfaz, las siguientes teclas del mismo lote pasan por la misma
+cola de mensajes para conservar el orden. Se mantuvo la sincronización gráfica.
+
+Se comparó el binario local de release con Warp stable 2026.12.09.08.19
+en dos pantallas virtuales KWin con Xwayland. Cada aplicación tuvo una
+ventana de 1440 × 900, tres paneles con zsh y un proceso Python en modo
+raw por panel. La disposición de los paneles y las fuentes fueron las propias
+de cada aplicación. Tras una ronda de calentamiento se alternó el orden
+durante 120 rondas cada 10 segundos. En cada ronda, cada sonda escribió
+2000 líneas. Después de esperar 550 ms desde la última ráfaga se enfocó
+cada panel y se midió desde la inyección de una tecla con XTest hasta el
+cambio de color de un píxel de la pantalla virtual, consultado cada 1 ms.
+Las seis sondas recibieron todas las entradas.
+
+| Medida en 20 minutos | Weft optimizado | Warp |
+| --- | ---: | ---: |
+| Mediana de 360 respuestas | 6,32 ms | 9,23 ms |
+| Percentil 95 por rango más próximo | 12,44 ms | 19,37 ms |
+| Máximo | 26,89 ms | 28,69 ms |
+| Mediana de 120 muestras de PSS | 147,30 MiB | 552,14 MiB |
+| CPU acumulada | 5,07 s | 27,82 s |
+| CPU media de un núcleo | 0,42 % | 2,32 % |
+
+Se contabilizó Weft frente al proceso de Warp y sus dos auxiliares warp.
+Se excluyeron shells, sondas, compositor y procesos externos. La medición
+no incluye teclado físico ni monitor y no representa escritura durante
+una ráfaga, edición con IME o una prueba nativa de Wayland, Windows o macOS.
+En otra ejecución con el mismo protocolo, Weft 0.2.1 registró 15,99 ms
+de mediana, 26,12 ms de p95, 146,97 MiB y 5,36 s de CPU acumulada.
+La variación de PSS entre ambas corridas fue de 0,33 MiB.
+
+Para comprobar el orden se enviaron 50 repeticiones de letras intercaladas
+con flecha izquierda, Ctrl+C y retroceso por panel con 2 ms de retardo.
+Cada sonda recibió los 800 bytes esperados, tanto en la prueba independiente
+como al terminar la carga prolongada.
