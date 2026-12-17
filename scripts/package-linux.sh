@@ -67,6 +67,6 @@ fi
 echo "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  $runtime" | sha256sum -c -
 image="$out/Weft_${version}_amd64.AppImage"
 cp "$runtime" "$image"
-mksquashfs "$root" "$stage/root.sfs" -all-root -noappend -comp xz -no-progress
+mksquashfs "$root" "$stage/root.sfs" -all-root -noappend -comp zstd -no-progress
 cat "$stage/root.sfs" >> "$image"
 chmod 755 "$image"

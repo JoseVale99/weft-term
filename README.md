@@ -36,14 +36,14 @@
 <p align="center">
   <img src="docs/screenshots/weft-desktop.png" width="100%" alt="Weft 0.1.5 desktop workspace">
   <br>
-  <sub>Stable desktop · v0.1.5</sub>
+  <sub>Previous desktop · v0.1.5</sub>
 </p>
 
 Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brings terminal sessions, project files, structured command history, and an optional AI assistant into a single desktop application.
 
 This branch builds the native desktop with [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
 
-The features below describe the current source tree. The [published native preview](https://github.com/JoseVale99/weft-term/releases/tag/native-0.2.0-alpha.3) predates the new prompt menus, session restoration, and editor updates.
+[Weft 0.2.0](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.0) is the first stable native release. It keeps a separate workspace profile and supports importing saved workspaces from 0.1.5.
 
 ---
 
@@ -128,7 +128,7 @@ The features below describe the current source tree. The [published native previ
 
 ## Screenshots
 
-The screenshots below show the stable 0.1.5 design reference.
+The screenshots below show the previous 0.1.5 desktop.
 
 <table>
   <tr>
@@ -149,25 +149,24 @@ The screenshots below show the stable 0.1.5 design reference.
 
 ## Download & Install
 
-Choose the [stable release](https://github.com/JoseVale99/weft-term/releases/latest) for the previous desktop or the [native preview](https://github.com/JoseVale99/weft-term/releases/tag/native-0.2.0-alpha.3) to try Iced. The native preview keeps its own session data and can run alongside the stable desktop.
+Download [Weft 0.2.0](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.0) for your operating system. The [release notes](docs/releases/v0.2.0.md) include direct links and upgrade details.
 
 ### Linux
 
-Extract the Linux x86-64 archive and keep `weft-iced` and `weft-iced-bin` together. Run the launcher from the extracted directory.
+Install the x86-64 RPM or DEB with your distribution's package manager. Launch Weft from your application menu or run `weft-iced`. To use the standalone AppImage, run the following commands in your downloads folder.
 
 ```bash
-./weft-iced
+chmod +x Weft_0.2.0_amd64.AppImage
+./Weft_0.2.0_amd64.AppImage
 ```
-
-The launcher prefers a low-power GPU when available. Use `./weft-iced --opengl` to try OpenGL on compatible hardware.
 
 ### macOS
 
-Extract the experimental macOS x86-64 archive on an Intel Mac and run `./weft-iced` from the extracted directory.
+Choose the arm64 disk image for Apple silicon or the x86_64 image for Intel. Open the DMG and drag Weft to Applications. The application is ad hoc signed and has not been notarized.
 
 ### Windows
 
-Extract the experimental Windows x86-64 ZIP archive and run `weft-iced.exe`.
+Run the x64 setup executable to install Weft for your account. Open Weft Native from the Start menu. The installer is unsigned.
 
 ### Integrity Verification
 
@@ -178,6 +177,12 @@ Download `SHA256SUMS` from the same release as your archive. Compare the matchin
 ## Terminal Integration
 
 Weft extends traditional terminal sessions with structured command blocks, customizable prompts, and workspace-aware navigation.
+
+### Completion and typography
+
+At a shell prompt, press `Ctrl+Shift+Space` and type part of a command. Choose a suggestion to insert it without running it. Suggestions combine common commands with executable names from the current pane's command blocks. Tab continues to use your shell's completions.
+
+Choose a font in **Settings > Appearance > Text and cursor**. The preview includes programming operators so you can check ligature support before saving. Copying a ligature preserves its original characters.
 
 ### Command Blocks
 
@@ -205,7 +210,7 @@ Weft starts with one terminal by default. Double-click a tab to rename it. Closi
 
 Enable **Settings > Appearance > Panes > Restore tabs and panes at startup** to save up to 32 panes when the window closes. Weft restores tab names, working directories, splits, and focus. Each pane starts a fresh shell. Previous commands, running processes, and scrollback stay out of the saved layout.
 
-Drag the divider to resize the **File Explorer**. Open UTF-8 files up to 64 KiB, use **Back** to keep a draft in memory while browsing, and press `Ctrl+S` to save. The editor checks for changes on disk before replacing a file.
+Drag the divider to resize the **File Explorer**. Open UTF-8 files up to 2 MiB with lines up to 64 KiB, use **Back** to keep a draft in memory while browsing, and press `Ctrl+S` to save. The editor checks for changes on disk before replacing a file.
 
 ---
 
@@ -263,6 +268,8 @@ Build and package the portable Linux desktop from the repository root.
 ```bash
 cargo build --release --locked --manifest-path ui/iced/Cargo.toml
 bash scripts/package-native.sh
+# RPM, DEB and AppImage require rpmbuild, dpkg-deb, curl and mksquashfs.
+bash scripts/package-linux.sh
 ```
 
 The archive is written to `ui/iced/target/`. The [release workflow](.github/workflows/release.yml) packages the Linux, macOS, and Windows builds after validation.
@@ -350,7 +357,7 @@ cargo clippy --locked --release --all-targets -- -D warnings
 cargo test --locked --release
 ```
 
-CI checks Linux, Intel macOS, and Windows. The Linux job launches the portable package with three PTYs under Xvfb.
+CI checks Linux, Windows, and macOS on Intel and Apple silicon. The Linux job launches the portable package with three PTYs under Xvfb.
 
 [Continuous Integration](.github/workflows/ci.yml) ·
 [Release Workflow](.github/workflows/release.yml)
