@@ -2,6 +2,7 @@ import type { OperatingSystem } from '../lib/release.ts';
 
 interface DownloadOptions {
   userAgent?: string;
+  selectedOS?: string;
   clipboard?: Pick<Clipboard, 'writeText'>;
 }
 
@@ -22,7 +23,7 @@ export function setupDownloads(root: HTMLElement, options: DownloadOptions = {})
   const select = picker?.querySelector('select');
   if (picker && select) {
     const groups = root.querySelectorAll<HTMLElement>('[data-os-group]');
-    const initial = Array.from(select.options).find(option => option.value === os);
+    const initial = Array.from(select.options).find(option => option.value === (options.selectedOS ?? os));
     (initial ?? select.options[0]).selected = true;
 
     function filterDownloads(value: string) {

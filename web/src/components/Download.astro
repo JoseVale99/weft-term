@@ -99,10 +99,6 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
   </div>
 </section>
 
-<script>
-  import { setupDownloads } from '../scripts/download.ts';
-  document.querySelectorAll<HTMLElement>('[data-downloads]').forEach((root) => setupDownloads(root));
-</script>
 
 <style>
   [data-copy-status][data-state='error'] {
