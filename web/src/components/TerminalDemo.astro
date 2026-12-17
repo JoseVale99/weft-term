@@ -42,19 +42,6 @@ const { messages } = Astro.props;
   <p class="border-t border-border px-4 py-2 text-[0.62rem] text-muted" aria-hidden="true">{messages.note}</p>
 </figure>
 
-<script>
-  import { animateTerminal } from '../scripts/terminal.ts';
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  document.querySelectorAll<HTMLElement>('[data-terminal]').forEach((root) => {
-    if (reducedMotion || !("IntersectionObserver" in window)) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      observer.disconnect();
-      void animateTerminal(root);
-    }, { threshold: 0.25 });
-    observer.observe(root);
-  });
-</script>
 
 <style>
   .terminal-cursor::after {

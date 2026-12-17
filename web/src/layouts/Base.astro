@@ -1,5 +1,6 @@
 ---
 import '../styles/theme.css';
+import { ClientRouter } from 'astro:transitions';
 import { localePath, locales, openGraphLocales, site, type Locale } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
 
@@ -22,6 +23,7 @@ const socialImage = new URL('/og.png', base);
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width" />
     <meta name="generator" content={Astro.generator} />
+    {!noindex && <ClientRouter fallback="swap" />}
     <title>{title}</title>
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex" />}
