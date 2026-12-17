@@ -311,7 +311,7 @@ impl canvas::Program<Message> for Surface<'_> {
                                 color: fg,
                                 font,
                                 size: f32::from(self.prefs.font).into(),
-                                shaping: iced::advanced::text::Shaping::Advanced,
+                                shaping: crate::typography::TERMINAL_SHAPING,
                                 ..Default::default()
                             });
                         }

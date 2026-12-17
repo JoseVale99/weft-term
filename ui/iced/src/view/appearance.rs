@@ -130,7 +130,7 @@ impl App {
         let span = |value: &str, color| {
             label(value, color, prefs.font.into())
                 .font(font)
-                .shaping(iced::widget::text::Shaping::Advanced)
+                .shaping(crate::typography::TERMINAL_SHAPING)
                 .line_height(iced::widget::text::LineHeight::Absolute(iced::Pixels(
                     height,
                 )))
@@ -192,6 +192,7 @@ impl App {
             );
         } else {
             sample = sample.push(span("test result: ok", p.ansi[2]));
+            sample = sample.push(span(crate::typography::OPERATOR_SAMPLE, p.fg));
         }
         let (w, h) = match prefs.cursor {
             1 => (2., height),
