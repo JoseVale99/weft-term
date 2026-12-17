@@ -744,7 +744,7 @@ fn list_dir(project: &Path, arguments: &weft_agent::Value) -> io::Result<String>
 }
 
 fn git_status(project: &Path) -> io::Result<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::platform::git_command()
         .args(["status", "--short", "--branch"])
         .current_dir(project)
         .output()?;
