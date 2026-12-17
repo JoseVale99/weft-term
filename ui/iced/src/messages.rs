@@ -141,6 +141,9 @@ impl App {
             "Seleccionando archivo…" => "Selecting file…",
             "Seleccionar archivo TOML" => "Select a TOML file",
             "Panel derecho" => "Right panel",
+            "Seleccionar vista" => "Select viewport",
+            "Completar comando" => "Complete command",
+            "Insertar sin ejecutar" => "Insert without running",
             "Historial" => "History",
             "Selección" => "Selection",
             "Clic derecho o" => "Right-click or",
@@ -180,7 +183,9 @@ impl App {
             "Formato de líneas incompatible" => "Unsupported line endings",
             "No se pudo consultar el repositorio Git" => "Could not read the Git repository",
             "Solo lectura" => "Read only",
-            "Solo texto UTF-8 de hasta 64 KiB" => "Only UTF-8 text up to 64 KiB is supported",
+            "Solo texto UTF-8 de hasta 2 MiB y 64 KiB por línea" => {
+                "UTF-8 only, up to 2 MiB and 64 KiB per line"
+            }
             "El archivo supera los 64 KiB" => "File exceeds 64 KiB",
             "Se requiere un archivo de texto" => "Select a text file",
             "TOML copiado al portapapeles" => "TOML copied to clipboard",

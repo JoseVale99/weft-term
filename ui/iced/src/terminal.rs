@@ -462,6 +462,18 @@ impl Screen {
 pub fn encode(key: Key<&str>, mods: Modifiers, text: Option<&str>) -> Vec<u8> {
     let value = match key {
         Key::Named(n) => match n {
+            Named::F1 => "\x1bOP",
+            Named::F2 => "\x1bOQ",
+            Named::F3 => "\x1bOR",
+            Named::F4 => "\x1bOS",
+            Named::F5 => "\x1b[15~",
+            Named::F6 => "\x1b[17~",
+            Named::F7 => "\x1b[18~",
+            Named::F8 => "\x1b[19~",
+            Named::F9 => "\x1b[20~",
+            Named::F10 => "\x1b[21~",
+            Named::F11 => "\x1b[23~",
+            Named::F12 => "\x1b[24~",
             Named::Enter => "\r",
             Named::Backspace => "\x7f",
             Named::Escape => "\x1b",
@@ -654,6 +666,14 @@ mod tests {
 
     #[test]
     fn input() {
+        assert_eq!(
+            encode(Key::Named(Named::F1), Modifiers::empty(), None),
+            b"\x1bOP"
+        );
+        assert_eq!(
+            encode(Key::Named(Named::F10), Modifiers::empty(), None),
+            b"\x1b[21~"
+        );
         assert_eq!(encode(Key::Character("c"), Modifiers::CTRL, None), [3]);
         assert_eq!(
             encode(Key::Named(Named::ArrowLeft), Modifiers::empty(), None),
