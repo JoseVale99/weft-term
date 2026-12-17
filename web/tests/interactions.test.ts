@@ -180,3 +180,21 @@ test('switching language restores the selected OS, screenshot and expanded conte
   must(translated, '[data-controls] button').click();
   assert.equal(must(translated, '#project').hidden, true);
 });
+
+test('theme toggle reflects the initial palette and works without storage', async () => {
+  const { setupTheme } = await import('../src/scripts/theme.ts');
+  const { document } = parseHTML('<html data-theme="light"><body><button data-theme-toggle hidden></button></body></html>');
+  const toggle = must(document, 'button');
+  const saved: string[] = [];
+  setupTheme(document, theme => { saved.push(theme); });
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  toggle.click();
+  assert.equal(document.documentElement.dataset.theme, 'dark');
+  assert.deepEqual(saved, ['dark']);
+  setupTheme(document, () => { throw new Error('Blocked'); });
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  toggle.click();
+  assert.equal(document.documentElement.dataset.theme, 'light');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+});
