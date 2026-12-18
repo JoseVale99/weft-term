@@ -1,5 +1,5 @@
 {
-  "tag": "v0.2.7",
+  "tag": "v0.2.8",
   "checksums": "SHA256SUMS",
   "packages": [
     {
@@ -7,42 +7,42 @@
       "os": "linux",
       "architecture": "x86_64",
       "format": "rpm",
-      "file": "Weft-0.2.7-1.x86_64.rpm"
+      "file": "Weft-0.2.8-1.x86_64.rpm"
     },
     {
       "id": "linux-deb",
       "os": "linux",
       "architecture": "amd64",
       "format": "deb",
-      "file": "Weft_0.2.7_amd64.deb"
+      "file": "Weft_0.2.8_amd64.deb"
     },
     {
       "id": "linux-appimage",
       "os": "linux",
       "architecture": "amd64",
       "format": "appimage",
-      "file": "Weft_0.2.7_amd64.AppImage"
+      "file": "Weft_0.2.8_amd64.AppImage"
     },
     {
       "id": "windows-exe",
       "os": "windows",
       "architecture": "x86_64",
       "format": "exe",
-      "file": "Weft_0.2.7_x64-setup.exe"
+      "file": "Weft_0.2.8_x64-setup.exe"
     },
     {
       "id": "macos-arm64",
       "os": "macos",
       "architecture": "arm64",
       "format": "dmg",
-      "file": "Weft_0.2.7_arm64.dmg"
+      "file": "Weft_0.2.8_arm64.dmg"
     },
     {
       "id": "macos-x86_64",
       "os": "macos",
       "architecture": "x86_64",
       "format": "dmg",
-      "file": "Weft_0.2.7_x86_64.dmg"
+      "file": "Weft_0.2.8_x86_64.dmg"
     }
   ]
 }
