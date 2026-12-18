@@ -4,6 +4,7 @@
     "description": "Weft es una terminal nativa en Rust con paneles, bloques de comandos, editor, Git local y un asistente de IA opcional."
   },
   "skip": "Saltar al contenido",
+  "preview": {"close": "Cerrar", "previous": "Anterior", "next": "Siguiente", "zoom": "Ampliar imagen"},
   "nav": {
     "label": "Navegación principal",
     "features": "Funciones",
@@ -103,8 +104,8 @@
       },
       {
         "title": "Apariencia",
-        "caption": "Vista previa inmediata de tipografía, tamaño y cursor.",
-        "alt": "Ajustes de tipografía y cursor con vista previa de la terminal."
+        "caption": "Temas, tipografía y cursor personalizables.",
+        "alt": "Panel de apariencia de Weft con opciones para personalizar la terminal."
       }
     ]
   },
