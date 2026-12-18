@@ -31,6 +31,95 @@ const socialImage = new URL('/og.png', base);
           ? theme : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
       })();
     </script>
+    <style is:inline>
+      .weft-loader {
+        --weft-loader-bg: rgb(8 13 18);
+        --weft-loader-glow-left: rgb(21 76 67);
+        --weft-loader-glow-right: rgb(24 54 92);
+        --weft-loader-ink: rgb(244 247 250);
+        --weft-loader-muted: rgb(171 186 202);
+        --weft-loader-accent: rgb(118 239 194);
+        --weft-loader-track: rgba(42, 47, 56, 0.65);
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 1.25rem;
+        background: radial-gradient(ellipse at 35% 52%, var(--weft-loader-glow-left), transparent 49%),
+          radial-gradient(ellipse at 78% 46%, var(--weft-loader-glow-right), transparent 44%),
+          var(--weft-loader-bg);
+        color: var(--weft-loader-ink);
+        transition: opacity 380ms ease, visibility 380ms ease;
+      }
+      :root[data-theme="light"] .weft-loader {
+        --weft-loader-bg: rgb(247 250 252);
+        --weft-loader-glow-left: rgb(198 244 230);
+        --weft-loader-glow-right: rgb(214 232 255);
+        --weft-loader-ink: rgb(17 35 52);
+        --weft-loader-muted: rgb(67 88 106);
+        --weft-loader-accent: rgb(0 105 78);
+        --weft-loader-track: rgba(203, 216, 225, 0.8);
+      }
+      .weft-loader-mark {
+        display: flex;
+        align-items: baseline;
+        gap: 0.55rem;
+        font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+        font-size: clamp(2rem, 7vw, 2.75rem);
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        line-height: 1;
+      }
+      .weft-loader-prompt {
+        font-family: "JetBrains Mono", ui-monospace, Consolas, monospace;
+        font-size: 0.62em;
+        font-weight: 400;
+        letter-spacing: 0;
+        color: var(--weft-loader-accent);
+      }
+      .weft-loader-spinner {
+        width: 2rem;
+        height: 2rem;
+        border-radius: 999px;
+        border: 2px solid var(--weft-loader-track);
+        border-top-color: var(--weft-loader-accent);
+        border-right-color: var(--weft-loader-accent);
+        animation: weft-loader-spin 700ms linear infinite;
+      }
+      html[data-loaded="true"] .weft-loader {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      @keyframes weft-loader-spin {
+        to { transform: rotate(360deg); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .weft-loader { transition: none; }
+        .weft-loader-spinner { animation: none; }
+      }
+    </style>
+    <noscript><style>.weft-loader { display: none; }</style></noscript>
+    <script is:inline>
+      // Keep the boot screen visible until the page has loaded, with a timeout fallback.
+      (() => {
+        const root = document.documentElement;
+        const started = performance.now();
+        const minimum = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350;
+        let settled = false;
+        const settle = () => {
+          if (settled) return;
+          settled = true;
+          setTimeout(() => { root.dataset.loaded = 'true'; }, Math.max(0, minimum - (performance.now() - started)));
+        };
+        if (document.readyState === 'complete') settle();
+        else window.addEventListener('load', settle, { once: true });
+        window.setTimeout(settle, 5000);
+        document.addEventListener('astro:after-swap', () => { root.dataset.loaded = 'true'; });
+      })();
+    </script>
     <meta name="generator" content={Astro.generator} />
     {!noindex && <ClientRouter fallback="swap" />}
     <title>{title}</title>
@@ -60,6 +149,13 @@ const socialImage = new URL('/og.png', base);
     <meta name="twitter:image:alt" content="Weft" />
   </head>
   <body>
+    <div class="weft-loader" aria-hidden="true">
+      <div class="weft-loader-mark">
+        <span class="weft-loader-prompt">&gt;_</span>
+        <span>Weft</span>
+      </div>
+      <span class="weft-loader-spinner"></span>
+    </div>
     <a class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-accent focus:px-4 focus:py-3 focus:text-surface" href="#content">
       {messages.skip}
     </a>

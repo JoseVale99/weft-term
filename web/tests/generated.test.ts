@@ -17,6 +17,7 @@ for (const route of routes) {
     const html = await readFile(join(dist, route.file), 'utf8');
     const { document } = parseHTML(html);
     assert.equal(document.documentElement.lang, route.lang);
+    assert.ok(document.querySelector('body > .weft-loader .weft-loader-spinner'));
     assert.equal(document.querySelectorAll('h1').length, 1);
     assert.equal(document.querySelector('link[rel="canonical"]')?.getAttribute('href'), `https://www.weft.qd.je${route.path}`);
     assert.equal(document.querySelector('link[hreflang="x-default"]')?.getAttribute('href'), 'https://www.weft.qd.je/');
