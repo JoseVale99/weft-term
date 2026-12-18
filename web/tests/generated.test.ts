@@ -95,3 +95,19 @@ test('404, sitemap, robots, and cache headers are generated', async () => {
   assert.match(headers, /max-age=31536000, immutable/);
   assert.doesNotMatch(headers, /X-Robots-Tag: noindex/);
 });
+
+for (const route of routes) {
+  test(`${route.path} section links open the full landing page at clean URLs`, async () => {
+    const { document } = parseHTML(await readFile(join(dist, route.file), 'utf8'));
+    for (const id of ['features', 'screenshots', 'download']) {
+      const path = route.path + id + '/';
+      assert.ok(document.querySelector(`nav a[href="${path}"]`));
+      if (id === 'download') assert.ok(document.querySelector(`#hero a[href="${path}"]`));
+      const page = parseHTML(await readFile(join(dist, path, 'index.html'), 'utf8')).document;
+      assert.equal(page.documentElement.lang, route.lang);
+      assert.ok(page.getElementById(id));
+      assert.ok(page.getElementById('hero'));
+      assert.equal(page.querySelector('link[rel="canonical"]')?.getAttribute('href'), 'https://www.weft.qd.je' + route.path);
+    }
+  });
+}

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
-import { defaultLocale, locales, site } from './src/config/site.ts';
+import { defaultLocale, localePath, locales, site } from './src/config/site.ts';
 
 export default defineConfig({
   site: site.url,
@@ -15,7 +15,7 @@ export default defineConfig({
     routing: { prefixDefaultLocale: false },
   },
   integrations: [
-    sitemap({ filter: (page) => !page.endsWith('/404/') }),
+    sitemap({ filter: (page) => locales.some(locale => new URL(page).pathname === localePath(locale)) }),
     {
       name: 'weft-pages-preview-headers',
       hooks: {

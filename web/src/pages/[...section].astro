@@ -1,0 +1,18 @@
+---
+import { locales, sectionHref, site, type Locale } from '../config/site.ts';
+import { getDictionary } from '../i18n/index.ts';
+import Landing from '../layouts/Landing.astro';
+
+export function getStaticPaths() {
+  return locales.flatMap(locale => site.sections
+    .filter(({ id, visible }) => visible && id !== 'hero')
+    .map(({ id }) => ({
+      params: { section: sectionHref(locale, id).slice(1, -1) },
+      props: { locale },
+    })));
+}
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+---
+<Landing {locale} messages={getDictionary(locale)} />

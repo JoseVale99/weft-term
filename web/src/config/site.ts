@@ -57,7 +57,7 @@ export function otherLocale(locale: Locale): Locale {
 }
 
 export function sectionHref(locale: Locale, id: SectionId): string {
-  return `${localePath(locale)}#${id}`;
+  return id === 'hero' ? localePath(locale) : `${localePath(locale)}${id}/`;
 }
 
 export function navigation(config: SiteConfig = site) {
