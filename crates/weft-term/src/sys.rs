@@ -837,10 +837,7 @@ mod windows_glue {
     }
 
     impl ProcThreadAttributes {
-        fn new(
-            hpc: HPCON,
-            job: Option<&std::os::windows::io::OwnedHandle>,
-        ) -> io::Result<Self> {
+        fn new(hpc: HPCON, job: Option<&std::os::windows::io::OwnedHandle>) -> io::Result<Self> {
             use std::os::windows::io::AsRawHandle;
 
             let job_handles = match job {
@@ -874,7 +871,10 @@ mod windows_glue {
             if unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut list_size) } == 0 {
                 return Err(io::Error::last_os_error());
             }
-            let mut attributes = Self { storage, job_handles };
+            let mut attributes = Self {
+                storage,
+                job_handles,
+            };
             let list = attributes.storage.as_mut_ptr().cast::<core::ffi::c_void>();
             // SAFETY: this attribute takes the pseudo-console handle itself as
             // the value, not a pointer to it. Passing the address of a local
