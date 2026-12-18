@@ -229,3 +229,32 @@ test('image preview groups by theme, skips duplicate shots and resets zoom on na
   must(dialog, '[data-close]').click();
   assert.equal(dialog.open, false);
 });
+
+test('appearance carousel wraps, handles swipes and restores the slide across languages', async () => {
+  const { captureView, restoreView } = await import('../src/scripts/locale.ts');
+  const page = () => parseHTML(`<html><body><div data-carousel>
+    <div data-slide></div><div data-slide></div><div data-slide></div>
+    <div data-slide-controls hidden><button data-back></button>
+      <button data-dot></button><button data-dot></button><button data-dot></button>
+      <button data-forward></button>
+    </div></div></body></html>`);
+  const { document, window } = page();
+  restoreView(document);
+  const root = must(document, '[data-carousel]');
+  const active = () => Array.from(root.querySelectorAll('[data-slide]')).map(slide => slide.hasAttribute('hidden'));
+  assert.deepEqual(active(), [false, true, true]);
+  must(root, '[data-back]').click();
+  assert.deepEqual(active(), [true, true, false]);
+  must(root, '[data-forward]').click();
+  assert.deepEqual(active(), [false, true, true]);
+  root.dispatchEvent(Object.assign(new window.Event('touchstart'), { touches: [{ clientX: 150, clientY: 20 }] }));
+  root.dispatchEvent(Object.assign(new window.Event('touchend'), { changedTouches: [{ clientX: 40, clientY: 30 }] }));
+  assert.deepEqual(active(), [true, false, true]);
+  const translated = page().document;
+  restoreView(translated, captureView(document));
+  assert.equal(must(translated, '[data-carousel]').dataset.current, '1');
+  root.dispatchEvent(Object.assign(new window.Event('keydown'), { key: 'ArrowRight' }));
+  assert.deepEqual(active(), [true, true, false]);
+  must(root, '[data-dot]').click();
+  assert.deepEqual(active(), [false, true, true]);
+});
