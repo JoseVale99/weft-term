@@ -62,6 +62,12 @@ for (const route of routes) {
       assert.equal(document.querySelectorAll('[data-dot]').length, settings.length);
       assert.equal(links[0].querySelector('img')?.getAttribute('src'), hero.getAttribute('src'));
       for (const link of links) {
+        const isSpanish = route.lang === 'es';
+        assert.equal(link.getAttribute('href')?.includes('/es-'), isSpanish);
+        assert.equal(link.querySelector('img')?.getAttribute('src')?.includes('/es-'), isSpanish);
+        for (const source of link.querySelectorAll('source')) {
+          assert.equal(source.getAttribute('srcset')?.includes('/es-'), isSpanish);
+        }
         assert.equal(link.getAttribute('href')?.includes('-paper.'), theme === 'light');
         assert.equal(link.querySelector('img')?.getAttribute('src')?.includes('-paper.'), theme === 'light');
       }

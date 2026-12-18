@@ -41,7 +41,7 @@ const { locale, messages } = Astro.props;
       {messages.hero.platforms.map((platform) => <li>{platform}</li>)}
     </ul>
     <div class="enter mt-8 w-full max-w-[60rem] sm:mt-12">
-      <ProductShot shot="terminal" title={messages.screenshots.items[0].title}
+      <ProductShot {locale} shot="terminal" title={messages.screenshots.items[0].title}
         alt={messages.screenshots.items[0].alt} openLabel={messages.screenshots.open} priority />
     </div>
   </div>

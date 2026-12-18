@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { localePath, navigation, site, validateSiteConfig, type SiteConfig } from '../src/config/site.ts';
-import { validateDictionaries } from '../src/i18n/index.ts';
+import { localeFromPath, localePath, navigation, site, validateSiteConfig, type SiteConfig } from '../src/config/site.ts';
+import { getDictionary, validateDictionaries } from '../src/i18n/index.ts';
 
 test('default locale controls both routes without component changes', () => {
   const swapped: SiteConfig = { ...site, defaultLocale: 'en' };
@@ -42,4 +42,14 @@ test('components use the central palette instead of local hex colors', async () 
       assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/, file);
     }
   }
+});
+
+test('missing pages follow the language prefix and offer the matching home page', () => {
+  for (const path of ['/en/sss', '/en', '/en/a/b']) {
+    const locale = localeFromPath(path);
+    assert.equal(locale, 'en');
+    assert.equal(localePath(locale), '/en/');
+    assert.equal(getDictionary(locale).notFound.home, 'Go to the English home page');
+  }
+  for (const path of ['/english', '/sss', '/foo/en/']) assert.equal(localeFromPath(path), 'es');
 });

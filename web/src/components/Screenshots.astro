@@ -8,7 +8,7 @@ interface Props {
   messages: Messages;
 }
 
-const { messages } = Astro.props;
+const { locale, messages } = Astro.props;
 const shots = ['terminal', 'project'] as const;
 const settings = ['appearance', 'typography', 'prompt', 'windowStyle', 'palette'] as const;
 const { appearance } = messages.screenshots;
@@ -31,7 +31,7 @@ const { appearance } = messages.screenshots;
               <div aria-live="polite">
                 {appearance.map((slide, i) => (
                   <div data-slide class="enter">
-                    <ProductShot title={slide.title} shot={settings[i]} alt={slide.caption} openLabel={`${messages.screenshots.open}: ${slide.title}`} />
+                    <ProductShot {locale} title={slide.title} shot={settings[i]} alt={slide.caption} openLabel={`${messages.screenshots.open}: ${slide.title}`} />
                     <p class="mt-5 text-center text-sm leading-6 text-muted">
                       <strong class="mr-2 text-text">{slide.title}</strong>{slide.caption}
                     </p>
@@ -50,7 +50,7 @@ const { appearance } = messages.screenshots;
             </div>
           ) : (
             <>
-              <ProductShot title={item.title} shot={shots[index]} alt={item.alt} openLabel={`${messages.screenshots.open}: ${item.title}`} />
+              <ProductShot {locale} title={item.title} shot={shots[index]} alt={item.alt} openLabel={`${messages.screenshots.open}: ${item.title}`} />
               <figcaption class="mt-5 text-center text-sm text-muted">
                 <strong class="mr-2 text-text">{item.title}</strong>{item.caption}
               </figcaption>
