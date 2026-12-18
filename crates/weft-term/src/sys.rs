@@ -701,6 +701,7 @@ mod windows_glue {
     pub const S_OK: HRESULT = 0;
     pub const WAIT_OBJECT_0: u32 = 0;
     pub const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
+    const ERROR_ACCESS_DENIED: i32 = 5;
     pub const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
     /// Marks the environment block passed to `CreateProcessW` as UTF-16.
     /// Without it the block is read as ANSI and a wide block is rejected
@@ -829,6 +830,109 @@ mod windows_glue {
     // and its handles are not shared.
     unsafe impl Send for Conpty {}
 
+    /// Owns the backing storage for an initialized process attribute list.
+    struct ProcThreadAttributes {
+        storage: Vec<usize>,
+        job_handles: Vec<StdHandle>,
+    }
+
+    impl ProcThreadAttributes {
+        fn new(
+            hpc: HPCON,
+            job: Option<&std::os::windows::io::OwnedHandle>,
+        ) -> io::Result<Self> {
+            use std::os::windows::io::AsRawHandle;
+
+            let job_handles = match job {
+                Some(job) => vec![job.as_raw_handle()],
+                None => Vec::new(),
+            };
+            let count = if job_handles.len() == 1 { 2 } else { 1 };
+            let mut list_size = 0usize;
+            // SAFETY: a NULL list only asks for the required size.
+            let measured = unsafe {
+                InitializeProcThreadAttributeList(std::ptr::null_mut(), count, 0, &mut list_size)
+            };
+            if measured == 0 {
+                // The documented answer to the measuring call is exactly
+                // ERROR_INSUFFICIENT_BUFFER, with the size already written.
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER) {
+                    return Err(error);
+                }
+            }
+            if list_size == 0 {
+                return Err(io::Error::other(
+                    "InitializeProcThreadAttributeList reported no size",
+                ));
+            }
+            // The attribute list is a chain of pointer-sized nodes, so its
+            // backing store is aligned like one instead of like bytes.
+            let mut storage = vec![0usize; list_size.div_ceil(std::mem::size_of::<usize>())];
+            let list = storage.as_mut_ptr().cast::<core::ffi::c_void>();
+            // SAFETY: the buffer is sized and aligned for all attributes.
+            if unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut list_size) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut attributes = Self { storage, job_handles };
+            let list = attributes.storage.as_mut_ptr().cast::<core::ffi::c_void>();
+            // SAFETY: this attribute takes the pseudo-console handle itself as
+            // the value, not a pointer to it. Passing the address of a local
+            // hands the child an invalid handle, and it dies in its loader with
+            // STATUS_DLL_INIT_FAILED (0xc0000142) before running anything.
+            if unsafe {
+                UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                    hpc.0,
+                    std::mem::size_of::<HPCON>(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            if !attributes.job_handles.is_empty() {
+                let job_size = std::mem::size_of_val(attributes.job_handles.as_slice());
+                let job_values = attributes.job_handles.as_mut_ptr().cast();
+                // SAFETY: the list is initialized and the job-handle array stays
+                // alive until CreateProcessW. The child joins before it can spawn.
+                if unsafe {
+                    UpdateProcThreadAttribute(
+                        list,
+                        0,
+                        PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                        job_values,
+                        job_size,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    )
+                } == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(attributes)
+        }
+
+        fn as_mut_ptr(&mut self) -> *mut core::ffi::c_void {
+            self.storage.as_mut_ptr().cast()
+        }
+    }
+
+    impl Drop for ProcThreadAttributes {
+        fn drop(&mut self) {
+            // SAFETY: the list was initialized by `new`.
+            unsafe {
+                DeleteProcThreadAttributeList(
+                    self.storage.as_mut_ptr().cast::<core::ffi::c_void>(),
+                );
+            }
+        }
+    }
+
     impl Conpty {
         /// Identifier of the process attached to this console.
         // The handle is an opaque kernel object that only its own API
@@ -899,107 +1003,8 @@ mod windows_glue {
             environment: &[u16],
             directory: Option<&[u16]>,
         ) -> io::Result<StdHandle> {
-            use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+            use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
-            // SAFETY: null pointers request an unnamed job with default security.
-            let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-            if job.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            // SAFETY: CreateJobObjectW returned a new, owned handle.
-            let job = unsafe { OwnedHandle::from_raw_handle(job) };
-            let mut handle = job.as_raw_handle();
-            let mut list_size = 0usize;
-            // SAFETY: a NULL list only asks for the required size.
-            let measured = unsafe {
-                InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut list_size)
-            };
-            if measured == 0 {
-                // The documented answer to the measuring call is exactly
-                // ERROR_INSUFFICIENT_BUFFER, with the size already written.
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER) {
-                    return Err(error);
-                }
-            }
-            if list_size == 0 {
-                return Err(io::Error::other(
-                    "InitializeProcThreadAttributeList reported no size",
-                ));
-            }
-            // The attribute list is a chain of pointer-sized nodes, so its
-            // backing store is aligned like one instead of like bytes.
-            let mut storage = vec![0usize; list_size.div_ceil(std::mem::size_of::<usize>())];
-            let list = storage.as_mut_ptr().cast::<core::ffi::c_void>();
-            // SAFETY: the buffer is sized and aligned for both attributes.
-            if unsafe { InitializeProcThreadAttributeList(list, 2, 0, &mut list_size) } == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // SAFETY: this attribute takes the pseudo-console handle itself as
-            // the value, not a pointer to it. Passing the address of a local
-            // hands the child an invalid handle, and it dies in its loader with
-            // STATUS_DLL_INIT_FAILED (0xc0000142) before running anything.
-            let hpc = self.hpc;
-            if unsafe {
-                UpdateProcThreadAttribute(
-                    list,
-                    0,
-                    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-                    hpc.0,
-                    std::mem::size_of::<HPCON>(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                )
-            } == 0
-            {
-                let error = io::Error::last_os_error();
-                // SAFETY: the list is initialized and no longer used.
-                unsafe { DeleteProcThreadAttributeList(list) };
-                return Err(error);
-            }
-
-            // SAFETY: the list is initialized and the job-handle array stays
-            // alive until CreateProcessW. The child joins before it can spawn.
-            if unsafe {
-                UpdateProcThreadAttribute(
-                    list,
-                    0,
-                    PROC_THREAD_ATTRIBUTE_JOB_LIST,
-                    std::ptr::addr_of_mut!(handle).cast(),
-                    std::mem::size_of_val(&handle),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                )
-            } == 0
-            {
-                let error = io::Error::last_os_error();
-                // SAFETY: the initialized list is no longer used.
-                unsafe { DeleteProcThreadAttributeList(list) };
-                return Err(error);
-            }
-            let mut command_line = command_line.to_vec();
-            let startup = StartupInfoExW {
-                info: zeroed_startup_info(std::mem::size_of::<StartupInfoExW>() as u32),
-                attribute_list: list,
-            };
-            let mut information = ProcessInformation {
-                process: std::ptr::null_mut(),
-                thread: std::ptr::null_mut(),
-                process_id: 0,
-                thread_id: 0,
-            };
-            // SAFETY: every pointer is valid or null; the wide command line is
-            // mutable as the API may write and the environment block stays
-            // valid for the call; the startup struct is extended, so
-            // the flag is set and the `size` field already says `StartupInfoExW`.
-            // The pseudo-console attribute gives the client its standard handles,
-            // so no handle inheritance is needed here.
-            // A wide environment block is only understood when
-            // CREATE_UNICODE_ENVIRONMENT is set; without it CreateProcessW
-            // reads the UTF-16 units as an ANSI block and rejects the call
-            // with ERROR_INVALID_PARAMETER. Handle inheritance stays off:
-            // the pseudo-console recipe attaches the console's standard
-            // handles to the child instead.
             let environment_ptr: *const core::ffi::c_void = if environment.is_empty() {
                 std::ptr::null()
             } else {
@@ -1010,42 +1015,93 @@ mod windows_glue {
             } else {
                 EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
             };
-            let spawned = unsafe {
-                CreateProcessW(
-                    std::ptr::null(),
-                    command_line.as_mut_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    0,
-                    creation_flags,
-                    environment_ptr,
-                    directory.map_or(std::ptr::null(), |path| path.as_ptr()),
-                    &startup.info,
-                    &mut information,
-                )
-            };
-            if spawned == 0 {
-                let error = io::Error::last_os_error();
-                // SAFETY: the list is initialized and no longer used.
-                unsafe { DeleteProcThreadAttributeList(list) };
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!("CreateProcessW failed: {error}"),
-                ));
+            let hpc = self.hpc;
+            let mut last_error = None;
+            // Store packages and app execution aliases reject
+            // PROC_THREAD_ATTRIBUTE_JOB_LIST with ERROR_ACCESS_DENIED when
+            // launched from an unpackaged process. Retrying without the job
+            // keeps Store PowerShell working; `kill` still terminates the
+            // process handle directly.
+            for use_job in [true, false] {
+                let job = if use_job {
+                    // SAFETY: null pointers request an unnamed job with default
+                    // security.
+                    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+                    if raw.is_null() {
+                        return Err(io::Error::last_os_error());
+                    }
+                    // SAFETY: CreateJobObjectW returned a new, owned handle.
+                    Some(unsafe { OwnedHandle::from_raw_handle(raw) })
+                } else {
+                    None
+                };
+                let mut attributes = ProcThreadAttributes::new(hpc, job.as_ref())?;
+                let mut attempt = command_line.to_vec();
+                let startup = StartupInfoExW {
+                    info: zeroed_startup_info(std::mem::size_of::<StartupInfoExW>() as u32),
+                    attribute_list: attributes.as_mut_ptr(),
+                };
+                let mut information = ProcessInformation {
+                    process: std::ptr::null_mut(),
+                    thread: std::ptr::null_mut(),
+                    process_id: 0,
+                    thread_id: 0,
+                };
+                // SAFETY: every pointer is valid or null; the wide command line
+                // is mutable as the API may write and the environment block
+                // stays valid for the call; the startup struct is extended, so
+                // the flag is set and the `size` field already says
+                // `StartupInfoExW`. The pseudo-console attribute gives the
+                // client its standard handles, so no handle inheritance is
+                // needed here. A wide environment block is only understood
+                // when CREATE_UNICODE_ENVIRONMENT is set; without it
+                // CreateProcessW reads the UTF-16 units as an ANSI block and
+                // rejects the call with ERROR_INVALID_PARAMETER. Handle
+                // inheritance stays off: the pseudo-console recipe attaches the
+                // console's standard handles to the child instead.
+                let spawned = unsafe {
+                    CreateProcessW(
+                        std::ptr::null(),
+                        attempt.as_mut_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        0,
+                        creation_flags,
+                        environment_ptr,
+                        directory.map_or(std::ptr::null(), |path| path.as_ptr()),
+                        &startup.info,
+                        &mut information,
+                    )
+                };
+                if spawned == 0 {
+                    let error = io::Error::last_os_error();
+                    if use_job && error.raw_os_error() == Some(ERROR_ACCESS_DENIED) {
+                        last_error = Some(error);
+                        continue;
+                    }
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("CreateProcessW failed: {error}"),
+                    ));
+                }
+                // SAFETY: the attribute list is dropped after this scope, the
+                // thread handle is owned, and the host's copies of the console
+                // ends are owned and closed here: the console has its own by
+                // now, and keeping these open would hide the end-of-stream the
+                // reader waits for when the child exits.
+                unsafe {
+                    CloseHandle(information.thread);
+                    CloseHandle(std::mem::take(&mut self.input_read));
+                    CloseHandle(std::mem::take(&mut self.output_write));
+                }
+                self.job = job;
+                return Ok(information.process);
             }
-            // SAFETY: the list was initialized by this call and is not used
-            // again. The thread handle and the host's copies of the console
-            // ends are owned and closed here: the console has its own by now,
-            // and keeping these open would hide the end-of-stream the reader
-            // waits for when the child exits.
-            unsafe {
-                DeleteProcThreadAttributeList(list);
-                CloseHandle(information.thread);
-                CloseHandle(std::mem::take(&mut self.input_read));
-                CloseHandle(std::mem::take(&mut self.output_write));
-            }
-            self.job = Some(job);
-            Ok(information.process)
+            let error = last_error.expect("the job attempt records its error");
+            Err(io::Error::new(
+                error.kind(),
+                format!("CreateProcessW failed: {error}"),
+            ))
         }
 
         /// Whether the child exited. Returns its code when it did.

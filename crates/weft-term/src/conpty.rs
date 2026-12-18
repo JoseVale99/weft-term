@@ -349,6 +349,103 @@ mod tests {
         assert_eq!(exit.code(), Some(0), "cmd.exe failed");
     }
 
+    /// Locates pwsh, preferring the Store app execution alias so the test
+    /// exercises launching packaged PowerShell from an unpackaged process.
+    #[cfg(windows)]
+    fn pwsh_executable() -> Option<std::path::PathBuf> {
+        let mut candidates = Vec::new();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(
+                std::path::PathBuf::from(local)
+                    .join("Microsoft")
+                    .join("WindowsApps")
+                    .join("pwsh.exe"),
+            );
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            candidates.extend(
+                path.to_string_lossy()
+                    .split(';')
+                    .map(|entry| entry.trim().trim_matches('"'))
+                    .filter(|entry| !entry.is_empty())
+                    .map(|entry| std::path::PathBuf::from(entry).join("pwsh.exe")),
+            );
+        }
+        for variable in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
+            if let Some(directory) = std::env::var_os(variable) {
+                candidates.push(
+                    std::path::PathBuf::from(directory)
+                        .join("PowerShell")
+                        .join("7")
+                        .join("pwsh.exe"),
+                );
+            }
+        }
+        candidates.into_iter().find(|candidate| candidate.is_file())
+    }
+
+    /// PowerShell 7 starts under the pseudo console and reports output.
+    #[cfg(windows)]
+    #[test]
+    fn a_powershell_session_spawns_and_reports_output() {
+        let Some(pwsh) = pwsh_executable() else {
+            return;
+        };
+        let pwsh = pwsh.to_string_lossy().into_owned();
+        let mut session = Session::spawn_stamped_in(
+            &pwsh,
+            &[
+                "-NoLogo",
+                "-NoProfile",
+                "-Command",
+                "Write-Output conpty-pwsh-ok",
+            ],
+            120,
+            24,
+            &[],
+            None,
+        )
+        .expect("spawn pwsh");
+        let mut reader = session.try_clone_master().expect("clone");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            while let Ok(count) = reader.read(&mut buffer) {
+                if count == 0 || sender.send(buffer[..count].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut output = Vec::new();
+        let mut exit = None;
+        while std::time::Instant::now() < deadline {
+            if exit.is_none() {
+                exit = session.try_wait().expect("try_wait");
+            }
+            match receiver.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(chunk) => output.extend_from_slice(&chunk),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    if exit.is_some() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+            if exit.is_some() && String::from_utf8_lossy(&output).contains("conpty-pwsh-ok") {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        session.kill();
+        assert!(
+            text.contains("conpty-pwsh-ok"),
+            "output was {text:?} (child {})",
+            describe(exit)
+        );
+    }
+
     /// The block `CreateProcessW` wants: `KEY=value` pairs separated by single
     /// NULs and closed by a second one, stamp entries after the inherited
     /// ones so they win on duplicate keys.
