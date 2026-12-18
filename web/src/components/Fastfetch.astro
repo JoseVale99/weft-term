@@ -1,114 +1,111 @@
 ---
-import type { Messages } from '../i18n/index.ts';
 import release from '../data/release.json';
-interface Props { labels: Messages['hero']['fetch'] }
-const { labels } = Astro.props;
-const systems = [
-  { id: 'linux', name: 'Linux', color: 'text-amber', art: String.raw`       .--.
-      |o_o |
-      |:_/ |
-     //   \ \
-    (|     | )
-   /'\_   _/\
-   \___)=(___/` },
-  { id: 'windows', name: 'Windows', color: 'text-blue', art: `██████ ██████
-██████ ██████
-██████ ██████
-
-██████ ██████
-██████ ██████
-██████ ██████` },
-  { id: 'macos', name: 'macOS', color: 'text-violet', art: `        ▄██
-       ▀▀
-  ▄████▄████▄
- ██████████▀
- ██████████▄
-  ███████████
-   ▀██▀▀▀██▀` },
-];
+interface Props { compact: boolean; paper: boolean }
+const { compact, paper } = Astro.props;
+const windows = Array.from({ length: 17 }, (_, i) => i === 8 ? '' : '██████████████  ██████████████').join('\n');
+const apple = `                  ▄███
+                ▄████▀
+               ████▀
+              ▀▀▀
+      ▄██████▄   ▄██████▄
+    ▄█████████████████████▄
+   █████████████████████▀
+  █████████████████████
+  █████████████████████
+  █████████████████████▄
+  ▀██████████████████████▄
+   ████████████████████████
+    █████████████████████▀
+     ▀██████████████████▀
+       ▀████▀▀  ▀█████▀`;
 ---
-<weft-fetch class="block overflow-hidden rounded-2xl border bg-panel text-left font-mono shadow-2xl"
-  data-local={labels.local} data-example={labels.example}>
-  <div class="flex min-h-13 flex-wrap items-center justify-between gap-2 border-b px-3 sm:px-6">
-    <div class="flex items-center gap-4 text-sm">
-      <span aria-hidden="true" class="terminal-dots max-sm:hidden"><span></span></span>
-      <span class="max-sm:hidden">Weft <span class="text-muted">/ fastfetch</span></span>
-    </div>
-    <div data-controls hidden role="group" aria-label={labels.system} class="flex items-center gap-1 text-xs max-sm:mx-auto sm:text-sm">
-      {systems.map(({ id, name }) => (
-        <button type="button" data-system={id} aria-pressed={id === 'linux'}
-          class="rounded-lg px-2 py-2 text-muted hover:text-text aria-pressed:bg-accent/10 aria-pressed:text-accent sm:px-4">{name}</button>
-      ))}
-      <button type="button" data-replay aria-label={labels.replay} title={labels.replay} class="ml-1 p-2 text-muted hover:text-accent">
-        <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true">
-          <path d="M3 4v6h6M3 10a9 9 0 1 1 2 8" />
-        </svg>
-      </button>
-    </div>
-  </div>
-  <div class="px-4 py-6 sm:px-10 sm:py-9">
-    <div class="flex items-center gap-3 text-sm sm:text-lg">
-      <span class="text-blue">~</span><span class="text-accent">❯</span>
-      <span class="typed">fastfetch</span>
-    </div>
-    <div data-output class="my-6 flex items-center justify-center gap-[7%] max-[480px]:flex-col max-[480px]:gap-5">
-      {systems.map(({ id, color, art }) => (
-        <pre data-logo={id} hidden={id !== 'linux'} aria-hidden="true" class={color}>{art}</pre>
-      ))}
-      <div class="info">
-        <p class="mb-2 border-b pb-2 font-bold"><span class="text-accent">guest</span>@<span class="text-blue">weft</span></p>
-        <dl class="grid grid-cols-[auto_1fr] gap-x-4 leading-relaxed">
-          <dt>OS</dt><dd data-os>Linux</dd>
-          <dt>Terminal</dt><dd>Weft {release.tag}</dd>
-          <dt>{labels.screen}</dt><dd data-screen>1920 × 1080</dd>
-          <dt>{labels.threads}</dt><dd data-threads>8</dd>
-        </dl>
-        <div class="mt-4 flex gap-1" aria-hidden="true">
-          {['muted','red','amber','accent','blue','violet','text'].map(color =>
-            <span class="h-4 flex-1 rounded-xs" style={`background:var(--color-${color})`}></span>)}
-        </div>
-      </div>
-    </div>
-    <div class="prompt flex items-center gap-3">
-      <span aria-hidden="true" class="text-blue">~</span><span aria-hidden="true" class="text-accent">❯</span>
-      <span class="cursor h-5 w-2.5 bg-accent"></span>
-      <span data-source class="ml-auto text-xs text-muted">{labels.example}</span>
-    </div>
-  </div>
-</weft-fetch>
-<script>
-  import { setupFastfetch } from '../scripts/fastfetch.ts';
-  customElements.define('weft-fetch', class extends HTMLElement {
-    observer?: IntersectionObserver;
-    connectedCallback() {
-      const play = setupFastfetch(this, {
-        userAgent: navigator.userAgent, threads: navigator.hardwareConcurrency,
-        width: screen.width, height: screen.height,
-      });
-      this.observer = new IntersectionObserver(([entry], observer) => {
-        if (entry.isIntersecting) {
-          observer.disconnect();
-          play();
-        }
-      }, { threshold: 0.25 });
-      this.observer.observe(this);
-    }
-    disconnectedCallback() { this.observer?.disconnect(); }
-  });
-</script>
+<span data-fetch class:list={{ compact, paper }} aria-hidden="true">
+  <span class="output">
+    <span data-logo="windows" hidden>{windows}</span>
+    <span data-logo="macos" hidden>{apple}</span>
+    <span class="fields">
+      <span><b>OS:</b> <span data-os></span></span>
+      <span><b>Display:</b> <span data-screen></span></span>
+      <span><b>Terminal:</b> Weft {release.tag}</span>
+      <span><b>CPU (logical):</b> <span data-threads></span></span>
+      <span><b>Locale:</b> <span data-locale></span></span>
+      <span class="palette"></span>
+    </span>
+  </span>
+</span>
+
 <style>
-  pre { font: bold clamp(1.05rem, 3vw, 2.3rem)/1 var(--font-mono); }
-  .info { font-size: clamp(.75rem, 1.65vw, 1.125rem); }
-  dt { color: var(--color-accent); }
-  @media (prefers-reduced-motion: no-preference) {
-    .playing .typed { animation: typing 720ms steps(9) both, caret 760ms step-end; }
-    .playing .prompt { animation: reveal 180ms 850ms both; }
-    .playing [data-output] { animation: reveal 320ms 760ms both; }
-    .playing .cursor { animation: blink 800ms steps(1) 900ms 4; }
+  /* Coordinates follow the two source captures, including the single-line Orbit prompt. */
+  [data-fetch] {
+    --surface: rgb(18 21 26);
+    --ink: rgb(229 234 241);
+    --accent: rgb(118 198 255);
+    --edge: 3.9%;
+    --top: 24%;
+    --bottom: 16.6%;
+    --left: 7.3%;
+    --command: 7.8%;
+    position: absolute;
+    inset: 0;
+    container-type: inline-size;
+    pointer-events: none;
   }
-  @keyframes caret { from { box-shadow: 0.55em 0 var(--color-accent); } }
-  @keyframes typing { from { width: 0; } to { width: 9ch; } }
-  .typed { overflow: hidden; white-space: nowrap; }
-  @keyframes reveal { from { opacity: 0; transform: translateY(8px); } }
-  @keyframes blink { 50% { opacity: 0; } }
+  .compact { --edge: 5.1%; --top: 22%; --bottom: 18%; --left: 12.2%; --command: 8.2%; }
+  .paper {
+    --surface: rgb(245 246 248);
+    --ink: rgb(32 39 51);
+    --accent: var(--color-blue);
+  }
+  .paper:lang(es) { --bottom: 11%; }
+  .output {
+    display: none;
+    position: absolute;
+    inset: var(--top) 1% var(--bottom) var(--edge);
+    background: var(--surface);
+    padding: .45cqw 1.7cqw;
+    font: 400 1.39cqw/1.45 var(--font-mono);
+    color: var(--ink);
+    text-align: left;
+  }
+  [data-platform] .output { display: flex; gap: 3.5cqw; }
+  [data-logo] {
+    white-space: pre;
+    font: 700 1.55cqw/1.2 var(--font-mono);
+    color: var(--accent);
+    width: 28cqw;
+  }
+  [data-logo="macos"] { color: var(--ink); }
+  .fields { display: grid; align-content: start; }
+  b { color: var(--accent); }
+  .palette {
+    margin-top: 2cqw;
+    width: 20cqw;
+    height: 2cqw;
+    background: linear-gradient(to right, var(--color-muted) 12.5%, var(--color-red) 12.5% 25%,
+      var(--color-accent) 25% 37.5%, var(--color-amber) 37.5% 50%, var(--color-blue) 50% 62.5%,
+      var(--color-violet) 62.5% 75%, rgb(84 169 174) 75% 87.5%, var(--color-text) 87.5%);
+  }
+  .palette::after { content: ''; display: block; height: 100%; background: inherit; transform: translateY(100%); filter: brightness(1.25); }
+  @media (prefers-reduced-motion: no-preference) {
+    .playing::before, .playing::after {
+      content: '';
+      position: absolute;
+      background: var(--surface);
+      z-index: 1;
+    }
+    .playing::before {
+      bottom: calc(100% - var(--top));
+      height: 2cqw;
+      left: var(--left);
+      width: var(--command);
+      transform-origin: right;
+      animation: type 720ms steps(9) forwards;
+    }
+    .playing::after {
+      inset: var(--top) 1% var(--bottom) var(--edge);
+      animation: print 380ms 720ms steps(16) forwards;
+    }
+  }
+  @keyframes type { to { transform: scaleX(0); } }
+  @keyframes print { to { clip-path: inset(100% 0 0); } from { clip-path: inset(0); } }
 </style>

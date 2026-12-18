@@ -21,7 +21,21 @@ export function setupPreview(doc: Document) {
     image.alt = link.querySelector('img')?.alt ?? title;
     image.onload = () => image.style.setProperty('--natural-width', image.naturalWidth + 'px');
     image.src = link.href;
-    viewport.replaceChildren(image);
+    const overlay = link.querySelector<HTMLElement>("[data-fetch][data-platform]");
+    if (overlay) {
+      const frame = doc.createElement("div");
+      frame.className = "fetch-preview";
+      image.onload = () => {
+        frame.style.setProperty("--ratio", String(image.naturalWidth / image.naturalHeight));
+        frame.style.setProperty("--natural-width", image.naturalWidth + "px");
+      };
+      const layer = overlay.cloneNode(true) as HTMLElement;
+      layer.classList.remove("playing");
+      frame.append(image, layer);
+      viewport.replaceChildren(frame);
+    } else {
+      viewport.replaceChildren(image);
+    }
     setZoom(false);
     dialog.setAttribute('aria-label', title);
     dialog.querySelector('[data-title]')!.textContent = title;
@@ -32,9 +46,11 @@ export function setupPreview(doc: Document) {
     link.addEventListener('click', event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0) return;
       event.preventDefault();
-      const group = links.filter(item => item.dataset.previewGroup === link.dataset.previewGroup);
-      slides = group.filter((item, i) => group.findIndex(other => other.href === item.href) === i);
-      show(slides.findIndex(item => item.href === link.href));
+      const candidates = links.filter(item => item.dataset.previewGroup === link.dataset.previewGroup);
+      slides = candidates.filter((item, i) => candidates.findIndex(other => other.href === item.href) === i);
+      const position = slides.findIndex(item => item.href === link.href);
+      slides[position] = link;
+      show(position);
       dialog.showModal();
     });
   }

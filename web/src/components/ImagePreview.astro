@@ -44,6 +44,13 @@ const { labels } = Astro.props;
     max-width: none;
     max-height: none;
   }
+  [data-image] :global(.fetch-preview) {
+    position: relative;
+    margin: auto;
+    width: min(100%, calc((96dvh - 4rem) * var(--ratio, 1.6)));
+  }
+  [data-image][data-zoomed] :global(.fetch-preview) { width: max(150%, var(--natural-width, 0px)); }
+  [data-image][data-zoomed] :global(.fetch-preview img) { width: 100%; }
   @media (prefers-reduced-motion: no-preference) {
     dialog[open] { animation: preview-in 180ms ease-out; }
     @keyframes preview-in { from { opacity: 0; transform: scale(.97); } }

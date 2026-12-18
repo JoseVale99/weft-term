@@ -1,5 +1,6 @@
 ---
 import { Picture } from 'astro:assets';
+import Fastfetch from './Fastfetch.astro';
 import type { Locale } from '../config/site.ts';
 
 const images = import.meta.glob<ImageMetadata>('../assets/screenshots/*.png', {
@@ -14,8 +15,9 @@ interface Props {
   title: string;
   alt: string;
   priority?: boolean;
+  fastfetch?: boolean;
 }
-const { locale, shot, alt, title, openLabel, priority = false } = Astro.props;
+const { locale, shot, alt, title, openLabel, priority = false, fastfetch = false } = Astro.props;
 const prefix = locale === 'es' ? 'es-' : '';
 const dark = shot === 'appearance' ? 'weft-appearance' : shot;
 const shots = {
@@ -34,18 +36,21 @@ const shots = {
       data-preview-title={title}
       class="frame block cursor-zoom-in"
     >
-      <Picture
-        src={image}
-        formats={['avif', 'webp']}
-        fallbackFormat="png"
-        widths={[480, 768, 1080, ...(image.width > 1080 ? [image.width] : [])]}
-        sizes="(min-width: 1024px) 60rem, calc(100vw - 2rem)"
-        alt={alt}
-        loading="lazy"
-        fetchpriority={priority ? 'high' : 'auto'}
-        quality={85}
-        class="block h-auto w-full rounded-xl"
-      />
+      <span class="relative block">
+        <Picture
+          src={image}
+          formats={['avif', 'webp']}
+          fallbackFormat="png"
+          widths={[480, 768, 1080, ...(image.width > 1080 ? [image.width] : [])]}
+          sizes="(min-width: 1024px) 60rem, calc(100vw - 2rem)"
+          alt={alt}
+          loading="lazy"
+          fetchpriority={priority ? 'high' : 'auto'}
+          quality={85}
+          class="block h-auto w-full rounded-xl"
+        />
+        {fastfetch && <Fastfetch compact={image.width === 1080} paper={theme === "light"} />}
+      </span>
     </a>
   );
 })}

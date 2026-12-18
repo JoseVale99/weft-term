@@ -3,7 +3,6 @@ import { sectionHref, site, type Locale } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
 import Icon from './Icon.astro';
 import ProductShot from './ProductShot.astro';
-import Fastfetch from './Fastfetch.astro';
 import release from '../data/release.json';
 
 interface Props {
@@ -42,12 +41,8 @@ const { locale, messages } = Astro.props;
       {messages.hero.platforms.map((platform) => <li>{platform}</li>)}
     </ul>
     <div class="enter mt-8 w-full max-w-[60rem] sm:mt-12">
-      <Fastfetch labels={messages.hero.fetch} />
-      <details class="mt-4">
-        <summary class="mb-4 text-sm text-muted hover:text-accent">{messages.hero.fetch.shot}</summary>
-        <ProductShot {locale} shot="terminal" title={messages.screenshots.items[0].title}
-          alt={messages.screenshots.items[0].alt} openLabel={messages.screenshots.open} />
-      </details>
+      <ProductShot {locale} shot="terminal" title={messages.screenshots.items[0].title}
+        alt={messages.screenshots.items[0].alt} openLabel={messages.screenshots.open} priority fastfetch />
     </div>
   </div>
 </section>

@@ -19,7 +19,6 @@
     "languageLabel": "Switch to English"
   },
   "hero": {
-    "fetch": {"local":"Datos del navegador","example":"Ejemplo","screen":"Pantalla","threads":"CPU lógicas","replay":"Repetir animación","shot":"Ver captura de Weft","system":"Sistema operativo"},
     "eyebrow": "Código abierto · Rust",
     "headline": "Tu terminal.",
     "highlight": "Todo tu proyecto.",

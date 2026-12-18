@@ -203,7 +203,7 @@ test('theme toggle reflects the initial palette and works without storage', asyn
 test('image preview groups by theme, skips duplicate shots and resets zoom on navigation', async () => {
   const { setupPreview } = await import('../src/scripts/preview.ts');
   const { document, window } = parseHTML(`
-    <a href="/a.png" data-preview-group="light" data-preview-title="A"><img alt="Terminal"></a>
+    <a href="/a.png" data-preview-group="light" data-preview-title="A"><img alt="Terminal"><span data-fetch data-platform="windows" class="playing"></span></a>
     <a href="/b.png" data-preview-group="dark" data-preview-title="B"></a>
     <a href="/a.png" data-preview-group="light" data-preview-title="A"></a>
     <a href="/c.png" data-preview-group="light" data-preview-title="C"></a>
@@ -218,6 +218,8 @@ test('image preview groups by theme, skips duplicate shots and resets zoom on na
   assert.equal(dialog.open, true);
   assert.equal(must(dialog, '[data-count]').textContent, '1/2');
   assert.equal(must(dialog, 'img').getAttribute('alt'), 'Terminal');
+  assert.ok(must(dialog, "[data-platform=windows]"));
+  assert.equal(dialog.querySelector(".playing"), null);
   must(dialog, '[data-zoom]').click();
   assert.ok(must(dialog, '[data-image]').hasAttribute('data-zoomed'));
   must(dialog, '[data-next]').click();
@@ -229,6 +231,8 @@ test('image preview groups by theme, skips duplicate shots and resets zoom on na
   assert.equal(must(dialog, '[data-title]').textContent, 'C');
   must(dialog, '[data-close]').click();
   assert.equal(dialog.open, false);
+  must(document, "a:nth-of-type(3)").click();
+  assert.equal(dialog.querySelector("[data-platform]"), null);
 });
 
 test('appearance carousel wraps, handles swipes and restores the slide across languages', async () => {
@@ -279,25 +283,19 @@ test('repository badge displays valid GitHub counts and falls back to a plain li
 });
 
 
-test('fastfetch only displays browser values for the detected desktop', () => {
-  for (const [agent, os] of [['Windows NT', 'windows'], ['Macintosh', 'macos'], ['Linux', 'linux'], ['Android Linux', null]] as const) {
-    const { document } = parseHTML(`<main data-local="local" data-example="demo">
-      <div data-controls hidden>${['linux', 'macos', 'windows'].map(id =>
-        `<button data-system="${id}">${id}</button><pre data-logo="${id}"></pre>`).join('')}</div>
-      <button data-replay></button><div data-output><span data-os></span><span data-source></span>
-      <span data-screen></span><span data-threads></span></div></main>`);
+test('hero keeps the Fedora shot unless a matching desktop overlay is available', () => {
+  for (const [agent, expected] of [['Windows NT', 'Windows'], ['Macintosh', 'macOS'], ['Linux', null], ['Android Linux', null], ['iPhone Mac OS X', null]] as const) {
+    const { document } = parseHTML(`<main><img alt="Fedora"><div data-fetch>
+      <pre hidden data-logo="windows"></pre><pre hidden data-logo="macos"></pre>
+      <span data-os></span><span data-screen></span><span data-threads></span></div></main>`);
     const root = must(document, 'main');
     setupFastfetch(root, { userAgent: agent, width: 1440, height: 900, threads: 12 });
-    assert.equal(must(root, '[aria-pressed="true"]').dataset.system, os ?? 'linux');
-    assert.equal(must(root, '[data-source]').textContent, os ? 'local' : 'demo');
-    assert.equal(must(root, '[data-screen]').textContent, os ? '1440 × 900' : '1920 × 1080');
-    assert.equal(must(root, '[data-threads]').textContent, os ? '12' : '8');
-    const other = os === 'windows' ? 'linux' : 'windows';
-    must(root, `[data-system="${other}"]`).click();
-    assert.equal(must(root, '[data-os]').textContent, other);
-    assert.equal(must(root, '[data-logo]:not([hidden])').dataset.logo, other);
-    assert.equal(must(root, '[data-source]').textContent, 'demo');
-    assert.equal(must(root, '[data-threads]').textContent, '8');
-    assert.ok(root.classList.contains('playing'));
+    assert.equal(root.querySelectorAll('pre:not([hidden])').length, expected ? 1 : 0);
+    assert.equal(must(root, 'img').getAttribute('alt'), expected ? 'Fastfetch · ' + expected + ' · Weft' : 'Fedora');
+    if (expected) {
+      assert.equal(must(root, '[data-os]').textContent, expected);
+      assert.equal(must(root, '[data-screen]').textContent, '1440 × 900');
+      assert.equal(must(root, '[data-threads]').textContent, '12');
+    }
   }
 });

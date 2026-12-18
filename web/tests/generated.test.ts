@@ -53,6 +53,8 @@ for (const route of routes) {
 
     for (const theme of ['light', 'dark']) {
       const selector = `[data-shot-theme="${theme}"]`;
+      assert.ok(document.querySelector(`#hero ${selector} [data-fetch]`));
+      assert.equal(document.querySelectorAll("#hero [data-system], #hero [data-replay], #hero details").length, 0);
       const hero = document.querySelector(`#hero ${selector} img`);
       assert.ok(hero);
       const links = document.querySelectorAll(`#screenshots a${selector}`);
