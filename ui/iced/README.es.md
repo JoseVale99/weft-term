@@ -1,4 +1,4 @@
-# Weft nativo 0.2.5
+# Weft nativo 0.2.6
 
 Aplicación en Rust, Iced y WGPU con el motor de terminal de Weft.
 Es el único escritorio de esta rama. Se puede ejecutar junto a la versión 0.1.5
@@ -7,7 +7,7 @@ de datos de la versión anterior.
 
 ## Novedades de esta versión
 
-La versión 0.2.5 incluye el ícono de Weft en Windows y permite abrir la aplicación y crear un acceso directo al finalizar la instalación.
+La versión 0.2.6 permite mover la ventana entre monitores al arrastrar desde cualquier espacio libre de la barra superior.
 
 ## Funciones del escritorio
 
