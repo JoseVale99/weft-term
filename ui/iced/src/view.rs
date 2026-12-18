@@ -9,6 +9,14 @@ use iced::{
     window,
 };
 type El<'a> = Element<'a, Message>;
+fn title_bar<'a, R: iced::advanced::Renderer + 'a>(
+    content: impl Into<Element<'a, Message, iced::Theme, R>>,
+) -> Element<'a, Message, iced::Theme, R> {
+    mouse_area(content)
+        .on_press(Window(Win::Move))
+        .on_double_click(Window(Win::Max))
+        .into()
+}
 type Icon = &'static [u8];
 macro_rules! icon {
     ($file:literal) => {
@@ -407,13 +415,11 @@ impl App {
                 } else {
                     El::from(scrollable(strip).horizontal().height(42).width(Fill))
                 },
-                mouse_area(space().height(47).width(if vertical {
+                space().height(47).width(if vertical {
                     Fill
                 } else {
                     iced::Length::Fixed(35.)
-                }))
-                .on_press(Window(Win::Move))
-                .on_double_click(Window(Win::Max)),
+                }),
                 control(icon!("plus"), "", muted, New),
                 control(icon!("panel-left"), "", muted, Sidebar),
                 if settings || self.tabs.is_empty() {
@@ -448,7 +454,7 @@ impl App {
             .align_y(Center),
         )
         .style(paint(alpha(p.panel, 0.85)));
-        let top = column![top];
+        let top = column![title_bar(top)];
         let mut tools = column![].spacing(12);
         for (ic, name, msg) in [
             (icon!("rotate-ccw"), "Reabrir pestaña", Reopen),
@@ -1364,4 +1370,36 @@ fn terminal_hints_follow_language_and_remapped_keys() {
     );
     app.prefs.english = true;
     assert_eq!(app.history_hint(12), "History · 12 lines · Esc return ↓");
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn title_bar_drags_empty_tab_strip_but_preserves_tab_presses() {
+    use iced::advanced::{Layout, Shell, clipboard, layout, widget::Tree};
+    use iced::{Event, Point, Rectangle, Size, mouse};
+    let tab = mouse_area(space().width(100).height(42)).on_press(PressTab(0));
+    let mut bar: Element<'_, Message, iced::Theme, ()> =
+        title_bar(scrollable(row![tab]).horizontal().width(Fill).height(42));
+    let mut tree = Tree::new(bar.as_widget());
+    let size = Size::new(800., 42.);
+    let node = bar
+        .as_widget_mut()
+        .layout(&mut tree, &(), &layout::Limits::new(Size::ZERO, size));
+    let mut messages = Vec::new();
+    for x in [400., 50.] {
+        bar.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Layout::new(&node),
+            mouse::Cursor::Available(Point::new(x, 20.)),
+            &(),
+            &mut clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &Rectangle::with_size(size),
+        );
+    }
+    assert!(matches!(
+        messages.as_slice(),
+        [Window(Win::Move), PressTab(0)]
+    ));
 }
