@@ -3,7 +3,6 @@ import { sectionHref, site, type Locale } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
 import Icon from './Icon.astro';
 import ProductShot from './ProductShot.astro';
-import terminal from '../assets/screenshots/terminal.png';
 import release from '../data/release.json';
 
 interface Props {
@@ -42,7 +41,7 @@ const { locale, messages } = Astro.props;
       {messages.hero.platforms.map((platform) => <li>{platform}</li>)}
     </ul>
     <a href={sectionHref(locale, 'screenshots')} class="frame enter mt-8 sm:mt-12 w-full max-w-[60rem]" aria-label={messages.nav.screenshots}>
-      <ProductShot image={terminal} alt={messages.screenshots.items[0].alt} priority />
+      <ProductShot shot="terminal" alt={messages.screenshots.items[0].alt} priority />
     </a>
   </div>
 </section>

@@ -1,21 +1,53 @@
 ---
 import { Picture } from 'astro:assets';
+import terminal from '../assets/screenshots/terminal.png';
+import project from '../assets/screenshots/project.png';
+import appearance from '../assets/screenshots/weft-appearance.png';
+import paperTerminal from '../assets/screenshots/terminal-paper.png';
+import paperProject from '../assets/screenshots/project-paper.png';
+import paperAppearance from '../assets/screenshots/appearance-paper.png';
+
+const shots = {
+  terminal: { dark: terminal, light: paperTerminal },
+  project: { dark: project, light: paperProject },
+  appearance: { dark: appearance, light: paperAppearance },
+};
+
 interface Props {
-  image: ImageMetadata;
+  shot: keyof typeof shots;
+  openLabel?: string;
   alt: string;
   priority?: boolean;
 }
-const { image, alt, priority = false } = Astro.props;
+const { shot, alt, openLabel, priority = false } = Astro.props;
 ---
-<Picture
-  src={image}
-  formats={['avif', 'webp']}
-  fallbackFormat="png"
-  widths={[480, 768, 1080, ...(image.width > 1080 ? [image.width] : [])]}
-  sizes="(min-width: 1024px) 60rem, calc(100vw - 2rem)"
-  alt={alt}
-  loading={priority ? 'eager' : 'lazy'}
-  fetchpriority={priority ? 'high' : 'auto'}
-  quality={85}
-  class="block h-auto w-full rounded-xl"
-/>
+{Object.entries(shots[shot]).map(([theme, image]) => {
+  const Wrapper = openLabel ? 'a' : 'span';
+  return (
+    <Wrapper
+      data-shot-theme={theme}
+      class:list={['block', openLabel && 'frame cursor-zoom-in']}
+      {...(openLabel && { href: image.src, target: '_blank', rel: 'noreferrer', 'aria-label': openLabel })}
+    >
+      <Picture
+        src={image}
+        formats={['avif', 'webp']}
+        fallbackFormat="png"
+        widths={[480, 768, 1080, ...(image.width > 1080 ? [image.width] : [])]}
+        sizes="(min-width: 1024px) 60rem, calc(100vw - 2rem)"
+        alt={alt}
+        loading="lazy"
+        fetchpriority={priority ? 'high' : 'auto'}
+        quality={85}
+        class="block h-auto w-full rounded-xl"
+      />
+    </Wrapper>
+  );
+})}
+
+<style>
+  :global(html:not([data-theme="light"])) [data-shot-theme="light"],
+  :global(html[data-theme="light"]) [data-shot-theme="dark"] {
+    display: none;
+  }
+</style>

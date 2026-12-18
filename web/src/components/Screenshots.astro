@@ -3,17 +3,13 @@ import SectionHeading from './SectionHeading.astro';
 import ProductShot from './ProductShot.astro';
 import type { Locale } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
-import project from '../assets/screenshots/project.png';
-import terminal from '../assets/screenshots/terminal.png';
-import appearance from '../assets/screenshots/weft-appearance.png';
-
 interface Props {
   locale: Locale;
   messages: Messages;
 }
 
 const { messages } = Astro.props;
-const images = [terminal, project, appearance];
+const shots = ['terminal', 'project', 'appearance'] as const;
 ---
 <section id="screenshots" class="section">
   <div class="shell">
@@ -28,9 +24,7 @@ const images = [terminal, project, appearance];
       </div>
       {messages.screenshots.items.map((item, index) => (
         <figure id={`shot-${index}`} class="enter mb-8">
-          <a class="frame block cursor-zoom-in" href={images[index].src} target="_blank" rel="noreferrer" aria-label={`${messages.screenshots.open}: ${item.title}`}>
-            <ProductShot image={images[index]} alt={item.alt} />
-          </a>
+          <ProductShot shot={shots[index]} alt={item.alt} openLabel={`${messages.screenshots.open}: ${item.title}`} />
           <figcaption class="mt-5 text-center text-sm text-muted">
             <strong class="mr-2 text-text">{item.title}</strong>{item.caption}
           </figcaption>
