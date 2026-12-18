@@ -114,7 +114,10 @@ fn windows_directory_reports_preserve_literal_characters_across_chunks() {
 #[cfg(windows)]
 #[test]
 fn windows_file_uri_becomes_a_drive_path() {
-    assert_eq!(weft_term::osc::cwd_from_uri("file:///C:/Users/My%20Folder"), "C:/Users/My Folder");
+    assert_eq!(
+        weft_term::osc::cwd_from_uri("file:///C:/Users/My%20Folder"),
+        "C:/Users/My Folder"
+    );
 }
 
 #[test]
