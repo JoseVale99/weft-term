@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseHTML } from 'linkedom';
 import { detectOperatingSystem, setupDownloads } from '../src/scripts/download.ts';
+import { setupFastfetch } from '../src/scripts/fastfetch.ts';
 import { animateTerminal } from '../src/scripts/terminal.ts';
 
 function must<T extends Element = HTMLElement>(root: ParentNode, selector: string): T {
@@ -274,5 +275,29 @@ test('repository badge displays valid GitHub counts and falls back to a plain li
     assert.equal(must(link, '[data-stars]').hidden, !valid);
     assert.equal(link.getAttribute('aria-label'), valid ? 'GitHub stars: ' + count : null);
     assert.equal(link.textContent, valid ? 'GitHub' + count : 'GitHub');
+  }
+});
+
+
+test('fastfetch only displays browser values for the detected desktop', () => {
+  for (const [agent, os] of [['Windows NT', 'windows'], ['Macintosh', 'macos'], ['Linux', 'linux'], ['Android Linux', null]] as const) {
+    const { document } = parseHTML(`<main data-local="local" data-example="demo">
+      <div data-controls hidden>${['linux', 'macos', 'windows'].map(id =>
+        `<button data-system="${id}">${id}</button><pre data-logo="${id}"></pre>`).join('')}</div>
+      <button data-replay></button><div data-output><span data-os></span><span data-source></span>
+      <span data-screen></span><span data-threads></span></div></main>`);
+    const root = must(document, 'main');
+    setupFastfetch(root, { userAgent: agent, width: 1440, height: 900, threads: 12 });
+    assert.equal(must(root, '[aria-pressed="true"]').dataset.system, os ?? 'linux');
+    assert.equal(must(root, '[data-source]').textContent, os ? 'local' : 'demo');
+    assert.equal(must(root, '[data-screen]').textContent, os ? '1440 × 900' : '1920 × 1080');
+    assert.equal(must(root, '[data-threads]').textContent, os ? '12' : '8');
+    const other = os === 'windows' ? 'linux' : 'windows';
+    must(root, `[data-system="${other}"]`).click();
+    assert.equal(must(root, '[data-os]').textContent, other);
+    assert.equal(must(root, '[data-logo]:not([hidden])').dataset.logo, other);
+    assert.equal(must(root, '[data-source]').textContent, 'demo');
+    assert.equal(must(root, '[data-threads]').textContent, '8');
+    assert.ok(root.classList.contains('playing'));
   }
 });

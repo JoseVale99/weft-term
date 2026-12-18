@@ -19,6 +19,7 @@
     "languageLabel": "Cambiar a español"
   },
   "hero": {
+    "fetch": {"local":"Browser data","example":"Example","screen":"Display","threads":"Logical CPUs","replay":"Replay animation","shot":"View Weft screenshot","system":"Operating system"},
     "eyebrow": "Open source · Rust",
     "headline": "Your terminal.",
     "highlight": "Your entire project.",
