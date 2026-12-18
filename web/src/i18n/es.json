@@ -14,6 +14,7 @@
     "faq": "Preguntas",
     "github": "GitHub",
     "language": "EN",
+    "stars": "GitHub, estrellas: {count}",
     "lightMode": "Modo claro",
     "languageLabel": "Switch to English"
   },

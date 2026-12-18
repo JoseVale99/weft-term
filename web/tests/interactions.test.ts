@@ -258,3 +258,21 @@ test('appearance carousel wraps, handles swipes and restores the slide across la
   must(root, '[data-dot]').click();
   assert.deepEqual(active(), [false, true, true]);
 });
+
+test('repository badge displays valid GitHub counts and falls back to a plain link', async () => {
+  const { showStars } = await import('../src/scripts/stars.ts');
+  for (const count of [0, 2, -1, null, 'invalid']) {
+    const { document } = parseHTML('<a href="https://github.com/example/demo" data-star-label="GitHub stars: {count}">GitHub<span data-stars hidden><span></span></span></a>');
+    const link = must<HTMLAnchorElement>(document, 'a');
+    let endpoint = '';
+    await showStars(link, async url => {
+      endpoint = String(url);
+      return Response.json({ stargazers_count: count });
+    });
+    assert.equal(endpoint, 'https://api.github.com/repos/example/demo');
+    const valid = count === 0 || count === 2;
+    assert.equal(must(link, '[data-stars]').hidden, !valid);
+    assert.equal(link.getAttribute('aria-label'), valid ? 'GitHub stars: ' + count : null);
+    assert.equal(link.textContent, valid ? 'GitHub' + count : 'GitHub');
+  }
+});

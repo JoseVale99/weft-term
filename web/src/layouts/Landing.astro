@@ -37,11 +37,14 @@ const { locale, messages } = Astro.props;
 <script>
   import { setupPreview } from '../scripts/preview.ts';
   import { setupSections } from '../scripts/sections.ts';
+  import { showStars } from '../scripts/stars.ts';
   import { setupTheme } from '../scripts/theme.ts';
   import { animateTerminal } from '../scripts/terminal.ts';
   import { captureView, restoreView } from '../scripts/locale.ts';
 
   function initialize(view?: ReturnType<typeof captureView>) {
+    const repository = document.querySelector<HTMLAnchorElement>('a[data-star-label]');
+    if (repository) void showStars(repository);
     setupTheme(document);
     setupPreview(document);
     restoreView(document, view);

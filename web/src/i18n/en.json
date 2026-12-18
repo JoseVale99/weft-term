@@ -14,6 +14,7 @@
     "faq": "FAQ",
     "github": "GitHub",
     "language": "ES",
+    "stars": "GitHub stars: {count}",
     "lightMode": "Light mode",
     "languageLabel": "Cambiar a español"
   },
