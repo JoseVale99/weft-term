@@ -283,6 +283,22 @@ impl Grid {
         self.view_row(y, offset).get(x).copied().unwrap_or_default()
     }
 
+    /// ConPTY repaints the live viewport from the top. Keep saved rows out
+    /// of that repaint when a horizontal divider exposes extra space.
+    pub fn resize_conpty(&mut self, cols: usize, rows: usize) {
+        if cols != self.cols || rows <= self.rows {
+            self.resize(cols, rows);
+            return;
+        }
+        for screen in [&mut self.main, &mut self.alt] {
+            screen.cells.resize(cols * rows, Cell::default());
+            screen.wraps.resize(rows, 0);
+        }
+        self.rows = rows;
+        self.scroll_top = 0;
+        self.scroll_bottom = rows - 1;
+    }
+
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let cols = cols.max(1);
         let rows = rows.max(1);

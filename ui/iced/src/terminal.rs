@@ -393,7 +393,11 @@ impl Screen {
             return;
         }
         self.clear_selection();
-        self.term.resize(cols, rows);
+        if cfg!(windows) {
+            self.term.grid.resize_conpty(cols, rows);
+        } else {
+            self.term.resize(cols, rows);
+        }
         self.offset = self.offset.min(self.term.grid.history_len());
         self.matches.get_mut().query.clear();
         self.links.take();
@@ -573,6 +577,21 @@ mod tests {
         s.select(1, 1);
         s.feed(b"!");
         assert!(s.frozen.is_none());
+    }
+
+    #[test]
+    fn conpty_repaint_after_drag_keeps_upper_pane_history() {
+        let mut s = Screen::new();
+        s.resize(20, 4);
+        s.feed(b"first\r\nsecond\r\nthird\r\nlast");
+        s.term.grid.resize_conpty(20, 2);
+        s.term.grid.resize_conpty(20, 4);
+        s.feed(b"\x1b[2J\x1b[Hthird\r\nlast");
+        s.scroll(100);
+        assert_eq!(s.term.grid.view_line(0, s.offset), "first");
+        assert_eq!(s.term.grid.view_line(1, s.offset), "second");
+        s.scroll(-100);
+        assert_eq!(s.term.grid.view_line(1, s.offset), "last");
     }
 
     #[test]

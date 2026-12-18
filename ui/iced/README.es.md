@@ -1,4 +1,4 @@
-# Weft nativo 0.2.8
+# Weft nativo 0.2.9
 
 Aplicación en Rust, Iced y WGPU con el motor de terminal de Weft.
 Es el único escritorio de esta rama. Se puede ejecutar junto a la versión 0.1.5
@@ -7,7 +7,7 @@ de datos de la versión anterior.
 
 ## Novedades de esta versión
 
-La versión 0.2.8 corrige el error de acceso al abrir PowerShell 7 instalado desde Microsoft Store en Windows y mantiene PowerShell con tu perfil por defecto, así que `ls`, los colores y el prompt personalizado funcionan como en tu terminal habitual. Si no hay PowerShell disponible, usa `cmd.exe`.
+En Windows puedes volver a desplazarte por el historial de la terminal superior después de mover el divisor entre paneles.
 
 ## Funciones del escritorio
 
