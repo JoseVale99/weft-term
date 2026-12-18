@@ -15,19 +15,23 @@ const shots = {
 
 interface Props {
   shot: keyof typeof shots;
-  openLabel?: string;
+  openLabel: string;
+  title: string;
   alt: string;
   priority?: boolean;
 }
-const { shot, alt, openLabel, priority = false } = Astro.props;
+const { shot, alt, title, openLabel, priority = false } = Astro.props;
 ---
 {Object.entries(shots[shot]).map(([theme, image]) => {
-  const Wrapper = openLabel ? 'a' : 'span';
   return (
-    <Wrapper
+    <a
+      href={image.src}
+      aria-label={openLabel}
+      aria-haspopup="dialog"
       data-shot-theme={theme}
-      class:list={['block', openLabel && 'frame cursor-zoom-in']}
-      {...(openLabel && { href: image.src, target: '_blank', rel: 'noreferrer', 'aria-label': openLabel })}
+      data-preview-group={theme}
+      data-preview-title={title}
+      class="frame block cursor-zoom-in"
     >
       <Picture
         src={image}
@@ -41,7 +45,7 @@ const { shot, alt, openLabel, priority = false } = Astro.props;
         quality={85}
         class="block h-auto w-full rounded-xl"
       />
-    </Wrapper>
+    </a>
   );
 })}
 

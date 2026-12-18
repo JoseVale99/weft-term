@@ -24,7 +24,7 @@ const shots = ['terminal', 'project', 'appearance'] as const;
       </div>
       {messages.screenshots.items.map((item, index) => (
         <figure id={`shot-${index}`} class="enter mb-8">
-          <ProductShot shot={shots[index]} alt={item.alt} openLabel={`${messages.screenshots.open}: ${item.title}`} />
+          <ProductShot title={item.title} shot={shots[index]} alt={item.alt} openLabel={`${messages.screenshots.open}: ${item.title}`} />
           <figcaption class="mt-5 text-center text-sm text-muted">
             <strong class="mr-2 text-text">{item.title}</strong>{item.caption}
           </figcaption>

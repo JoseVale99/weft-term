@@ -40,9 +40,10 @@ const { locale, messages } = Astro.props;
     <ul class="mt-5 font-mono flex flex-wrap justify-center gap-x-5 gap-y-2 text-[0.7rem] text-muted" aria-label="Linux, macOS, Windows, MIT">
       {messages.hero.platforms.map((platform) => <li>{platform}</li>)}
     </ul>
-    <a href={sectionHref(locale, 'screenshots')} class="frame enter mt-8 sm:mt-12 w-full max-w-[60rem]" aria-label={messages.nav.screenshots}>
-      <ProductShot shot="terminal" alt={messages.screenshots.items[0].alt} priority />
-    </a>
+    <div class="enter mt-8 w-full max-w-[60rem] sm:mt-12">
+      <ProductShot shot="terminal" title={messages.screenshots.items[0].title}
+        alt={messages.screenshots.items[0].alt} openLabel={messages.screenshots.open} priority />
+    </div>
   </div>
 </section>
 
@@ -55,7 +56,7 @@ const { locale, messages } = Astro.props;
     .threads { animation: drift 4s ease-in-out both; }
     h1 { animation-delay: 80ms; }
     h1 + p { animation-delay: 160ms; }
-    .frame { animation-delay: 260ms; }
+    div.enter:last-child { animation-delay: 260ms; }
   }
   @keyframes drift {
     from { transform: translateY(65px) scaleY(.72); opacity: 0; }

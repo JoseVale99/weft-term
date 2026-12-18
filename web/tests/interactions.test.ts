@@ -198,3 +198,34 @@ test('theme toggle reflects the initial palette and works without storage', asyn
   assert.equal(document.documentElement.dataset.theme, 'light');
   assert.equal(toggle.getAttribute('aria-pressed'), 'true');
 });
+
+test('image preview groups by theme, skips duplicate shots and resets zoom on navigation', async () => {
+  const { setupPreview } = await import('../src/scripts/preview.ts');
+  const { document, window } = parseHTML(`
+    <a href="/a.png" data-preview-group="light" data-preview-title="A"><img alt="Terminal"></a>
+    <a href="/b.png" data-preview-group="dark" data-preview-title="B"></a>
+    <a href="/a.png" data-preview-group="light" data-preview-title="A"></a>
+    <a href="/c.png" data-preview-group="light" data-preview-title="C"></a>
+    <dialog data-preview><h2 data-title></h2><span data-count></span><div data-image></div>
+      <button data-close></button><button data-next></button><button data-previous></button><button data-zoom></button>
+    </dialog>`);
+  const dialog = must<HTMLDialogElement>(document, 'dialog');
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  setupPreview(document);
+  must(document, 'a').click();
+  assert.equal(dialog.open, true);
+  assert.equal(must(dialog, '[data-count]').textContent, '1/2');
+  assert.equal(must(dialog, 'img').getAttribute('alt'), 'Terminal');
+  must(dialog, '[data-zoom]').click();
+  assert.ok(must(dialog, '[data-image]').hasAttribute('data-zoomed'));
+  must(dialog, '[data-next]').click();
+  assert.equal(must(dialog, 'img').getAttribute('src'), '/c.png');
+  assert.equal(must(dialog, '[data-zoom]').getAttribute('aria-pressed'), 'false');
+  dialog.dispatchEvent(Object.assign(new window.Event('keydown'), { key: 'ArrowRight' }));
+  assert.equal(must(dialog, '[data-title]').textContent, 'A');
+  must(dialog, '[data-previous]').click();
+  assert.equal(must(dialog, '[data-title]').textContent, 'C');
+  must(dialog, '[data-close]').click();
+  assert.equal(dialog.open, false);
+});

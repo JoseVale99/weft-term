@@ -51,6 +51,18 @@ for (const route of routes) {
       assert.ok(document.body.textContent?.includes(pkg.file), pkg.file);
     }
 
+    for (const theme of ['light', 'dark']) {
+      const selector = `[data-shot-theme="${theme}"]`;
+      const hero = document.querySelector(`#hero ${selector} img`);
+      assert.ok(hero);
+      const links = document.querySelectorAll(`#screenshots a${selector}`);
+      assert.equal(links.length, 3);
+      assert.equal(links[0].querySelector('img')?.getAttribute('src'), hero.getAttribute('src'));
+      for (const link of links) {
+        assert.equal(link.getAttribute('href')?.includes('-paper.'), theme === 'light');
+        assert.equal(link.querySelector('img')?.getAttribute('src')?.includes('-paper.'), theme === 'light');
+      }
+    }
     for (const image of document.querySelectorAll('img')) {
       assert.ok(image.getAttribute('alt'));
       assert.ok(Number(image.getAttribute('width')) > 0);
