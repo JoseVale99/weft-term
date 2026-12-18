@@ -3,11 +3,28 @@ Name "Weft"
 OutFile "..\ui\iced\target\Weft_${VERSION}_x64-setup.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\Weft Native"
-Icon "..\ui\iced\icons-app\icon.ico"
-Page directory
-Page instfiles
-UninstPage uninstConfirm
-UninstPage instfiles
+!include "MUI2.nsh"
+!define MUI_ICON "..\ui\iced\icons-app\icon.ico"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\weft-iced.exe"
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(DesktopShortcut)"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "Spanish"
+
+LangString DesktopShortcut ${LANG_ENGLISH} "Create a desktop shortcut"
+LangString DesktopShortcut ${LANG_SPANISH} "Crear un acceso directo en el escritorio"
+
+Function CreateDesktopShortcut
+  CreateShortcut "$DESKTOP\Weft Native.lnk" "$INSTDIR\weft-iced.exe"
+FunctionEnd
+
 Section
   SetOutPath "$INSTDIR"
   File "..\ui\iced\target\release\weft-iced.exe"
@@ -23,6 +40,7 @@ Section
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WeftNative" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
+  Delete "$DESKTOP\Weft Native.lnk"
   Delete "$SMPROGRAMS\Weft Native.lnk"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WeftNative"
   Delete "$INSTDIR\weft-iced.exe"

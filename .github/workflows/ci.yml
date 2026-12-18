@@ -100,7 +100,13 @@ jobs:
           $setup = (Get-Item target/*-setup.exe).FullName
           $installed = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($installed.ExitCode) { exit $installed.ExitCode }
-          python ../../scripts/smoke-native.py "$env:LOCALAPPDATA\Programs\Weft Native\weft-iced.exe"
+          $exe = "$env:LOCALAPPDATA\Programs\Weft Native\weft-iced.exe"
+          if ((Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "Missing Windows resources" }
+          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Weft Native.lnk'
+          if ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne $exe) { throw "Invalid Start shortcut" }
+          if (Test-Path (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Weft Native.lnk')) { throw "Unexpected desktop shortcut" }
+          if (Get-Process weft-iced -ErrorAction SilentlyContinue) { throw "Unexpected silent launch" }
+          python ../../scripts/smoke-native.py "$exe"
       - name: Build and test the macOS disk image
         if: runner.os == 'macOS'
         run: |

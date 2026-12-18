@@ -272,6 +272,7 @@ impl Geometry {
             maximized: self.maximized,
             min_size: Some(Size::new(780., 470.)),
             decorations: false,
+            icon: application_icon(),
             exit_on_close_request: false,
             transparent: true,
             ..Default::default()
@@ -319,4 +320,17 @@ mod geometry_tests {
         assert_eq!(g.settings().size, Geometry::default().settings().size);
         assert!(matches!(g.settings().position, window::Position::Default));
     }
+}
+
+#[test]
+fn desktop_window_has_an_icon() {
+    assert!(Geometry::default().settings().icon.is_some());
+}
+
+fn application_icon() -> Option<window::Icon> {
+    let data = include_bytes!("../icons-app/64x64.png");
+    let mut reader = png::Decoder::new(&data[..]).read_info().ok()?;
+    let mut rgba = vec![0; reader.output_buffer_size()];
+    let frame = reader.next_frame(&mut rgba).ok()?;
+    window::icon::from_rgba(rgba, frame.width, frame.height).ok()
 }

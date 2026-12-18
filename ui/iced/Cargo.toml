@@ -1,6 +1,6 @@
 [package]
 name = "weft-iced"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 publish = false
 
@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 iced = { version = "0.14.0", default-features = false, features = ["canvas", "tokio", "wgpu", "wayland", "x11", "svg", "advanced"] }
+png = "0.17.16"
 pollster = "1.0.3"
 regex = "1.13.2"
 rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "tokio"] }
@@ -25,3 +26,6 @@ weft-term = { version = "0.1.0", path = "../../crates/weft-term" }
 
 [patch.crates-io]
 cosmic-text = { path = "vendor/cosmic-text" }
+
+[target."cfg(windows)".build-dependencies]
+tauri-winres = "0.3.7"
