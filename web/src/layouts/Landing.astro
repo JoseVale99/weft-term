@@ -36,6 +36,7 @@ const { locale, messages } = Astro.props;
 
 <script>
   import { setupPreview } from '../scripts/preview.ts';
+  import { setupSections } from '../scripts/sections.ts';
   import { setupTheme } from '../scripts/theme.ts';
   import { animateTerminal } from '../scripts/terminal.ts';
   import { captureView, restoreView } from '../scripts/locale.ts';
@@ -59,6 +60,7 @@ const { locale, messages } = Astro.props;
   }
 
   initialize();
+  setupSections();
   document.addEventListener('astro:before-swap', (event) => {
     event.newDocument.documentElement.dataset.theme = document.documentElement.dataset.theme;
     const view = captureView(document);
