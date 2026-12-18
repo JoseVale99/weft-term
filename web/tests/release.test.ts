@@ -6,10 +6,10 @@ import { assetUrl, packageCommand, packagesFor, parseRelease, type ReleaseData }
 const release = parseRelease(data);
 
 test('verified release generates exact asset URLs and matching commands', () => {
-  assert.equal(release.tag, 'v0.2.4');
+  assert.equal(release.tag, 'v0.2.5');
   assert.equal(release.packages.length, 6);
   for (const pkg of release.packages) {
-    assert.equal(assetUrl(release.tag, pkg.file), `https://github.com/JoseVale99/weft-term/releases/download/v0.2.4/${pkg.file}`);
+    assert.equal(assetUrl(release.tag, pkg.file), `https://github.com/JoseVale99/weft-term/releases/download/v0.2.5/${pkg.file}`);
     assert.ok(packageCommand(pkg).includes(pkg.file));
   }
 });

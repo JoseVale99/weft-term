@@ -43,7 +43,7 @@ Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brin
 
 Weft uses [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
 
-[Weft 0.2.4](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.4) shows the cursor only in the focused terminal and keeps it inside the pane during resizing. See the [release notes](docs/releases/v0.2.4.md).
+[Weft 0.2.5](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.5) adds the Windows taskbar icon and options to launch Weft and create a desktop shortcut after setup. See the [release notes](docs/releases/v0.2.5.md).
 
 ---
 
@@ -149,21 +149,21 @@ Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> to browse commands. 
 
 ## Download & Install
 
-Download [Weft 0.2.4](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.4) for your operating system. The [release notes](docs/releases/v0.2.4.md) include direct links and upgrade details.
+Download [Weft 0.2.5](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.5) for your operating system. The [release notes](docs/releases/v0.2.5.md) include direct links and upgrade details.
 
 | Platform | Installers |
 | --- | --- |
-| Linux x86-64 | [RPM](https://github.com/JoseVale99/weft-term/releases/download/v0.2.4/Weft-0.2.4-1.x86_64.rpm) · [DEB](https://github.com/JoseVale99/weft-term/releases/download/v0.2.4/Weft_0.2.4_amd64.deb) · [AppImage](https://github.com/JoseVale99/weft-term/releases/download/v0.2.4/Weft_0.2.4_amd64.AppImage) |
-| Windows x64 | [Setup EXE](https://github.com/JoseVale99/weft-term/releases/download/v0.2.4/Weft_0.2.4_x64-setup.exe) |
-| macOS | [Apple silicon](https://github.com/JoseVale99/weft-term/releases/download/v0.2.4/Weft_0.2.4_arm64.dmg) · [Intel](https://github.com/JoseVale99/weft-term/releases/download/v0.2.4/Weft_0.2.4_x86_64.dmg) |
+| Linux x86-64 | [RPM](https://github.com/JoseVale99/weft-term/releases/download/v0.2.5/Weft-0.2.5-1.x86_64.rpm) · [DEB](https://github.com/JoseVale99/weft-term/releases/download/v0.2.5/Weft_0.2.5_amd64.deb) · [AppImage](https://github.com/JoseVale99/weft-term/releases/download/v0.2.5/Weft_0.2.5_amd64.AppImage) |
+| Windows x64 | [Setup EXE](https://github.com/JoseVale99/weft-term/releases/download/v0.2.5/Weft_0.2.5_x64-setup.exe) |
+| macOS | [Apple silicon](https://github.com/JoseVale99/weft-term/releases/download/v0.2.5/Weft_0.2.5_arm64.dmg) · [Intel](https://github.com/JoseVale99/weft-term/releases/download/v0.2.5/Weft_0.2.5_x86_64.dmg) |
 
 ### Linux
 
 Install the x86-64 RPM or DEB with your distribution's package manager. Launch Weft from your application menu or run `weft-iced`. To use the standalone AppImage, run the following commands in your downloads folder.
 
 ```bash
-chmod +x Weft_0.2.4_amd64.AppImage
-./Weft_0.2.4_amd64.AppImage
+chmod +x Weft_0.2.5_amd64.AppImage
+./Weft_0.2.5_amd64.AppImage
 ```
 
 ### macOS
