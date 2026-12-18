@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Terminal {
-    /// Shell to run instead of the value of `SHELL` or `COMSPEC`.
+    /// Shell to run instead of the value of `SHELL` or the platform default.
     pub shell: Option<String>,
     /// Number of lines kept above the visible screen.
     pub scrollback: usize,

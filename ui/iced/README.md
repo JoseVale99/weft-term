@@ -1,8 +1,8 @@
-# Weft Native 0.2.6
+# Weft Native 0.2.7
 
 Weft is a native terminal workspace built with Rust, Iced, and WGPU.
 
-On Windows, the installer offers to launch Weft and create a desktop shortcut when setup finishes.
+On Windows, Weft starts PowerShell by default and loads your profile, so commands such as `ls`, colors, and custom prompts work as in Windows Terminal. The installer offers to launch Weft and create a desktop shortcut when setup finishes.
 
 ## Getting started
 
@@ -16,4 +16,4 @@ On Windows, the installer offers to launch Weft and create a desktop shortcut wh
 
 From this directory, run `cargo run --release --locked`. For a portable Linux build keep the launcher and `weft-iced-bin` together. The launcher accepts `--opengl`.
 
-See the [project README](../../README.md), [release notes](../../docs/releases/v0.2.6.md), and [Spanish desktop guide](README.es.md).
+See the [project README](../../README.md), [release notes](../../docs/releases/v0.2.7.md), and [Spanish desktop guide](README.es.md).

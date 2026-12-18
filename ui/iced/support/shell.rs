@@ -3,6 +3,91 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// Shell used when neither the configuration nor `SHELL` selects one.
+///
+/// Windows terminals default to PowerShell, so prefer PowerShell 7 (`pwsh`) and
+/// fall back to Windows PowerShell before the command prompt.
+pub(crate) fn default_shell() -> String {
+    #[cfg(windows)]
+    {
+        if let Some(shell) = powershell() {
+            return shell;
+        }
+        std::env::var("COMSPEC")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "cmd.exe".into())
+    }
+    #[cfg(not(windows))]
+    {
+        "/bin/sh".into()
+    }
+}
+
+#[cfg(any(windows, test))]
+fn executable_in_path(path: &str, executable: &str) -> Option<String> {
+    path.split(';')
+        .map(|entry| entry.trim().trim_matches('"'))
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| Path::new(entry).join(executable))
+        .find(|candidate| candidate.is_file())
+        .map(|candidate| candidate.to_string_lossy().into_owned())
+}
+
+#[cfg(windows)]
+fn first_existing(paths: impl IntoIterator<Item = PathBuf>) -> Option<String> {
+    paths
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+        .map(|candidate| candidate.to_string_lossy().into_owned())
+}
+
+#[cfg(windows)]
+fn powershell() -> Option<String> {
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(shell) = executable_in_path(&path.to_string_lossy(), "pwsh.exe")
+    {
+        return Some(shell);
+    }
+    let installed = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|directory| {
+            PathBuf::from(directory)
+                .join("PowerShell")
+                .join("7")
+                .join("pwsh.exe")
+        });
+    if let Some(shell) = first_existing(installed) {
+        return Some(shell);
+    }
+    let store = std::env::var_os("LOCALAPPDATA").map(|directory| {
+        PathBuf::from(directory)
+            .join("Microsoft")
+            .join("WindowsApps")
+            .join("pwsh.exe")
+    });
+    if let Some(shell) = first_existing(store) {
+        return Some(shell);
+    }
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(shell) = executable_in_path(&path.to_string_lossy(), "powershell.exe")
+    {
+        return Some(shell);
+    }
+    let system = ["SystemRoot", "windir"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|directory| {
+            PathBuf::from(directory)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        });
+    first_existing(system)
+}
+
 #[derive(Default)]
 pub(super) struct Startup {
     pub args: Vec<String>,
@@ -161,5 +246,24 @@ impl ShellIntegration {
             preferences.prompt_symbol.text().into(),
         ));
         Ok(startup)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executable_lookup_checks_each_path_entry_and_strips_quotes() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let executable = directory.path().join("pwsh.exe");
+        std::fs::write(&executable, "").expect("executable placeholder");
+        let missing = directory.path().join("missing");
+        let path = format!("\"{}\";;{}", missing.display(), directory.path().display());
+        assert_eq!(
+            executable_in_path(&path, "pwsh.exe"),
+            Some(executable.to_string_lossy().into_owned())
+        );
+        assert_eq!(executable_in_path(&path, "powershell.exe"), None);
     }
 }

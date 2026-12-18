@@ -251,7 +251,16 @@ pub fn cwd_from_uri(uri: &str) -> String {
         Some(index) => &rest[index..],
         None => rest,
     };
-    percent_decode(path)
+    let decoded = percent_decode(path);
+    // Empty-authority Windows URIs look like `file:///C:/folder`, so the
+    // leading slash before the drive is not part of the native path.
+    if cfg!(windows)
+        && let [b'/', drive, b':', b'/' | b'\\', ..] = decoded.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        return decoded[1..].to_owned();
+    }
+    decoded
 }
 
 fn percent_decode(input: &str) -> String {

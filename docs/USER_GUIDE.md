@@ -92,7 +92,7 @@ El escritorio lee `WEFT_CONFIG` si está definido. Por defecto abre
 
 ```toml
 [terminal]
-shell = "/bin/zsh"   # por defecto, $SHELL
+shell = "/bin/zsh"   # por defecto, $SHELL; en Windows, PowerShell
 scrollback = 10000
 theme = "weft-dark"
 
