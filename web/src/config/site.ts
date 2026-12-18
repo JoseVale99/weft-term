@@ -52,6 +52,10 @@ export function localePath(locale: Locale, config: SiteConfig = site): string {
   return locale === config.defaultLocale ? '/' : `/${locale}/`;
 }
 
+export function localeFromPath(path: string): Locale {
+  return locales.find((locale) => localePath(locale) === `/${path.split('/')[1]}/`) ?? defaultLocale;
+}
+
 export function otherLocale(locale: Locale): Locale {
   return locales.find((candidate) => candidate !== locale) ?? locale;
 }

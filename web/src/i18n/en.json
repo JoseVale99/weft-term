@@ -219,7 +219,7 @@
   "notFound": {
     "title": "Page not found",
     "description": "The address you opened does not exist.",
-    "home": "Go to the Spanish home page",
-    "other": "Ir al inicio en inglés"
+    "home": "Go to the English home page",
+    "other": "Ir al inicio en español"
   }
 }

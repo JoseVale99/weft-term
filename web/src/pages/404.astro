@@ -4,16 +4,85 @@ import { getDictionary } from '../i18n/index.ts';
 import Base from '../layouts/Base.astro';
 
 const messages = getDictionary(defaultLocale);
-const alternate = getDictionary(otherLocale(defaultLocale));
+const alternate = otherLocale(defaultLocale);
 ---
 <Base locale={defaultLocale} {messages} title={`${messages.notFound.title} | Weft`} description={messages.notFound.description} noindex>
-  <main id="content" class="shell flex min-h-screen flex-col items-center justify-center py-16 text-center" tabindex="-1">
-    <p class="font-mono text-7xl font-semibold text-accent">404</p>
-    <h1 class="mt-6 text-3xl">{messages.notFound.title}</h1>
-    <p class="mt-4 text-sm text-muted">{messages.notFound.description}</p>
-    <div class="mt-8 flex flex-wrap justify-center gap-3">
-      <a class="button button-primary" href={localePath(defaultLocale)}>{messages.notFound.home}</a>
-      <a class="button button-secondary" href={localePath(otherLocale(defaultLocale))}>{alternate.notFound.home}</a>
+  <main id="content" class="relative isolate grid min-h-svh place-items-center overflow-hidden px-5 py-12" tabindex="-1">
+    <svg aria-hidden="true" class="waves absolute -z-10 h-2/3 w-full" viewBox="0 0 1440 600" preserveAspectRatio="none" fill="none">
+      <defs>
+        <linearGradient id="thread">
+          <stop stop-color="var(--color-accent)" />
+          <stop offset="1" stop-color="var(--color-blue)" />
+        </linearGradient>
+      </defs>
+      {Array.from({ length: 28 }, (_, i) => (
+        <path stroke="url(#thread)" stroke-opacity=".35" d={`M-20 ${112+i*8} C340 ${580-i*12} 660 610 920 400 S1250 ${30+i*15} 1460 ${225-i*5}`} />
+      ))}
+    </svg>
+    <div class="window w-full min-w-0 max-w-xl overflow-hidden rounded-2xl border bg-panel">
+      <div class="relative flex items-center justify-center border-b py-3 font-mono text-sm">
+        <span aria-hidden="true" class="absolute left-5 flex gap-2">
+          <span class="size-2.5 rounded-full bg-red"></span>
+          <span class="size-2.5 rounded-full bg-amber"></span>
+          <span class="size-2.5 rounded-full bg-accent"></span>
+        </span>
+        <img src="/favicon.svg" alt="" width="20" height="20" class="mr-2" />Weft
+      </div>
+      <div class="px-5 py-10 text-center sm:px-10 sm:py-12">
+        <div aria-hidden="true" class="flex items-center justify-center gap-2 font-mono text-sm">
+          <span class="text-accent">❯</span>
+          <span class="command truncate">cd <span id="path" class="text-blue">/</span></span>
+          <span class="cursor h-4 w-2 shrink-0 bg-accent"></span>
+        </div>
+        <p class="code mt-5 font-mono text-8xl font-bold tracking-tight text-accent sm:text-9xl">404</p>
+        <h1 class="mt-4 text-3xl">{messages.notFound.title}</h1>
+        <p id="reason" class="mt-3 text-muted">{messages.notFound.description}</p>
+        <div class="mt-8 flex flex-wrap justify-center gap-3">
+          <a id="home" class="button button-primary" href={localePath(defaultLocale)}>{messages.notFound.home}</a>
+          <a id="other" class="button button-secondary" lang={alternate} href={localePath(alternate)}>{messages.notFound.other}</a>
+        </div>
+      </div>
     </div>
   </main>
+  <script>
+    import { localeFromPath, localePath, otherLocale } from '../config/site.ts';
+    import { getDictionary } from '../i18n/index.ts';
+
+    // The static host serves one 404.html for all requested paths.
+    const locale = localeFromPath(location.pathname);
+    const alternate = otherLocale(locale);
+    const { notFound, skip } = getDictionary(locale);
+    document.documentElement.lang = locale;
+    document.title = `${notFound.title} | Weft`;
+    document.querySelector<HTMLMetaElement>('meta[name="description"]')!.content = notFound.description;
+    document.querySelector('a[href="#content"]')!.textContent = skip;
+    document.querySelector('#path')!.textContent = location.pathname;
+    document.querySelector('h1')!.textContent = notFound.title;
+    document.querySelector('#reason')!.textContent = notFound.description;
+    const home = document.querySelector<HTMLAnchorElement>('#home')!;
+    home.href = localePath(locale);
+    home.textContent = notFound.home;
+    const other = document.querySelector<HTMLAnchorElement>('#other')!;
+    other.href = localePath(alternate);
+    other.lang = alternate;
+    other.textContent = notFound.other;
+  </script>
 </Base>
+
+<style>
+  main {
+    background: radial-gradient(ellipse at 50% 48%, color-mix(in srgb, var(--color-glow-left) 50%, transparent), transparent 68%);
+  }
+  .window { box-shadow: 0 24px 80px color-mix(in srgb, var(--color-glow-right) 24%, transparent); }
+  @media (prefers-reduced-motion: no-preference) {
+    .waves { animation: drift 4s ease-in-out both; }
+    .window { animation: appear 420ms ease-out both; }
+    .command { animation: type 600ms steps(10) both; }
+    .cursor { animation: blink 900ms steps(1) 5; }
+    .code { animation: appear 400ms 350ms ease-out both; }
+  }
+  @keyframes drift { from { transform: translateY(10%); opacity: 0; } }
+  @keyframes appear { from { transform: translateY(12px); opacity: 0; } }
+  @keyframes type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  @keyframes blink { 50% { opacity: 0; } }
+</style>
