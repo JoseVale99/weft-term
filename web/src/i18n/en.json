@@ -91,6 +91,13 @@
     "title": "Weft, just as you will see it",
     "description": "Terminal, project, and appearance settings share a clean, configurable interface.",
     "open": "View full screenshot",
+    "appearance": [
+      {"title": "Themes", "caption": "Browse light and dark themes and choose your favorite."},
+      {"title": "Text and cursor", "caption": "Adjust the font, text size and cursor shape."},
+      {"title": "Prompt", "caption": "Choose what appears beside each command, including the path, Git branch or time."},
+      {"title": "Window", "caption": "Adjust the opacity and density of the interface."},
+      {"title": "Create a theme", "caption": "Pair background, text and accent colors with your own ANSI palette."}
+    ],
     "items": [
       {
         "title": "Terminal",

@@ -9,7 +9,9 @@ interface Props {
 }
 
 const { messages } = Astro.props;
-const shots = ['terminal', 'project', 'appearance'] as const;
+const shots = ['terminal', 'project'] as const;
+const settings = ['appearance', 'typography', 'prompt', 'windowStyle', 'palette'] as const;
+const { appearance } = messages.screenshots;
 ---
 <section id="screenshots" class="section">
   <div class="shell">
@@ -24,10 +26,36 @@ const shots = ['terminal', 'project', 'appearance'] as const;
       </div>
       {messages.screenshots.items.map((item, index) => (
         <figure id={`shot-${index}`} class="enter mb-8">
-          <ProductShot title={item.title} shot={shots[index]} alt={item.alt} openLabel={`${messages.screenshots.open}: ${item.title}`} />
-          <figcaption class="mt-5 text-center text-sm text-muted">
-            <strong class="mr-2 text-text">{item.title}</strong>{item.caption}
-          </figcaption>
+          {index === 2 ? (
+            <div data-carousel role="group" aria-label={item.title}>
+              <div aria-live="polite">
+                {appearance.map((slide, i) => (
+                  <div data-slide class="enter">
+                    <ProductShot title={slide.title} shot={settings[i]} alt={slide.caption} openLabel={`${messages.screenshots.open}: ${slide.title}`} />
+                    <p class="mt-5 text-center text-sm leading-6 text-muted">
+                      <strong class="mr-2 text-text">{slide.title}</strong>{slide.caption}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              <div data-slide-controls hidden class="mt-3 flex items-center justify-center gap-1">
+                <button data-back aria-label={messages.preview.previous} class="button button-secondary size-11 cursor-pointer p-0 text-2xl">‹</button>
+                {appearance.map(slide => (
+                  <button data-dot aria-label={slide.title} title={slide.title} class="group grid h-11 w-7 cursor-pointer place-items-center sm:w-10">
+                    <span class="h-2 w-2 rounded-full bg-muted/60 transition-all group-hover:bg-accent group-aria-pressed:w-6 group-aria-pressed:bg-accent"></span>
+                  </button>
+                ))}
+                <button data-forward aria-label={messages.preview.next} class="button button-secondary size-11 cursor-pointer p-0 text-2xl">›</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <ProductShot title={item.title} shot={shots[index]} alt={item.alt} openLabel={`${messages.screenshots.open}: ${item.title}`} />
+              <figcaption class="mt-5 text-center text-sm text-muted">
+                <strong class="mr-2 text-text">{item.title}</strong>{item.caption}
+              </figcaption>
+            </>
+          )}
         </figure>
       ))}
     </div>

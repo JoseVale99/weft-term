@@ -56,7 +56,10 @@ for (const route of routes) {
       const hero = document.querySelector(`#hero ${selector} img`);
       assert.ok(hero);
       const links = document.querySelectorAll(`#screenshots a${selector}`);
-      assert.equal(links.length, 3);
+      assert.equal(links.length, 7);
+      const settings = document.querySelectorAll(`[data-slide] a${selector}`);
+      assert.equal(new Set(Array.from(settings, link => link.getAttribute('href'))).size, 5);
+      assert.equal(document.querySelectorAll('[data-dot]').length, settings.length);
       assert.equal(links[0].querySelector('img')?.getAttribute('src'), hero.getAttribute('src'));
       for (const link of links) {
         assert.equal(link.getAttribute('href')?.includes('-paper.'), theme === 'light');
