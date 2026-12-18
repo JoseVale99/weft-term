@@ -64,6 +64,20 @@
     --color-red: #b31f43;
   }
 
+  /* Match the desktop Paper palette (weft-light). */
+  :root[data-theme="light"] [data-terminal] {
+    --color-panel: #f5f6f8;
+    --color-border: #d1d8e2;
+    --color-text: #202733;
+    --color-muted: #59677b;
+    --color-accent: #255f99;
+    color: var(--color-text);
+  }
+
+  :root[data-theme="light"] [data-terminal] > div:first-child {
+    background: #e8ebf0;
+  }
+
   * {
     border-color: var(--color-border);
   }
