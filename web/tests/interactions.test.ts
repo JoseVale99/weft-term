@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseHTML } from 'linkedom';
+import { scrolledSectionUrl } from '../src/scripts/sections.ts';
 import { detectOperatingSystem, setupDownloads } from '../src/scripts/download.ts';
 import { setupFastfetch } from '../src/scripts/fastfetch.ts';
 import { animateTerminal } from '../src/scripts/terminal.ts';
@@ -298,4 +299,17 @@ test('hero keeps the Fedora shot unless a matching desktop overlay is available'
       assert.equal(must(root, '[data-threads]').textContent, '12');
     }
   }
+});
+
+
+test('scrolling preserves language and query and only changes the route once per section', () => {
+  const { document } = parseHTML('<html><body><section id="hero"></section><section id="features"></section><section id="faq"></section></body></html>');
+  for (const [index, section] of [...document.querySelectorAll('section')].entries()) {
+    section.getBoundingClientRect = () => ({ top: index * 800 - 750 } as DOMRect);
+  }
+  const url = new URL('https://example.org/en/?ref=test');
+  const next = scrolledSectionUrl(document, url, 'en', 600, false);
+  assert.equal(next?.href, 'https://example.org/en/features/?ref=test');
+  assert.equal(scrolledSectionUrl(document, next!, 'en', 600, false), undefined);
+  assert.equal(scrolledSectionUrl(document, url, 'en', 600, true)?.pathname, '/en/faq/');
 });

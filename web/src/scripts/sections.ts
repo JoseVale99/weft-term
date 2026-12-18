@@ -5,6 +5,20 @@ export function sectionFor(url: URL, locale: Locale) {
     visible && sectionHref(locale, id) === url.pathname)?.id;
 }
 
+export function scrolledSectionUrl(doc: Document, url: URL, locale: Locale, height: number, atBottom: boolean) {
+  const current = sectionFor(url, locale);
+  if (!current || url.hash) return;
+  const marker = Math.max(height / 3, (doc.querySelector('header')?.getBoundingClientRect().height ?? 0) + 1);
+  const active = site.sections.findLast(({ id, visible }) => {
+    const section = visible && doc.getElementById(id);
+    return section && (atBottom || section.getBoundingClientRect().top <= marker);
+  });
+  if (!active || active.id === current) return;
+  const next = new URL(url);
+  next.pathname = sectionHref(locale, active.id);
+  return next;
+}
+
 export function setupSections() {
   const locale = () => document.documentElement.lang as Locale;
   const updateLanguageLink = () => {
@@ -33,6 +47,14 @@ export function setupSections() {
   }
   updateLanguageLink();
   if (!initial.hash && (legacy || sectionFor(initial, locale()) !== 'hero')) goToSection(initial, true);
+
+  document.addEventListener('scrollend', () => {
+    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+    const next = scrolledSectionUrl(document, new URL(location.href), locale(), window.innerHeight, atBottom);
+    if (!next) return;
+    history.replaceState(history.state, '', next);
+    updateLanguageLink();
+  });
 
   // Leave cross-language navigation to Astro. Section links keep the live DOM intact.
   document.addEventListener('click', event => {
