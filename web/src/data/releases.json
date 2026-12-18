@@ -1,0 +1,119 @@
+[
+  {
+    "tag": "v0.2.6",
+    "date": "2026-12-18",
+    "files": [
+      "Weft-0.2.6-1.x86_64.rpm",
+      "Weft_0.2.6_amd64.deb",
+      "Weft_0.2.6_amd64.AppImage",
+      "Weft_0.2.6_x64-setup.exe",
+      "Weft_0.2.6_arm64.dmg",
+      "Weft_0.2.6_x86_64.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
+    "tag": "v0.2.5",
+    "date": "2026-12-18",
+    "files": [
+      "Weft-0.2.5-1.x86_64.rpm",
+      "Weft_0.2.5_amd64.deb",
+      "Weft_0.2.5_amd64.AppImage",
+      "Weft_0.2.5_x64-setup.exe",
+      "Weft_0.2.5_arm64.dmg",
+      "Weft_0.2.5_x86_64.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
+    "tag": "v0.2.4",
+    "date": "2026-12-17",
+    "files": [
+      "Weft-0.2.4-1.x86_64.rpm",
+      "Weft_0.2.4_amd64.deb",
+      "Weft_0.2.4_amd64.AppImage",
+      "Weft_0.2.4_x64-setup.exe",
+      "Weft_0.2.4_arm64.dmg",
+      "Weft_0.2.4_x86_64.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
+    "tag": "v0.2.3",
+    "date": "2026-12-17",
+    "files": [
+      "Weft-0.2.3-1.x86_64.rpm",
+      "Weft_0.2.3_amd64.deb",
+      "Weft_0.2.3_amd64.AppImage",
+      "Weft_0.2.3_x64-setup.exe",
+      "Weft_0.2.3_arm64.dmg",
+      "Weft_0.2.3_x86_64.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
+    "tag": "v0.2.2",
+    "date": "2026-12-17",
+    "files": [
+      "Weft-0.2.2-1.x86_64.rpm",
+      "Weft_0.2.2_amd64.deb",
+      "Weft_0.2.2_amd64.AppImage",
+      "Weft_0.2.2_x64-setup.exe",
+      "Weft_0.2.2_arm64.dmg",
+      "Weft_0.2.2_x86_64.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
+    "tag": "v0.2.1",
+    "date": "2026-12-17",
+    "files": [
+      "Weft-0.2.1-1.x86_64.rpm",
+      "Weft_0.2.1_amd64.deb",
+      "Weft_0.2.1_amd64.AppImage",
+      "Weft_0.2.1_x64-setup.exe",
+      "Weft_0.2.1_arm64.dmg",
+      "Weft_0.2.1_x86_64.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
+    "tag": "v0.2.0",
+    "date": "2026-12-17",
+    "files": [
+      "Weft-0.2.0-1.x86_64.rpm",
+      "Weft_0.2.0_amd64.deb",
+      "Weft_0.2.0_amd64.AppImage",
+      "Weft_0.2.0_x64-setup.exe",
+      "Weft_0.2.0_arm64.dmg",
+      "Weft_0.2.0_x86_64.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
+    "tag": "v0.1.5",
+    "date": "2026-12-14",
+    "files": [
+      "Weft-0.1.5-1.x86_64.rpm",
+      "Weft_0.1.5_amd64.deb",
+      "Weft_0.1.5_amd64.AppImage",
+      "Weft_0.1.5_x64-setup.exe",
+      "Weft_0.1.5_x64_en-US.msi",
+      "Weft_0.1.5_universal.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
+    "tag": "v0.1.4",
+    "date": "2026-12-14",
+    "files": [
+      "Weft-0.1.4-1.x86_64.rpm",
+      "Weft_0.1.4_amd64.deb",
+      "Weft_0.1.4_amd64.AppImage",
+      "Weft_0.1.4_x64-setup.exe",
+      "Weft_0.1.4_x64_en-US.msi",
+      "Weft_0.1.4_universal.dmg",
+      "SHA256SUMS"
+    ]
+  }
+]

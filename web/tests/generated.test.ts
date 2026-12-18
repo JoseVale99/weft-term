@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { parseHTML } from 'linkedom';
+import archive from "../src/data/releases.json" with { type: "json" };
 import releaseData from '../src/data/release.json' with { type: 'json' };
 
 const dist = new URL('../dist/', import.meta.url).pathname;
@@ -45,6 +46,14 @@ for (const route of routes) {
       assert.equal(row.querySelector('code')?.textContent, row.querySelector('[data-copy]')?.getAttribute('data-copy'));
     }
     assert.equal(document.querySelector('[data-terminal-static]')?.hasAttribute('hidden'), false);
+    const rows = Array.from(document.querySelectorAll("#versions [data-version]"));
+    assert.equal(archive[0].tag, releaseData.tag, "Run npm run sync:releases after updating release.json");
+    assert.deepEqual(rows.map(row => row.getAttribute("data-version")), archive.slice(1).map(r => r.tag));
+    for (const [i, row] of rows.entries()) {
+      const { tag, files } = archive[i + 1];
+      assert.ok(row.querySelector(`a[href="https://github.com/JoseVale99/weft-term/releases/tag/${tag}"]`));
+      for (const file of files) assert.ok(row.querySelector(`a[href="https://github.com/JoseVale99/weft-term/releases/download/${tag}/${file}"]`));
+    }
     for (const pkg of releaseData.packages) {
       const url = `https://github.com/JoseVale99/weft-term/releases/download/${releaseData.tag}/${pkg.file}`;
       assert.ok(document.querySelector(`a[href="${url}"]`), url);

@@ -146,6 +146,8 @@
     "version": "Versión estable {version}",
     "notes": "Notas de la versión",
     "allReleases": "Ver versiones en GitHub",
+    "archive": "Versiones anteriores",
+    "archiveHelp": "Para una instalación nueva, usa la versión estable de arriba. Las anteriores pueden tener errores ya corregidos.",
     "systems": {
       "linux": "Linux",
       "windows": "Windows",

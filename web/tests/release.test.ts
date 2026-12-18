@@ -30,3 +30,17 @@ test('invalid and duplicate packages fail during validation', () => {
   assert.throws(() => parseRelease({ tag: 'v1.0.0', packages: [release.packages[0], release.packages[0]] }), /Duplicate/);
   assert.throws(() => parseRelease({ tag: 'v1.0.0', packages: [{ ...release.packages[0], file: '../secret' }] }), /file/);
 });
+
+test('archive preserves legacy packages and skips drafts, previews and unrelated files', async () => {
+  const { buildArchive } = await import('../src/lib/archive.ts');
+  const files = ['Weft_0.1.5_universal.dmg', 'Weft_0.1.5_x64_en-US.msi', 'SHA256SUMS'];
+  const stable = {
+    tag_name: 'v0.1.5', published_at: '2026-12-14T18:37:56Z', draft: false, prerelease: false,
+    assets: [...files, 'native-alpha.tar.gz', 'Weft_0.1.6_x64-setup.exe'].map(name => ({ name, state: 'uploaded' })),
+  };
+  const result = buildArchive([stable, { ...stable, draft: true }, { ...stable, prerelease: true },
+    { ...stable, tag_name: 'native-0.1.5' }, { ...stable, tag_name: 'v0.1.10', assets: [] }]);
+  assert.deepEqual(result.map(r => r.tag), ['v0.1.10', 'v0.1.5']);
+  assert.deepEqual(result[1].files.sort(), files.sort());
+  assert.deepEqual(result[0].files, []);
+});

@@ -15,6 +15,8 @@ npm run test:dist
 
 Los botones se generan desde `src/data/release.json`. Al publicar una versión estable, compara cada `file` y `SHA256SUMS` con los archivos reales de GitHub Releases. No añadas paquetes comprimidos de pruebas `native-*`. Con `tag` vacío y `packages` vacío, la web solo enlaza al catálogo de versiones.
 
+El historial de versiones se genera desde `src/data/releases.json`. Después de publicar y actualizar `release.json`, ejecuta `npm run sync:releases` desde `web/` con GitHub CLI autenticado. Incluye el JSON actualizado en el mismo commit. El comando lee todas las páginas de GitHub Releases y verifica los nombres de los paquetes actuales antes de escribir. El sitio estático solo muestra versiones anteriores a la estable. Los binarios siguen alojados en GitHub.
+
 ## Cloudflare Pages
 
 - Root directory: `web`

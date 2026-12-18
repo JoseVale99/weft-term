@@ -1,0 +1,52 @@
+---
+import type { Locale } from '../config/site.ts';
+import type { Messages } from '../i18n/index.ts';
+import { archivedPackages, type ArchiveEntry } from '../lib/archive.ts';
+import { assetUrl, releaseNotesUrl } from '../lib/release.ts';
+
+interface Props {
+  locale: Locale;
+  previous: ArchiveEntry[];
+  labels: Messages['download'];
+}
+const { locale, previous, labels } = Astro.props;
+const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const systems = ['linux', 'windows', 'macos'] as const;
+---
+<section id="versions" aria-labelledby="versions-heading" class="mt-12 border-t pt-8">
+  <h3 id="versions-heading" class="text-2xl font-semibold">{labels.archive}</h3>
+  <p class="mt-2 text-sm leading-6 text-muted">{labels.archiveHelp}</p>
+  <div class="mt-5 divide-y divide-border overflow-hidden rounded-2xl border bg-panel/40">
+    {previous.map(entry => {
+      const packages = archivedPackages(entry);
+      return (
+        <details data-version={entry.tag} name="versions" class="group open:bg-panel">
+          <summary class="flex cursor-pointer items-center gap-4 px-4 py-4 hover:bg-accent/5 sm:px-6">
+            <span class="font-mono font-semibold text-accent">{entry.tag}</span>
+            <time class="ml-auto text-sm text-muted" datetime={entry.date}>{dateFormat.format(new Date(entry.date))}</time>
+            <span aria-hidden="true" class="text-xl text-muted group-open:rotate-45">+</span>
+          </summary>
+          <div class="px-4 pb-5 sm:px-6">
+            {systems.map(os => {
+              const links = packages.filter(pkg => pkg.os === os);
+              return links.length > 0 && (
+                <div class="flex flex-wrap items-center gap-2 border-t py-2 text-sm">
+                  <span class="w-20 font-semibold">{labels.systems[os]}</span>
+                  {links.map(pkg => (
+                    <a class="rounded-md border px-3 py-2 font-mono text-xs hover:border-accent hover:text-accent"
+                      href={assetUrl(entry.tag, pkg.file)}
+                      aria-label={`${labels.downloadPackage} ${entry.tag} ${labels.systems[os]} ${pkg.label}`}>{pkg.label}</a>
+                  ))}
+                </div>
+              );
+            })}
+            <div class="flex flex-wrap gap-5 border-t pt-4 text-sm text-blue">
+              <a class="hover:underline" href={releaseNotesUrl(entry.tag)}>{labels.notes}</a>
+              {entry.files.includes('SHA256SUMS') && <a class="hover:underline" href={assetUrl(entry.tag, 'SHA256SUMS')}>SHA256SUMS</a>}
+            </div>
+          </div>
+        </details>
+      );
+    })}
+  </div>
+</section>
