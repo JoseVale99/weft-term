@@ -1,0 +1,51 @@
+---
+interface Props {
+  labels: { close: string; previous: string; next: string; zoom: string };
+}
+const { labels } = Astro.props;
+---
+<dialog data-preview class="m-auto w-[96vw] max-w-[96rem] max-h-[96dvh] overflow-hidden rounded-2xl border border-border bg-panel text-text shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm">
+  <div class="flex items-center gap-1 p-2 sm:gap-2 sm:px-4">
+    <h2 data-title aria-live="polite" class="mr-auto truncate text-sm font-semibold sm:text-lg"></h2>
+    <button data-previous aria-label={labels.previous} title={labels.previous}>‹</button>
+    <span data-count class="font-mono text-xs text-muted"></span>
+    <button data-next aria-label={labels.next} title={labels.next}>›</button>
+    <button data-zoom aria-label={labels.zoom} title={labels.zoom} aria-pressed="false">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="10" cy="10" r="7" /><path d="M15 15l6 6M6 10h8" /><path class="plus" d="M10 6v8" />
+      </svg>
+    </button>
+    <button data-close aria-label={labels.close} title={labels.close} autofocus>×</button>
+  </div>
+  <div data-image class="overflow-auto overscroll-contain bg-surface"></div>
+</dialog>
+
+<style>
+  :global(html:has(dialog[data-preview][open])) { overflow: hidden; }
+  button {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    flex: none;
+    cursor: pointer;
+    border-radius: var(--radius-md);
+    font-size: 1.6rem;
+  }
+  button:hover, button[aria-pressed="true"] {
+    color: var(--color-accent);
+    background: var(--color-surface);
+  }
+  button[aria-pressed="true"] .plus { display: none; }
+  [data-image], [data-image] :global(img) { max-height: calc(96dvh - 4rem); }
+  [data-image] :global(img) { margin: auto; width: 100%; object-fit: contain; }
+  [data-image][data-zoomed] :global(img) {
+    width: max(150%, var(--natural-width, 0px));
+    max-width: none;
+    max-height: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    dialog[open] { animation: preview-in 180ms ease-out; }
+    @keyframes preview-in { from { opacity: 0; transform: scale(.97); } }
+  }
+</style>
