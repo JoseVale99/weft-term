@@ -14,7 +14,7 @@ interface Props {
   messages: Messages;
 }
 
-const { locale, messages } = Astro.props;
+const { messages } = Astro.props;
 const release = parseRelease(releaseData);
 const previous = previousReleases(archive, release.tag);
 const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
