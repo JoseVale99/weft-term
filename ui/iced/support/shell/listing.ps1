@@ -129,7 +129,8 @@ function global:WeftRefreshListing {
                 continue
             }
             $function = if ($name -eq 'ls') { 'WeftShortList' } else { 'WeftLongList' }
-            Set-Alias -Scope Global -Name $name -Value $function -Force
+            $options = if ($existing) { $existing.Options } else { [System.Management.Automation.ScopedItemOptions]::None }
+            Set-Alias -Scope Global -Name $name -Value $function -Option $options -Force
             $global:WeftListingAliases[$name] = $existing
         }
     } elseif ($env:WEFT_LISTING_ICONS -ne '1' -and $null -ne $global:WeftListingAliases) {

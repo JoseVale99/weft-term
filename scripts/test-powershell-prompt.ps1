@@ -46,6 +46,25 @@ try {
         if ((prompt) -notlike '*topic/startup*') { throw 'Integrated prompt omitted its Git branch.' }
         $env:WEFT_PROMPT_HIDE_GIT = '1'
         if ((prompt) -like '*topic/startup*') { throw 'Integrated prompt ignored hiding the Git branch.' }
+
+        # A Windows PowerShell built-in alias can carry the AllScope option.
+        # Saving appearance must preserve it when installing and restoring ls.
+        $fixtureAlias = Get-Alias ls -ErrorAction SilentlyContinue
+        $fixtureOptions = if ($fixtureAlias) { $fixtureAlias.Options } else { [System.Management.Automation.ScopedItemOptions]::None }
+        Set-Alias -Scope Global -Name ls -Value Get-Location -Option $fixtureOptions -Force
+        $env:WEFT_SHELL_OPTIONS = Join-Path $root 'shell-options'
+        try {
+            [IO.File]::WriteAllText($env:WEFT_SHELL_OPTIONS, '110000111')
+            if ((prompt) -cne '$ ' -or (Get-Alias ls).Definition -ne 'WeftShortList') {
+                throw 'Saving appearance did not update the prompt and list alias in this session.'
+            }
+            if ((Get-Alias ls).Options -ne $fixtureOptions) { throw 'Weft changed the ls alias options.' }
+            [IO.File]::WriteAllText($env:WEFT_SHELL_OPTIONS, '100000112')
+            if ((prompt) -cne ': ' -or (Get-Alias ls).Definition -ne 'Get-Location' -or
+                (Get-Alias ls).Options -ne $fixtureOptions) {
+                throw 'Disabling listing icons did not restore the original alias.'
+            }
+        } finally { Remove-Item Env:WEFT_SHELL_OPTIONS }
     }
 
     Invoke-FixtureGit -C $repo worktree add -qb test/worktree $worktree
