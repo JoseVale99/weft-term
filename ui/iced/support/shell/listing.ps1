@@ -53,57 +53,88 @@ if ($env:WEFT_LISTING_ICONS -eq '1') {
     }
 }
 
+$global:WeftPromptLines = 0
+function global:WeftSetPromptLines([int]$lines) {
+    # Set it every time: other prompt hooks can change it behind our back.
+    $global:WeftPromptLines = $lines
+    try { Set-PSReadLineOption -ExtraPromptLineCount $lines -ErrorAction Stop } catch {}
+}
+
 $global:WeftOriginalPrompt = ${function:prompt}
+if ($env:WEFT_TERMINAL_CONTEXT -eq '1') {
+    # Weft draws its own prompt, so Oh My Posh's transient prompt redraw only
+    # breaks PSReadLine: when its prompt fails it sets ExtraPromptLineCount to
+    # -1, and the next InvokePrompt throws after clear/cls. Restore defaults.
+    try {
+        if ((Get-PSReadLineKeyHandler -Key Enter -ErrorAction Stop).Function -eq 'OhMyPoshEnterKeyHandler') {
+            Set-PSReadLineKeyHandler -Key Enter -Function AcceptLine
+        }
+        if ((Get-PSReadLineKeyHandler -Key Ctrl+c -ErrorAction Stop).Function -eq 'OhMyPoshCtrlCKeyHandler') {
+            Set-PSReadLineKeyHandler -Key Ctrl+c -Function CopyOrCancelLine
+        }
+    } catch {}
+}
 function global:prompt {
-    if ($env:WEFT_TERMINAL_CONTEXT -ne '1') {
-        $previous = & $global:WeftOriginalPrompt
-    }
+    $uri = $null
     if ($PWD.Provider.Name -eq 'FileSystem') {
         $uri = ([uri]$PWD.ProviderPath).AbsoluteUri.Replace(';', '%3B')
-        [Console]::Write("$([char]27)]7;$uri$([char]7)")
     }
-    if ($env:WEFT_TERMINAL_CONTEXT -eq '1') {
+    if ($env:WEFT_TERMINAL_CONTEXT -ne '1') {
+        $previous = & $global:WeftOriginalPrompt
+        if ($uri) { [Console]::Write("$([char]27)]7;$uri$([char]7)") }
+        return $previous
+    }
+    if ($uri) { [Console]::Write("$([char]27)]7;$uri$([char]7)") }
+    # Return the whole prompt as one string: PSReadLine measures only what the
+    # prompt returns, so Write-Host here made it miscount rows and InvokePrompt
+    # crashed after clear/cls. ExtraPromptLineCount tells it about the 2 lines.
+    $esc = [char]27
+    $cyan = ''
+    $green = ''
+    $reset = ''
+    if ($Host.UI.SupportsVirtualTerminal) {
+        $cyan = "$esc[36m"
+        $green = "$esc[32m"
+        $reset = "$esc[0m"
+    }
+    $line = ''
+    if ($env:WEFT_PROMPT_USER -eq '1') {
+        $line += "$cyan$env:USERNAME  $reset"
+    }
+    if ($env:WEFT_PROMPT_HOST -eq '1') {
+        $line += "$cyan$env:COMPUTERNAME  $reset"
+    }
+    if ($env:WEFT_PROMPT_HIDE_DIRECTORY -ne '1') {
         $directory = $PWD.Path -replace '[\x00-\x1f\x7f]', '?'
-        $hasContext = $false
-        if ($env:WEFT_PROMPT_USER -eq '1') {
-            Write-Host "$env:USERNAME  " -ForegroundColor Cyan -NoNewline
-            $hasContext = $true
-        }
-        if ($env:WEFT_PROMPT_HOST -eq '1') {
-            Write-Host "$env:COMPUTERNAME  " -ForegroundColor Cyan -NoNewline
-            $hasContext = $true
-        }
-        if ($env:WEFT_PROMPT_HIDE_DIRECTORY -ne '1') {
-            Write-Host "$([char]0x25B8) $directory  " -ForegroundColor Cyan -NoNewline
-            $hasContext = $true
-        }
-        if ($env:WEFT_PROMPT_HIDE_GIT -ne '1' -and (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
-            $oldExitCode = $global:LASTEXITCODE
-            $branch = & git symbolic-ref --quiet --short HEAD 2>$null
-            $global:LASTEXITCODE = $oldExitCode
-            if ($branch) {
-                Write-Host "$([char]0x2442) $branch  " -ForegroundColor Green -NoNewline
-                $hasContext = $true
-            }
-        }
-        if ($env:WEFT_PROMPT_TIME -eq '1') {
-            Write-Host (Get-Date -Format 'HH:mm') -NoNewline
-            $hasContext = $true
-        }
-        if ($env:WEFT_PROMPT_NODE -eq '1') {
-            $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($node) {
-                $oldExitCode = $global:LASTEXITCODE
-                $version = & $node.Source --version 2>$null
-                $global:LASTEXITCODE = $oldExitCode
-                if ($version -match '^v[0-9]+\.[0-9]+\.[0-9]+$') {
-                    Write-Host "  Node $version" -NoNewline
-                    $hasContext = $true
-                }
-            }
-        }
-        if ($hasContext) { Write-Host }
-        return "$env:WEFT_PROMPT_SYMBOL "
+        $line += "$cyan$([char]0x25B8) $directory  $reset"
     }
-    $previous
+    if ($env:WEFT_PROMPT_HIDE_GIT -ne '1' -and (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
+        $oldExitCode = $global:LASTEXITCODE
+        $branch = & git symbolic-ref --quiet --short HEAD 2>$null
+        $global:LASTEXITCODE = $oldExitCode
+        if ($branch) {
+            $line += "$green$([char]0x2442) $branch  $reset"
+        }
+    }
+    if ($env:WEFT_PROMPT_TIME -eq '1') {
+        $line += Get-Date -Format 'HH:mm'
+    }
+    if ($env:WEFT_PROMPT_NODE -eq '1') {
+        $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($node) {
+            $oldExitCode = $global:LASTEXITCODE
+            $version = & $node.Source --version 2>$null
+            $global:LASTEXITCODE = $oldExitCode
+            if ($version -match '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+                $line += "  Node $version"
+            }
+        }
+    }
+    $symbol = "$env:WEFT_PROMPT_SYMBOL "
+    if (-not $line) {
+        WeftSetPromptLines 0
+        return $symbol
+    }
+    WeftSetPromptLines 1
+    return "$($line.TrimEnd())$reset`n$symbol"
 }

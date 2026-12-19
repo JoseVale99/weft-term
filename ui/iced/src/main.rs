@@ -336,6 +336,7 @@ enum Message {
 enum QuickSetting {
     Language,
     Opacity,
+    Sidebar,
 }
 
 struct App {
@@ -774,6 +775,7 @@ impl App {
                 self.opacity_changed = None;
                 next.opacity = self.prefs.opacity;
             }
+            QuickSetting::Sidebar => next.sidebar = self.prefs.sidebar,
         }
         if next != self.saved {
             match workspace::save(path, &next) {
@@ -1168,7 +1170,7 @@ impl App {
             }
             Sidebar => {
                 self.prefs.sidebar = !self.prefs.sidebar;
-                self.saved.sidebar = self.prefs.sidebar;
+                self.save_quick_setting(&profile().join("settings.json"), QuickSetting::Sidebar);
             }
             Copy(id) => {
                 if let Some(s) = self.tab().panes.get(id) {
@@ -1701,7 +1703,10 @@ impl App {
                     Ok(()) => {
                         self.custom_dirty = false;
                         self.saved = self.prefs.clone();
-                        "Ajustes guardados".into()
+                        match workspace::save_config(&self.saved) {
+                            Ok(()) => "Ajustes guardados".into(),
+                            Err(e) => format!("Ajustes guardados (config.toml: {e})"),
+                        }
                     }
                     Err(e) => e.to_string(),
                 }

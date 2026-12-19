@@ -612,20 +612,9 @@ pub fn import(value: &str, themes: &[Palette]) -> Result<Preferences, String> {
     prefs.advance = crate::typography::advance(&prefs.family, prefs.font);
     Ok(prefs)
 }
-pub fn export(p: &Preferences) -> Result<String, String> {
-    use weft_config::{Cursor, Density, Desktop, DesktopLanguage};
-    #[derive(Serialize)]
-    struct Appearance<'a> {
-        terminal: Terminal<'a>,
-        desktop: Desktop,
-    }
-    #[derive(Serialize)]
-    struct Terminal<'a> {
-        theme: &'a str,
-        font_size: u16,
-        opacity: u8,
-    }
-    let desktop = Desktop {
+fn desktop_config(p: &Preferences) -> weft_config::Desktop {
+    use weft_config::{Cursor, Density, DesktopLanguage};
+    weft_config::Desktop {
         font_family: p.family.clone(),
         vertical_tabs: p.desktop.vertical_tabs,
         terminal_context: p.context,
@@ -645,14 +634,38 @@ pub fn export(p: &Preferences) -> Result<String, String> {
             _ => Density::Normal,
         },
         ..p.desktop.clone()
-    };
+    }
+}
+/// Mirrors the appearance into the shared `config.toml` used by `weft` and other
+/// clients, keeping its other sections (`agent`, `workflows`, themes, store).
+pub fn save_config(p: &Preferences) -> Result<(), String> {
+    let path = config();
+    let mut c = weft_config::Config::load(&path).map_err(|e| e.to_string())?;
+    c.terminal.theme = p.theme.clone();
+    c.terminal.font_size = p.font;
+    c.terminal.opacity = (p.opacity * 100.).round() as u8;
+    c.desktop = desktop_config(p);
+    c.save(&path).map_err(|e| e.to_string())
+}
+pub fn export(p: &Preferences) -> Result<String, String> {
+    #[derive(Serialize)]
+    struct Appearance<'a> {
+        terminal: Terminal<'a>,
+        desktop: weft_config::Desktop,
+    }
+    #[derive(Serialize)]
+    struct Terminal<'a> {
+        theme: &'a str,
+        font_size: u16,
+        opacity: u8,
+    }
     toml::to_string_pretty(&Appearance {
         terminal: Terminal {
             theme: &p.theme,
             font_size: p.font,
             opacity: (p.opacity * 100.).round() as u8,
         },
-        desktop,
+        desktop: desktop_config(p),
     })
     .map_err(|e| e.to_string())
 }

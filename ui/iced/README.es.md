@@ -7,7 +7,7 @@ de datos de la versión anterior.
 
 ## Novedades de esta versión
 
-En Windows puedes volver a desplazarte por el historial de la terminal superior después de mover el divisor entre paneles.
+En Windows puedes volver a desplazarte por el historial de la terminal superior después de mover el divisor entre paneles. Además, `cls` y `clear` ya no muestran el error de PSReadLine con Oh My Posh, y **Guardar ajustes** escribe también en `config.toml`.
 
 ## Funciones del escritorio
 

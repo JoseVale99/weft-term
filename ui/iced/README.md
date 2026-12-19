@@ -2,7 +2,7 @@
 
 Weft is a native terminal workspace built with Rust, Iced, and WGPU.
 
-On Windows, Weft starts PowerShell by default and loads your profile, so commands such as `ls`, colors, and custom prompts work as in Windows Terminal. The installer offers to launch Weft and create a desktop shortcut when setup finishes.
+On Windows, Weft starts PowerShell by default and loads your profile, so commands such as `ls`, colors, and custom prompts work as in Windows Terminal. Prompts such as Oh My Posh keep working after `cls` or `clear`, and **Save settings** writes appearance options to `config.toml`. The installer offers to launch Weft and create a desktop shortcut when setup finishes.
 
 ## Getting started
 

@@ -43,7 +43,7 @@ Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brin
 
 Weft uses [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
 
-[Weft 0.2.9](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.9) preserves scrollback when dragging the divider between stacked Windows terminals. See the [release notes](docs/releases/v0.2.9.md).
+[Weft 0.2.9](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.9) preserves scrollback when dragging the divider between stacked Windows terminals, fixes the PowerShell prompt error after `cls` or `clear` with Oh My Posh, and saves appearance settings to `config.toml`. See the [release notes](docs/releases/v0.2.9.md).
 
 ---
 
