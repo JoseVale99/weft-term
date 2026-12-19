@@ -25,13 +25,45 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
           test -s "docs/releases/$GITHUB_REF_NAME.md"
           bash scripts/collect-release.sh
+      - name: Back up published v0.2.9 before replacing its installers
+        if: github.ref_name == 'v0.2.9'
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json id >/dev/null 2>&1; then
+            gh release download "$GITHUB_REF_NAME" --dir previous-release
+            (cd previous-release && sha256sum --check SHA256SUMS)
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.previous.outputs.exists == 'true'
+        with:
+          name: previous-v0.2.9-installers
+          path: previous-release/
+          if-no-files-found: error
+          retention-days: 30
       - name: Publish stable release
         if: startsWith(github.ref_name, 'v')
         env:
           GH_TOKEN: ${{ github.token }}
+          REPLACE_V029: ${{ steps.previous.outputs.exists }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest \
-            --title "Weft $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+          # A stale run must not overwrite packages for a tag that has moved.
+          tag="refs/tags/$GITHUB_REF_NAME"
+          commit=$(git ls-remote origin "$tag" "$tag^{}" | tail -n 1 | cut -f1)
+          test "$commit" = "$(git rev-parse HEAD)"
+          if [[ "$REPLACE_V029" == true ]]; then
+            gh release upload "$GITHUB_REF_NAME" dist/Weft* --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS --clobber
+            gh release download "$GITHUB_REF_NAME" --dir verified-release
+            (cd verified-release && sha256sum --check SHA256SUMS)
+            cmp dist/SHA256SUMS verified-release/SHA256SUMS
+            gh release edit "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" --latest
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest \
+              --title "Weft $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+          fi
       - name: Prepare native archives
         if: startsWith(github.ref_name, 'native-')
         run: |
