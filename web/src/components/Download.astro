@@ -1,7 +1,7 @@
 ---
 import SectionHeading from './SectionHeading.astro';
-import ReleaseArchive from './ReleaseArchive.astro';
 import archive from '../data/releases.json';
+import { previousReleases } from '../lib/archive.ts';
 import type { Locale } from '../config/site.ts';
 import { site } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
@@ -16,7 +16,7 @@ interface Props {
 
 const { locale, messages } = Astro.props;
 const release = parseRelease(releaseData);
-const previous = release.tag ? archive.filter(entry => entry.tag.localeCompare(release.tag, 'en', { numeric: true }) < 0) : [];
+const previous = previousReleases(archive, release.tag);
 const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
 ---
 <section id="download" class="section">
@@ -100,7 +100,6 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
         </div>
       )}
     </div>
-    {previous.length > 0 && <ReleaseArchive {locale} {previous} labels={messages.download} />}
   </div>
 </section>
 
