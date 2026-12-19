@@ -68,18 +68,14 @@ pub(crate) fn find_executable(value: &str) -> Option<String> {
         return executable(path).then(|| value.to_owned());
     }
     #[cfg(windows)]
-    let filename = if path.extension().is_none() {
-        format!("{value}.exe")
-    } else {
-        value.to_owned()
-    };
-    #[cfg(not(windows))]
-    let filename = value;
+    let with_extension = path.extension().is_none().then(|| format!("{value}.exe"));
+    #[cfg(windows)]
+    let value = with_extension.as_deref().unwrap_or(value);
     std::env::var_os("PATH")
         .into_iter()
         .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(&filename))
+        .map(|dir| dir.join(value))
         .find(|file| executable(file))
         .and_then(|file| file.into_os_string().into_string().ok())
 }
