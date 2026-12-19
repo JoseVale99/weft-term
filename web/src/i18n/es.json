@@ -148,6 +148,7 @@
     "allReleases": "Ver versiones en GitHub",
     "archive": "Versiones anteriores",
     "archiveHelp": "Para una instalación nueva, usa la versión estable de arriba. Las anteriores pueden tener errores ya corregidos.",
+    "archiveMore": "Ver versiones más antiguas ({count})",
     "systems": {
       "linux": "Linux",
       "windows": "Windows",

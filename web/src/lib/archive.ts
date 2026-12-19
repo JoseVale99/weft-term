@@ -31,6 +31,10 @@ export function archivedPackages(entry: ArchiveEntry) {
   });
 }
 
+export function previousReleases(archive: ArchiveEntry[], tag: string) {
+  return tag ? archive.filter(entry => entry.tag.localeCompare(tag, 'en', { numeric: true }) < 0) : [];
+}
+
 export function buildArchive(releases: PublishedRelease[]): ArchiveEntry[] {
   return releases
     .filter(r => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name))

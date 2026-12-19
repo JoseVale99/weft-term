@@ -9,6 +9,11 @@ import Features from '../components/Features.astro';
 import Screenshots from '../components/Screenshots.astro';
 import NativeEdge from '../components/NativeEdge.astro';
 import Download from '../components/Download.astro';
+import ReleaseArchive from '../components/ReleaseArchive.astro';
+import archive from '../data/releases.json';
+import releaseData from '../data/release.json';
+import { previousReleases } from '../lib/archive.ts';
+import { parseRelease } from '../lib/release.ts';
 import Faq from '../components/Faq.astro';
 import ImagePreview from '../components/ImagePreview.astro';
 import Footer from '../components/Footer.astro';
@@ -19,6 +24,7 @@ interface Props {
 }
 
 const { locale, messages } = Astro.props;
+const previous = previousReleases(archive, parseRelease(releaseData).tag);
 ---
 <Base {locale} {messages}>
   <Nav {locale} {messages} />
@@ -28,6 +34,7 @@ const { locale, messages } = Astro.props;
     {isVisible('screenshots') && <Screenshots {locale} {messages} />}
     {isVisible('native') && <NativeEdge {locale} {messages} />}
     {isVisible('download') && <Download {locale} {messages} />}
+    {isVisible('versions') && previous.length > 0 && <ReleaseArchive {locale} {previous} labels={messages.download} />}
     {isVisible('faq') && <Faq {locale} {messages} />}
   </main>
   <ImagePreview labels={messages.preview} />
