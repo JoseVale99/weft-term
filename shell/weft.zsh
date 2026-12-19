@@ -17,6 +17,10 @@ __weft_precmd() {
     directory=${directory//$'\a'/%07}
     printf '\033]7;file://%s%s\007' "${HOST:-localhost}" "$directory"
     printf '\033]133;A\007'
+    if (( $+functions[__weft_read_options] )); then
+        __weft_read_options
+        __weft_refresh_listing
+    fi
     if (( $+functions[__weft_prompt_context] )); then __weft_prompt_context; fi
 }
 

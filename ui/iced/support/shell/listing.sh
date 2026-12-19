@@ -55,5 +55,25 @@ __weft_ls() {
     fi
 }
 
-alias ls=__weft_ls
-alias ll='__weft_ls -la'
+__weft_refresh_listing() {
+    if [[ ${WEFT_LISTING_ICONS-} = 1 ]]; then
+        [[ -z ${__weft_listing_active-} ]] || return 0
+        if [[ -n ${ZSH_VERSION-} ]]; then
+            __weft_user_ls=$(builtin alias -L ls 2>/dev/null)
+            __weft_user_ll=$(builtin alias -L ll 2>/dev/null)
+        else
+            __weft_user_ls=$(builtin alias ls 2>/dev/null)
+            __weft_user_ll=$(builtin alias ll 2>/dev/null)
+        fi
+        builtin alias ls=__weft_ls
+        builtin alias ll='__weft_ls -la'
+        __weft_listing_active=1
+    elif [[ -n ${__weft_listing_active-} ]]; then
+        builtin unalias ls ll 2>/dev/null
+        # These are exact, shell-quoted definitions from the alias builtin;
+        # no contents from the runtime settings file are evaluated.
+        [[ -z $__weft_user_ls ]] || builtin eval "$__weft_user_ls"
+        [[ -z $__weft_user_ll ]] || builtin eval "$__weft_user_ll"
+        unset __weft_listing_active
+    fi
+}

@@ -1,15 +1,24 @@
-if [[ ${WEFT_TERMINAL_CONTEXT-} = 1 ]]; then
-    __weft_input_prompt() {
-        PS1="$WEFT_PROMPT_SYMBOL "
-        # Keep the tab title a short, clean route: this hook runs after the
-        # user's PROMPT_COMMAND, so it replaces themed titles like `dir%`.
+__weft_input_prompt() {
+    local code=$?
+    if [[ ${WEFT_TERMINAL_CONTEXT-} = 1 ]]; then
+        if [[ -z ${__weft_last_ps1+x} || $PS1 != "$__weft_last_ps1" ]]; then
+            __weft_original_ps1=$PS1
+        fi
+        __weft_last_ps1="$WEFT_PROMPT_SYMBOL "
+        PS1=$__weft_last_ps1
         local title=${PWD##*/}
         [ -n "$title" ] || title=/
         printf '\033]0;%s\007' "$title"
-    }
+    elif [[ -n ${__weft_last_ps1+x} ]]; then
+        if [[ $PS1 = "$__weft_last_ps1" ]]; then PS1=$__weft_original_ps1; fi
+        unset __weft_last_ps1
+    fi
+    return "$code"
+}
 
-    case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
-        'declare -a'*) PROMPT_COMMAND+=(__weft_input_prompt) ;;
-        *) PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}__weft_input_prompt" ;;
-    esac
-fi
+case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
+    'declare -a'*) PROMPT_COMMAND+=(__weft_input_prompt) ;;
+    *) PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}__weft_input_prompt" ;;
+esac
+
+__weft_refresh_listing

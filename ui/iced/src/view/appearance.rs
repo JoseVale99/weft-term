@@ -561,8 +561,8 @@ impl App {
                     )
                     .push(label(
                         tr(
-                            "Guarda los cambios y abre una terminal nueva o reinicia las abiertas para aplicar el prompt y los iconos.",
-                            "Save changes and open a new terminal or restart existing ones to apply the prompt and icons.",
+                            "Los cambios guardados se aplican en el siguiente prompt de las terminales abiertas, sin reiniciar la sesión.",
+                            "Saved changes apply at the next prompt in open terminals, without restarting the session.",
                         ),
                         muted,
                         12,

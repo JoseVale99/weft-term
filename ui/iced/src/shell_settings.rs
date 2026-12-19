@@ -30,6 +30,43 @@ impl From<&Preferences> for Options {
     }
 }
 
+/// Publish just shell-facing values, separately from TOML so all supported
+/// shells can read them with builtins. Replacement exposes one complete
+/// snapshot to readers, even when terminals are prompting during Save.
+pub fn publish(path: &std::path::Path, prefs: &Preferences) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let o = Options::from(prefs);
+    let symbol = match o.symbol {
+        weft_config::PromptSymbol::Chevron => b'0',
+        weft_config::PromptSymbol::Dollar => b'1',
+        weft_config::PromptSymbol::Colon => b'2',
+    };
+    let mut bytes = [b'0'; 10];
+    for (byte, enabled) in bytes.iter_mut().zip([
+        o.context,
+        o.icons,
+        o.user,
+        o.host,
+        o.time,
+        o.node,
+        o.hide_directory,
+        o.hide_git,
+    ]) {
+        *byte += u8::from(enabled);
+    }
+    bytes[8] = symbol;
+    bytes[9] = b'\n';
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(&bytes)?;
+    temp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
 impl App {
     pub fn outdated_shells(&self) -> usize {
         let options = Options::from(&self.saved);
@@ -73,6 +110,31 @@ impl App {
 mod tests {
     use super::*;
     use crate::workspace::{Layout, Tab};
+    #[test]
+    fn publish_replaces_the_complete_data_only_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shell-options");
+        let mut prefs = Preferences {
+            context: false,
+            ..Preferences::default()
+        };
+        let d = &mut prefs.desktop;
+        d.listing_icons = false;
+        d.prompt_user = true;
+        d.prompt_host = false;
+        d.prompt_time = true;
+        d.prompt_node = false;
+        d.prompt_hide_directory = true;
+        d.prompt_hide_git = false;
+        d.prompt_symbol = weft_config::PromptSymbol::Chevron;
+        publish(&path, &prefs).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"001010100\n");
+        prefs.context = true;
+        prefs.desktop.prompt_symbol = weft_config::PromptSymbol::Dollar;
+        publish(&path, &prefs).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"101010101\n");
+    }
+
     #[test]
     fn restart_is_explicit_and_only_uses_saved_shell_preferences() {
         let mut app = App::empty();
