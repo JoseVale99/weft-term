@@ -1,3 +1,73 @@
+function global:Get-WeftGitBranchWithGit {
+    if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+        $oldExitCode = $global:LASTEXITCODE
+        try { & git symbolic-ref --quiet --short HEAD 2>$null }
+        finally { $global:LASTEXITCODE = $oldExitCode }
+    }
+}
+
+# Reading the symbolic HEAD costs a few file lookups, not a new Git process
+# for every prompt. A .git file points to the actual HEAD for linked worktrees
+# and submodules (its path is relative to the file, not the current directory).
+function global:Get-WeftGitBranch {
+    if ($PWD.Provider.Name -ne 'FileSystem') { return }
+    if ($env:GIT_DIR -or $env:GIT_WORK_TREE -or $env:GIT_COMMON_DIR -or
+        $env:GIT_NAMESPACE -or $env:GIT_CEILING_DIRECTORIES -or $env:GIT_DISCOVERY_ACROSS_FILESYSTEM) {
+        # Let Git interpret explicit repository/discovery overrides.
+        return (Get-WeftGitBranchWithGit)
+    }
+    for ($directory = [IO.DirectoryInfo]::new($PWD.ProviderPath); $null -ne $directory; $directory = $directory.Parent) {
+        $gitDir = [IO.Path]::Combine($directory.FullName, '.git')
+        try {
+            if ([IO.File]::Exists($gitDir)) {
+                if ([IO.FileInfo]::new($gitDir).Length -gt 4096) { return }
+                $pointer = [IO.File]::ReadAllText($gitDir).TrimEnd("`r", "`n")
+                if (-not $pointer.StartsWith('gitdir: ', [StringComparison]::Ordinal)) { return }
+                $gitDir = [IO.Path]::Combine($directory.FullName, $pointer.Substring(8))
+            } elseif (-not [IO.Directory]::Exists($gitDir)) {
+                # A bare repository has no enclosing .git directory.
+                if (-not [IO.File]::Exists([IO.Path]::Combine($directory.FullName, 'HEAD')) -or
+                    -not [IO.Directory]::Exists([IO.Path]::Combine($directory.FullName, 'objects')) -or
+                    -not [IO.Directory]::Exists([IO.Path]::Combine($directory.FullName, 'refs'))) { continue }
+                $gitDir = $directory.FullName
+            }
+            $head = [IO.Path]::Combine($gitDir, 'HEAD')
+            if (-not [IO.File]::Exists($head) -or [IO.FileInfo]::new($head).Length -gt 4096) { return }
+            $target = [IO.File]::ReadAllText($head).TrimEnd("`r", "`n")
+            $prefix = 'ref: refs/heads/'
+            if ($target -eq 'ref: refs/heads/.invalid') {
+                # Git's reftable backend uses a placeholder HEAD on disk.
+                return (Get-WeftGitBranchWithGit)
+            }
+            if ($target.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                return $target.Substring($prefix.Length) -replace '[\x00-\x1f\x7f]', '?'
+            }
+            if ($target.StartsWith('ref: ', [StringComparison]::Ordinal)) {
+                return (Get-WeftGitBranchWithGit)
+            }
+            # Detached HEAD never inherits a branch from an outer repository.
+            return
+        } catch { return }
+    }
+}
+
+function global:WeftReadOptions {
+    if (-not $env:WEFT_SHELL_OPTIONS) { return }
+    try {
+        $flags = [IO.File]::ReadAllText($env:WEFT_SHELL_OPTIONS).TrimEnd([char]13, [char]10)
+    } catch { return }
+    if ($flags -cnotmatch '^[01]{8}[012]$') { return }
+    $env:WEFT_TERMINAL_CONTEXT = $flags.Substring(0, 1)
+    $env:WEFT_LISTING_ICONS = $flags.Substring(1, 1)
+    $env:WEFT_PROMPT_USER = $flags.Substring(2, 1)
+    $env:WEFT_PROMPT_HOST = $flags.Substring(3, 1)
+    $env:WEFT_PROMPT_TIME = $flags.Substring(4, 1)
+    $env:WEFT_PROMPT_NODE = $flags.Substring(5, 1)
+    $env:WEFT_PROMPT_HIDE_DIRECTORY = $flags.Substring(6, 1)
+    $env:WEFT_PROMPT_HIDE_GIT = $flags.Substring(7, 1)
+    $env:WEFT_PROMPT_SYMBOL = @('>', '$', ':')[[int]$flags.Substring(8, 1)]
+}
+
 function global:WeftList {
     param([switch]$Long, [switch]$Plain, [object[]]$Paths)
     $items = Get-ChildItem -Force @Paths
@@ -19,37 +89,63 @@ function global:WeftList {
     }
 }
 
-if ($env:WEFT_LISTING_ICONS -eq '1') {
-    Remove-Item Alias:ls, Alias:ll -Force -ErrorAction SilentlyContinue
-    # Mirror of listing.sh: decorate bare ls, option clusters that include -l,
-    # and explicit paths. Unrecognized flags fall through to Get-ChildItem.
-    function global:ls {
-        $plain = $MyInvocation.PipelineLength -gt 1 -or [Console]::IsOutputRedirected
-        $long = $false
-        $known = $true
-        $paths = @()
-        foreach ($arg in $args) {
-            $flag = "$arg"
-            if ($flag -match '^--format=(long|verbose)$') {
-                $long = $true
-            } elseif ($flag -match '^--format=') {
-                $known = $false
-            } elseif ($flag -match '^-\w*l\w*$') {
-                $long = $true
-            } elseif ($flag -match '^-') {
-                $known = $false
+# Mirror of listing.sh: decorate bare ls, option clusters that include -l,
+# and explicit paths. Unrecognized flags fall through to Get-ChildItem.
+function global:WeftShortList {
+    $plain = $MyInvocation.PipelineLength -gt 1 -or [Console]::IsOutputRedirected
+    $long = $false
+    $known = $true
+    $paths = @()
+    foreach ($arg in $args) {
+        $flag = "$arg"
+        if ($flag -match '^--format=(long|verbose)$') {
+            $long = $true
+        } elseif ($flag -match '^--format=') {
+            $known = $false
+        } elseif ($flag -match '^-\w*l\w*$') {
+            $long = $true
+        } elseif ($flag -match '^-') {
+            $known = $false
+        } else {
+            $paths += $arg
+        }
+    }
+    if ($known) {
+        WeftList -Long:$long -Plain:$plain -Paths $paths
+        return
+    }
+    Get-ChildItem @args
+}
+function global:WeftLongList {
+    WeftList -Long -Plain:($MyInvocation.PipelineLength -gt 1 -or [Console]::IsOutputRedirected) -Paths $args
+}
+
+function global:WeftRefreshListing {
+    if ($env:WEFT_LISTING_ICONS -eq '1' -and $null -eq $global:WeftListingAliases) {
+        $global:WeftListingAliases = @{}
+        foreach ($name in @('ls', 'll')) {
+            $existing = Get-Alias -Name $name -ErrorAction SilentlyContinue
+            if ($existing -and ($existing.Options -band [System.Management.Automation.ScopedItemOptions]::Constant)) {
+                continue
+            }
+            $function = if ($name -eq 'ls') { 'WeftShortList' } else { 'WeftLongList' }
+            $options = if ($existing) { $existing.Options } else { [System.Management.Automation.ScopedItemOptions]::None }
+            Set-Alias -Scope Global -Name $name -Value $function -Option $options -Force
+            $global:WeftListingAliases[$name] = $existing
+        }
+    } elseif ($env:WEFT_LISTING_ICONS -ne '1' -and $null -ne $global:WeftListingAliases) {
+        foreach ($name in $global:WeftListingAliases.Keys) {
+            $current = Get-Alias -Name $name -ErrorAction SilentlyContinue
+            $expected = if ($name -eq 'ls') { 'WeftShortList' } else { 'WeftLongList' }
+            if ($current.Definition -ne $expected) { continue }
+            $previous = $global:WeftListingAliases[$name]
+            if ($previous) {
+                Set-Alias -Scope Global -Name $name -Value $previous.Definition -Option $previous.Options -Force
             } else {
-                $paths += $arg
+                Remove-Item "Alias:$name" -Force -ErrorAction SilentlyContinue
             }
         }
-        if ($known) {
-            WeftList -Long:$long -Plain:$plain -Paths $paths
-            return
-        }
-        Get-ChildItem @args
-    }
-    function global:ll {
-        WeftList -Long -Plain:($MyInvocation.PipelineLength -gt 1 -or [Console]::IsOutputRedirected) -Paths $args
+        $global:WeftListingAliases = $null
     }
 }
 
@@ -61,23 +157,44 @@ function global:WeftSetPromptLines([int]$lines) {
 }
 
 $global:WeftOriginalPrompt = ${function:prompt}
-if ($env:WEFT_TERMINAL_CONTEXT -eq '1') {
+function global:WeftRefreshPromptMode {
+    $context = $env:WEFT_TERMINAL_CONTEXT -eq '1'
+    if ($context -eq [bool]$global:WeftCustomPromptActive) { return }
+    $global:WeftCustomPromptActive = $context
+    if (-not $context) {
+        WeftSetPromptLines $global:WeftOriginalPromptLines
+        if ($global:WeftRestorePoshTransient) {
+            try { Enable-PoshTransientPrompt -ErrorAction Stop } catch {}
+        }
+        $global:WeftRestorePoshTransient = $false
+        return
+    }
+    $global:WeftOriginalPromptLines = 0
+    try { $global:WeftOriginalPromptLines = (Get-PSReadLineOption -ErrorAction Stop).ExtraPromptLineCount } catch {}
     # Weft draws its own prompt, so Oh My Posh's transient prompt redraw only
     # breaks PSReadLine: when its prompt fails it sets ExtraPromptLineCount to
     # -1, and the next InvokePrompt throws after clear/cls. Restore defaults.
     try {
         if ((Get-PSReadLineKeyHandler -Key Enter -ErrorAction Stop).Function -eq 'OhMyPoshEnterKeyHandler') {
             Set-PSReadLineKeyHandler -Key Enter -Function AcceptLine
+            $global:WeftRestorePoshTransient = $true
         }
         if ((Get-PSReadLineKeyHandler -Key Ctrl+c -ErrorAction Stop).Function -eq 'OhMyPoshCtrlCKeyHandler') {
             Set-PSReadLineKeyHandler -Key Ctrl+c -Function CopyOrCancelLine
+            $global:WeftRestorePoshTransient = $true
         }
     } catch {}
 }
+
+WeftRefreshListing
+
 function global:prompt {
+    WeftReadOptions
+    WeftRefreshListing
+    WeftRefreshPromptMode
     $uri = $null
     if ($PWD.Provider.Name -eq 'FileSystem') {
-        $uri = ([uri]$PWD.ProviderPath).AbsoluteUri.Replace(';', '%3B')
+        $uri = ([uri]::new($PWD.ProviderPath)).AbsoluteUri.Replace(';', '%3B')
     }
     if ($env:WEFT_TERMINAL_CONTEXT -ne '1') {
         $previous = & $global:WeftOriginalPrompt
@@ -108,10 +225,8 @@ function global:prompt {
         $directory = $PWD.Path -replace '[\x00-\x1f\x7f]', '?'
         $line += "$cyan$([char]0x25B8) $directory  $reset"
     }
-    if ($env:WEFT_PROMPT_HIDE_GIT -ne '1' -and (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
-        $oldExitCode = $global:LASTEXITCODE
-        $branch = & git symbolic-ref --quiet --short HEAD 2>$null
-        $global:LASTEXITCODE = $oldExitCode
+    if ($env:WEFT_PROMPT_HIDE_GIT -ne '1') {
+        $branch = Get-WeftGitBranch
         if ($branch) {
             $line += "$green$([char]0x2442) $branch  $reset"
         }

@@ -225,7 +225,6 @@ impl Screen {
             })?;
         self.input = Some(std::sync::Arc::new(input));
         self.session = Some(session);
-        self.started_with = Some(prefs.into());
         Ok(Task::stream(batches(output).map(move |item| match item {
             Ok(bytes) => Message::Output(tab, id, epoch, bytes),
             Err(e) => Message::Ended(tab, id, epoch, e),

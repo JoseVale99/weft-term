@@ -19,7 +19,7 @@ end
 
 # Mirror of listing.sh: decorate bare ls, common short option clusters, and
 # explicit paths. Multi-column layouts and redirected stdout stay plain.
-function ls
+function __weft_ls
     if not isatty stdout
         command ls $argv
         return
@@ -61,6 +61,30 @@ function ls
     command ls $argv
 end
 
-function ll
-    ls -la $argv
+function __weft_ll
+    __weft_ls -la $argv
+end
+
+function __weft_refresh_listing
+    if test "$WEFT_LISTING_ICONS" = 1
+        set -q __weft_listing_active; and return
+        for name in ls ll
+            if functions -q $name
+                functions -c $name "__weft_user_$name"
+                functions -e $name
+            end
+        end
+        functions -c __weft_ls ls
+        functions -c __weft_ll ll
+        set -g __weft_listing_active 1
+    else if set -q __weft_listing_active
+        functions -e ls ll
+        for name in ls ll
+            if functions -q "__weft_user_$name"
+                functions -c "__weft_user_$name" $name
+                functions -e "__weft_user_$name"
+            end
+        end
+        set -eg __weft_listing_active
+    end
 end

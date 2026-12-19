@@ -405,6 +405,9 @@ fn startup_layout(mut args: impl Iterator<Item = impl AsRef<str>>) -> Layout {
 impl App {
     fn new() -> (Self, Task<Message>) {
         let mut app = Self::empty();
+        if let Err(e) = shell_settings::publish(&profile().join("shell-options"), &app.saved) {
+            app.notice = e.to_string();
+        }
         let session = if app.prefs.restore_session
             && !std::env::args().any(|s| matches!(s.as_str(), "--single" | "--three"))
         {
@@ -1702,6 +1705,12 @@ impl App {
                 self.notice = match workspace::save(&profile().join("settings.json"), &self.prefs) {
                     Ok(()) => {
                         self.custom_dirty = false;
+                        if let Err(e) =
+                            shell_settings::publish(&profile().join("shell-options"), &self.prefs)
+                        {
+                            self.notice = format!("No se actualizaron las terminales: {e}");
+                            return Task::none();
+                        }
                         self.saved = self.prefs.clone();
                         match workspace::save_config(&self.saved) {
                             Ok(()) => "Ajustes guardados".into(),

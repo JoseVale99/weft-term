@@ -116,18 +116,16 @@ impl ShellIntegration {
                 let directory = std::path::absolute(self.config_path().with_file_name("shell-startup"))
                     .map_err(|error| error.to_string())?;
                 std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-                let listing = format!(
-                    "if [ \"$WEFT_LISTING_ICONS\" = 1 ]; then\n{}\nfi",
-                    include_str!("shell/listing.sh")
-                );
+                let listing = include_str!("shell/listing.sh");
+                let settings = include_str!("shell/settings.sh");
                 let prompt = include_str!("shell/prompt.sh");
                 let bash = format!(
-                    "if [ -r \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n{prompt}\n{}\n{}\n{listing}",
+                    "if [ -r \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n{settings}\n{prompt}\n{listing}\n{}\n{}",
                     include_str!("../../../shell/weft.bash"),
                     include_str!("shell/prompt.bash")
                 );
                 let zsh = format!(
-                    "{}\n{prompt}\n{}\n{}\n{listing}",
+                    "{}\n{settings}\n{prompt}\n{listing}\n{}\n{}",
                     include_str!("shell/zshrc"),
                     include_str!("../../../shell/weft.zsh"),
                     include_str!("shell/prompt.zsh")
@@ -165,12 +163,6 @@ impl ShellIntegration {
             }
             return Ok(startup);
         }
-        if !(preferences.listing_icons
-            || preferences.terminal_context
-            || (cfg!(windows) && matches!(name.as_str(), "pwsh" | "powershell")))
-        {
-            return Ok(startup);
-        }
         match name.as_str() {
             "bash" => {
                 startup.args = vec![
@@ -204,13 +196,14 @@ impl ShellIntegration {
                     "-i".into(),
                     "-C".into(),
                     concat!(
+                        include_str!("shell/settings.fish"),
+                        "\n",
                         include_str!("shell/prompt.fish"),
                         "\n",
                         include_str!("../../../shell/weft.fish"),
                         "\n",
-                        "if test \"$WEFT_LISTING_ICONS\" = 1\n",
                         include_str!("shell/listing.fish"),
-                        "\nend"
+                        "\n__weft_refresh_listing"
                     )
                     .into(),
                 ];
@@ -223,8 +216,15 @@ impl ShellIntegration {
                     include_str!("shell/listing.ps1").into(),
                 ];
             }
-            _ => {}
+            _ => return Ok(startup),
         }
+        startup.env.push((
+            "WEFT_SHELL_OPTIONS",
+            std::path::absolute(self.config_path().with_file_name("shell-options"))
+                .map_err(|error| error.to_string())?
+                .to_string_lossy()
+                .into_owned(),
+        ));
         startup.env.extend(
             [
                 ("WEFT_LISTING_ICONS", preferences.listing_icons),
@@ -252,6 +252,69 @@ impl ShellIntegration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supported_hooks_are_installed_even_when_personalization_starts_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = ShellIntegration::new(dir.path().join("config.toml"));
+        let prefs = weft_config::Desktop {
+            listing_icons: false,
+            terminal_context: false,
+            ..Default::default()
+        };
+        for shell in ["bash", "zsh", "fish", "pwsh"] {
+            let startup = hooks.startup(shell, &prefs).unwrap();
+            assert!(!startup.args.is_empty());
+            assert!(startup.env.iter().any(|(name, value)| {
+                *name == "WEFT_SHELL_OPTIONS" && Path::new(value).ends_with("shell-options")
+            }));
+        }
+        assert!(hooks.startup("sh", &prefs).unwrap().env.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_settings_change_without_replacing_prompt_or_aliases_permanently() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new("bash")
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                concat!(
+                    r#"PS1='profile> '
+alias ls='printf user-listing'
+WEFT_TERMINAL_CONTEXT=0 WEFT_LISTING_ICONS=0
+"#,
+                    include_str!("shell/settings.sh"),
+                    "\n",
+                    include_str!("shell/listing.sh"),
+                    "\n",
+                    include_str!("shell/prompt.bash"),
+                    r#"
+refresh() { __weft_read_options; __weft_refresh_listing; __weft_input_prompt >/dev/null; }
+printf '%s\n' 110000112 > "$WEFT_SHELL_OPTIONS"
+refresh
+[[ $PS1 = ': ' && $(alias ls) = *'__weft_ls'* ]] || exit 1
+printf '%s\n' invalid > "$WEFT_SHELL_OPTIONS"
+refresh
+[[ $PS1 = ': ' ]] || exit 2
+printf '%s\n' 000000110 > "$WEFT_SHELL_OPTIONS"
+refresh
+[[ $PS1 = 'profile> ' && $(alias ls) = *'user-listing'* ]] || exit 3
+"#,
+                ),
+            ])
+            .env("WEFT_SHELL_OPTIONS", dir.path().join("shell-options"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "exit: {}; stderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     #[test]
     fn executable_lookup_checks_each_path_entry_and_strips_quotes() {

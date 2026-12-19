@@ -22,14 +22,29 @@ __weft_prompt_command() {
     directory=${directory//$'\a'/%07}
     printf '\033]7;file://%s%s\007' "${HOSTNAME:-localhost}" "$directory"
     printf '\033]133;A\007'
+    if declare -F __weft_read_options >/dev/null; then
+        __weft_read_options
+        __weft_refresh_listing
+    fi
     if declare -F __weft_prompt_context >/dev/null; then __weft_prompt_context; fi
+    return "$code"
 }
 
 # Keep any existing PROMPT_COMMAND, but never install ourselves twice.
-case "${PROMPT_COMMAND-}" in
-    *__weft_prompt_command*) ;;
-    "") PROMPT_COMMAND='__weft_prompt_command' ;;
-    *) PROMPT_COMMAND="__weft_prompt_command;${PROMPT_COMMAND}" ;;
+case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
+    'declare -a'*)
+        case " ${PROMPT_COMMAND[*]} " in
+            *' __weft_prompt_command '*) ;;
+            *) PROMPT_COMMAND=(__weft_prompt_command "${PROMPT_COMMAND[@]}") ;;
+        esac
+        ;;
+    *)
+        case "${PROMPT_COMMAND-}" in
+            *__weft_prompt_command*) ;;
+            "") PROMPT_COMMAND='__weft_prompt_command' ;;
+            *) PROMPT_COMMAND="__weft_prompt_command;${PROMPT_COMMAND}" ;;
+        esac
+        ;;
 esac
 
 __weft_preexec() {

@@ -33,20 +33,42 @@ function __weft_prompt_context
     end
 end
 
-if test "$WEFT_TERMINAL_CONTEXT" = 1
-    function fish_prompt
-        # Short, clean route as the tab title.
-        set -l title (string split -r -m1 / -- $PWD)[-1]
-        if test -z "$title"
-            set title /
+# Copy the user's (possibly autoloaded) functions before wrapping them.
+functions -c fish_prompt __weft_original_prompt
+functions -q fish_right_prompt; and functions -c fish_right_prompt __weft_original_right_prompt
+functions -q fish_mode_prompt; and functions -c fish_mode_prompt __weft_original_mode_prompt
+
+function fish_prompt
+    set -l previous $status
+    if test "$WEFT_TERMINAL_CONTEXT" != 1
+        if functions -q __weft_original_prompt
+            __weft_return_status $previous
+            __weft_original_prompt
         end
-        printf '\e]0;%s\a' "$title"
-        printf '%s ' "$WEFT_PROMPT_SYMBOL"
+        return
     end
-
-    function fish_right_prompt
+    set -l title (string split -r -m1 / -- $PWD)[-1]
+    if test -z "$title"
+        set title /
     end
+    printf '\e]0;%s\a' "$title"
+    printf '%s ' "$WEFT_PROMPT_SYMBOL"
+end
 
-    function fish_mode_prompt
+function __weft_return_status
+    return $argv[1]
+end
+
+function fish_right_prompt
+    set -l previous $status
+    if test "$WEFT_TERMINAL_CONTEXT" != 1; and functions -q __weft_original_right_prompt
+        __weft_return_status $previous
+        __weft_original_right_prompt
+    end
+end
+
+function fish_mode_prompt
+    if test "$WEFT_TERMINAL_CONTEXT" != 1; and functions -q __weft_original_mode_prompt
+        __weft_original_mode_prompt
     end
 end
