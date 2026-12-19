@@ -791,6 +791,73 @@ impl App {
             }
         }
     }
+    fn save_appearance(&mut self) -> Result<bool, ()> {
+        self.opacity_changed = None;
+        if self
+            .prefs
+            .shell
+            .as_deref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            self.prefs.shell = None;
+        }
+        let shell_changed = self.prefs.shell != self.saved.shell;
+        if shell_changed
+            && let Some(path) = &self.prefs.shell
+            && shell::find_executable(path).is_none()
+        {
+            self.notice = if self.prefs.english {
+                format!("Shell not found: {path}")
+            } else {
+                format!("No se encontró la shell: {path}")
+            };
+            return Err(());
+        }
+        let current_shell = workspace::configured_shell(&workspace::config(), &self.saved);
+        let open_new_shell = shell_changed
+            && shell::should_open_after_save(current_shell.as_deref(), self.prefs.shell.as_deref());
+        if self.custom_dirty
+            && let Err(e) = workspace::save_custom(&profile().join("custom.json"), &self.themes)
+        {
+            self.notice = e.to_string();
+            return Err(());
+        }
+        if let Err(e) = workspace::save(&profile().join("settings.json"), &self.prefs) {
+            self.notice = e.to_string();
+            return Err(());
+        }
+        if let Err(e) = shell_settings::publish(&profile().join("shell-options"), &self.prefs) {
+            self.notice = format!("No se actualizaron las terminales: {e}");
+            return Err(());
+        }
+        let config_result = workspace::save_config(&self.prefs, shell_changed);
+        if shell_changed && let Err(e) = &config_result {
+            self.notice = format!("config.toml: {e}");
+            return Err(());
+        }
+        self.custom_dirty = false;
+        self.saved = self.prefs.clone();
+        self.notice = match config_result {
+            Ok(()) => "Ajustes guardados".into(),
+            Err(e) => format!("Ajustes guardados (config.toml: {e})"),
+        };
+        Ok(open_new_shell)
+    }
+    fn save_appearance_then(
+        &mut self,
+        next: Box<Message>,
+        persist: impl FnOnce(&mut Self) -> Result<bool, ()>,
+    ) -> Task<Message> {
+        if persist(self).is_err() {
+            self.pending_leave = Some(next);
+            return Task::none();
+        }
+        self.notice.clear();
+        // A modal save is "save and continue". The queued New/Reopen/Split
+        // already creates a terminal, and a queued Close/Switch must still
+        // target the original context rather than an auto-opened tab.
+        self.update(*next)
+    }
     fn appearance_dirty(&self) -> bool {
         self.prefs != self.saved || self.custom_dirty
     }
@@ -1440,25 +1507,19 @@ impl App {
             }
             ResolveLeave(save) if self.panel == Some(Panel::Settings) => {
                 if let Some(next) = self.pending_leave.take() {
-                    let mut saved_task = Task::none();
                     if save {
-                        saved_task = self.update(SaveSettings);
-                        if self.appearance_dirty() {
-                            self.pending_leave = Some(next);
-                            return Task::none();
-                        }
-                    } else {
-                        self.opacity_changed = None;
-                        self.prefs = self.saved.clone();
-                        if self.custom_dirty {
-                            self.themes = workspace::catalog();
-                            self.custom_dirty = false;
-                        }
-                        self.theme_data = self.palette().export();
-                        self.invalidate();
+                        return self.save_appearance_then(next, Self::save_appearance);
                     }
+                    self.opacity_changed = None;
+                    self.prefs = self.saved.clone();
+                    if self.custom_dirty {
+                        self.themes = workspace::catalog();
+                        self.custom_dirty = false;
+                    }
+                    self.theme_data = self.palette().export();
+                    self.invalidate();
                     self.notice.clear();
-                    return Task::batch([saved_task, self.update(*next)]);
+                    return self.update(*next);
                 }
             }
             ResolveLeave(save) => {
@@ -1700,60 +1761,7 @@ impl App {
             }
             RestartShells => return self.restart_shells(),
             SaveSettings => {
-                self.opacity_changed = None;
-                if self
-                    .prefs
-                    .shell
-                    .as_deref()
-                    .is_some_and(|s| s.trim().is_empty())
-                {
-                    self.prefs.shell = None;
-                }
-                let shell_changed = self.prefs.shell != self.saved.shell;
-                if shell_changed
-                    && let Some(path) = &self.prefs.shell
-                    && shell::find_executable(path).is_none()
-                {
-                    self.notice = if self.prefs.english {
-                        format!("Shell not found: {path}")
-                    } else {
-                        format!("No se encontró la shell: {path}")
-                    };
-                    return Task::none();
-                }
-                let open_new_shell = shell::should_open_after_save(
-                    self.saved.shell.as_deref(),
-                    self.prefs.shell.as_deref(),
-                );
-                if self.custom_dirty
-                    && let Err(e) =
-                        workspace::save_custom(&profile().join("custom.json"), &self.themes)
-                {
-                    self.notice = e.to_string();
-                    return Task::none();
-                }
-                if let Err(e) = workspace::save(&profile().join("settings.json"), &self.prefs) {
-                    self.notice = e.to_string();
-                    return Task::none();
-                }
-                if let Err(e) =
-                    shell_settings::publish(&profile().join("shell-options"), &self.prefs)
-                {
-                    self.notice = format!("No se actualizaron las terminales: {e}");
-                    return Task::none();
-                }
-                let config_result = workspace::save_config(&self.prefs, shell_changed);
-                if shell_changed && let Err(e) = &config_result {
-                    self.notice = format!("config.toml: {e}");
-                    return Task::none();
-                }
-                self.custom_dirty = false;
-                self.saved = self.prefs.clone();
-                self.notice = match config_result {
-                    Ok(()) => "Ajustes guardados".into(),
-                    Err(e) => format!("Ajustes guardados (config.toml: {e})"),
-                };
-                if open_new_shell {
+                if let Ok(true) = self.save_appearance() {
                     let directory = self
                         .tabs
                         .get(self.index)
@@ -2351,6 +2359,40 @@ fn marked_commands_retain_printable_output_in_native_panes() {
             .trim(),
         "hola"
     );
+}
+
+#[test]
+fn saving_on_the_way_to_new_tab_only_opens_the_requested_tab() {
+    use Message::*;
+    let mut app = App::empty();
+    app.next = 1;
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.panel = Some(Panel::Settings);
+    app.prefs.context = !app.saved.context;
+    let _ = app.update(New);
+    assert!(matches!(app.pending_leave.as_deref(), Some(New)));
+    let next = app.pending_leave.take().unwrap();
+    let _ = app.save_appearance_then(next, |app| {
+        app.saved = app.prefs.clone();
+        // In a real save a changed interpreter would request one automatically
+        // opened tab when Save is pressed directly.
+        Ok(true)
+    });
+    assert_eq!(app.tabs.len(), 2);
+    assert_eq!(app.tabs[0].id, 1);
+    assert_eq!(app.tab().id, 2);
+    assert!(app.pending_leave.is_none());
+}
+
+#[test]
+fn failed_modal_save_does_not_run_the_pending_tab_action() {
+    use Message::*;
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.panel = Some(Panel::Settings);
+    let _ = app.save_appearance_then(Box::new(New), |_| Err(()));
+    assert_eq!(app.tabs.len(), 1);
+    assert!(matches!(app.pending_leave.as_deref(), Some(New)));
 }
 
 #[test]

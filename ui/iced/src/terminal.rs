@@ -160,7 +160,8 @@ impl Screen {
         let hooks = HOOKS.get_or_init(|| {
             crate::shell::ShellIntegration::new(crate::workspace::profile().join("config.toml"))
         });
-        let shell = crate::shell::selected(prefs.shell.as_deref());
+        let configured = crate::workspace::configured_shell(&crate::workspace::config(), prefs);
+        let shell = crate::shell::selected(configured.as_deref());
         let shell = crate::shell::find_executable(&shell).unwrap_or(shell);
         self.shell = std::path::Path::new(&shell)
             .file_stem()

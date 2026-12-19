@@ -646,6 +646,14 @@ fn desktop_config(p: &Preferences) -> weft_config::Desktop {
 }
 /// Mirrors the appearance into the shared `config.toml` used by `weft` and other
 /// clients, keeping its other sections (`agent`, `workflows`, themes, store).
+/// Resolve the canonical shell on each launch, as before the desktop picker.
+/// Use the last saved in-memory choice if the file cannot currently be read.
+pub fn configured_shell(path: &Path, fallback: &Preferences) -> Option<String> {
+    weft_config::Config::load(path)
+        .map(|config| config.terminal.shell)
+        .unwrap_or_else(|_| fallback.shell.clone())
+}
+
 pub fn save_config(p: &Preferences, shell_changed: bool) -> Result<(), String> {
     save_config_at(&config(), p, shell_changed)
 }
@@ -686,6 +694,28 @@ pub fn export(p: &Preferences) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_new_session_honors_external_shell_changes_and_parse_failure_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let fallback = Preferences {
+            shell: Some("last-saved".into()),
+            ..Preferences::default()
+        };
+        let mut external = weft_config::Config::default();
+        external.terminal.shell = Some("edited-externally".into());
+        external.save(&path).unwrap();
+        assert_eq!(
+            configured_shell(&path, &fallback).as_deref(),
+            Some("edited-externally")
+        );
+        external.terminal.shell = None;
+        external.save(&path).unwrap();
+        assert_eq!(configured_shell(&path, &fallback), None);
+        std::fs::write(&path, "broken TOML [").unwrap();
+        assert_eq!(configured_shell(&path, &fallback), fallback.shell);
+    }
+
     #[test]
     fn appearance_save_does_not_replace_the_explicit_shell_unless_requested() {
         let dir = tempfile::tempdir().unwrap();
