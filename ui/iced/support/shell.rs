@@ -3,25 +3,206 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Shell used when neither the configuration nor `SHELL` selects one.
-///
-/// Windows terminals default to PowerShell, so prefer PowerShell 7 (`pwsh`) and
-/// fall back to Windows PowerShell before the command prompt.
-pub(crate) fn default_shell() -> String {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Choice {
+    pub label: String,
+    pub value: Option<String>,
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+pub(crate) fn known() -> &'static [Choice] {
+    static CHOICES: OnceLock<Vec<Choice>> = OnceLock::new();
+    CHOICES.get_or_init(|| {
+        #[cfg(windows)]
+        let installed = [
+            ("PowerShell 7", powershell7()),
+            ("Windows PowerShell", windows_powershell()),
+            ("CMD", cmd()),
+        ];
+        #[cfg(not(windows))]
+        let installed = ["Zsh", "Bash", "Fish", "sh"]
+            .map(|name| (name, unix_shell(&name.to_ascii_lowercase())));
+        installed
+            .into_iter()
+            .filter_map(|(label, value)| {
+                value.map(|path| Choice {
+                    label: label.into(),
+                    value: Some(path),
+                })
+            })
+            .collect()
+    })
+}
+
+fn executable(path: &Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
     #[cfg(windows)]
     {
-        if let Some(shell) = powershell() {
-            return shell;
-        }
-        std::env::var("COMSPEC")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| "cmd.exe".into())
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("com"))
     }
+}
+
+pub(crate) fn find_executable(value: &str) -> Option<String> {
+    let path = Path::new(value);
+    if value.is_empty() {
+        return None;
+    }
+    if path.is_absolute() || path.components().count() > 1 {
+        return executable(path).then(|| value.to_owned());
+    }
+    #[cfg(windows)]
+    let filename = if path.extension().is_none() {
+        format!("{value}.exe")
+    } else {
+        value.to_owned()
+    };
     #[cfg(not(windows))]
-    {
-        "/bin/sh".into()
+    let filename = value;
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(&filename))
+        .find(|file| executable(file))
+        .and_then(|file| file.into_os_string().into_string().ok())
+}
+
+#[cfg(not(windows))]
+fn unix_shell(name: &str) -> Option<String> {
+    ["/bin", "/usr/bin"]
+        .into_iter()
+        .map(|directory| Path::new(directory).join(name))
+        .find(|path| executable(path))
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| find_executable(name))
+}
+
+#[cfg(unix)]
+fn login_shell() -> Option<String> {
+    fn read(program: &str, args: &[&str]) -> Option<String> {
+        let output = std::process::Command::new(program)
+            .args(args)
+            .output()
+            .ok()?;
+        output.status.success().then_some(())?;
+        String::from_utf8(output.stdout).ok()
     }
+    let user = read("/usr/bin/id", &["-un"])?;
+    let user = user.trim();
+    #[cfg(target_os = "macos")]
+    {
+        let entry = read("/usr/bin/dscacheutil", &["-q", "user", "-a", "name", user])?;
+        entry
+            .lines()
+            .find_map(|line| find_executable(line.strip_prefix("shell:")?.trim()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let entry = read("/usr/bin/getent", &["passwd", user])
+            .or_else(|| std::fs::read_to_string("/etc/passwd").ok())?;
+        entry.lines().find_map(|line| {
+            let (entry_user, _) = line.split_once(':')?;
+            if entry_user != user {
+                return None;
+            }
+            find_executable(line.split(':').nth(6)?)
+        })
+    }
+}
+
+pub(crate) fn default_shell() -> String {
+    static AUTO: OnceLock<String> = OnceLock::new();
+    AUTO.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            powershell7()
+                .or_else(windows_powershell)
+                .or_else(cmd)
+                .unwrap_or_else(|| "cmd.exe".into())
+        }
+        #[cfg(unix)]
+        {
+            unix_shell("zsh")
+                .or_else(login_shell)
+                .or_else(|| {
+                    std::env::var("SHELL")
+                        .ok()
+                        .and_then(|shell| find_executable(&shell))
+                })
+                .unwrap_or_else(|| "/bin/sh".into())
+        }
+    })
+    .clone()
+}
+
+/// Keep explicit config as-is at launch (even if not known by the UI).
+pub(crate) fn selected(configured: Option<&str>) -> String {
+    configured.map(str::to_owned).unwrap_or_else(default_shell)
+}
+
+pub(crate) fn should_open_after_save(before: Option<&str>, after: Option<&str>) -> bool {
+    before != after && !equivalent(&selected(before), &selected(after))
+}
+
+pub(crate) fn equivalent(a: &str, b: &str) -> bool {
+    #[cfg(windows)]
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    if a == b {
+        return true;
+    }
+    let a = find_executable(a);
+    let b = find_executable(b);
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            #[cfg(windows)]
+            if a.eq_ignore_ascii_case(&b) {
+                return true;
+            }
+            if a == b {
+                return true;
+            }
+            let (a, b) = (Path::new(&a), Path::new(&b));
+            // Shells can change behavior based on argv[0], e.g. sh vs bash.
+            a.file_name() == b.file_name()
+                && std::fs::canonicalize(a)
+                    .ok()
+                    .zip(std::fs::canonicalize(b).ok())
+                    .is_some_and(|(a, b)| a == b)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
+fn cmd() -> Option<String> {
+    std::env::var("COMSPEC")
+        .ok()
+        .and_then(|path| find_executable(&path))
+        .or_else(|| {
+            std::env::var_os("SystemRoot").and_then(|root| {
+                first_existing([PathBuf::from(root).join("System32").join("cmd.exe")])
+            })
+        })
+        .or_else(|| find_executable("cmd.exe"))
 }
 
 #[cfg(any(windows, test))]
@@ -43,7 +224,7 @@ fn first_existing(paths: impl IntoIterator<Item = PathBuf>) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn powershell() -> Option<String> {
+fn powershell7() -> Option<String> {
     if let Some(path) = std::env::var_os("PATH")
         && let Some(shell) = executable_in_path(&path.to_string_lossy(), "pwsh.exe")
     {
@@ -67,9 +248,11 @@ fn powershell() -> Option<String> {
             .join("WindowsApps")
             .join("pwsh.exe")
     });
-    if let Some(shell) = first_existing(store) {
-        return Some(shell);
-    }
+    first_existing(store)
+}
+
+#[cfg(windows)]
+fn windows_powershell() -> Option<String> {
     if let Some(path) = std::env::var_os("PATH")
         && let Some(shell) = executable_in_path(&path.to_string_lossy(), "powershell.exe")
     {
@@ -252,6 +435,39 @@ impl ShellIntegration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_selection_keeps_explicit_config_and_does_not_duplicate_automatic() {
+        let automatic = default_shell();
+        assert_eq!(selected(Some("custom")), "custom");
+        assert_eq!(selected(None), automatic);
+        assert!(!should_open_after_save(None, None));
+        assert!(!should_open_after_save(None, Some(&automatic)));
+        assert!(!should_open_after_save(Some(&automatic), None));
+        assert!(should_open_after_save(Some("custom"), None));
+        assert!(should_open_after_save(Some("custom"), Some("another")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validates_executability_and_keeps_shell_invocation_name() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let directory = tempfile::tempdir().unwrap();
+        let shell = directory.path().join("shell with spaces");
+        std::fs::File::create(&shell).unwrap();
+        assert!(find_executable(shell.to_str().unwrap()).is_none());
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let alias = directory.path().join("sh");
+        symlink(&shell, &alias).unwrap();
+        assert_eq!(
+            find_executable(shell.to_str().unwrap()).as_deref(),
+            shell.to_str()
+        );
+        assert!(!equivalent(
+            shell.to_str().unwrap(),
+            alias.to_str().unwrap()
+        ));
+    }
 
     #[test]
     fn supported_hooks_are_installed_even_when_personalization_starts_off() {

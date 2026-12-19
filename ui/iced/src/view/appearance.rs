@@ -242,6 +242,7 @@ impl App {
                 } else {
                     "Create theme"
                 },
+                "Shell and prompt",
             ]
         } else {
             [
@@ -257,6 +258,7 @@ impl App {
                 } else {
                     "Crear tema"
                 },
+                "Shell y prompt",
             ]
         };
         let mut rail = column![
@@ -309,6 +311,12 @@ impl App {
         rail = rail
             .push(container(links).padding(iced::Padding::default().left(26)))
             .push(space().height(4))
+            .push(control(
+                icon!("square-terminal"),
+                sections[8],
+                muted,
+                Section(8),
+            ))
             .push(control(icon!("keyboard"), sections[6], muted, Section(6)))
             .push(control(
                 icon!("key-round"),
@@ -506,6 +514,71 @@ impl App {
                         self.prefs.cursor,
                         Cursor,
                     ));
+            }
+            8 => {
+                let actual = crate::shell::default_shell();
+                let actual_name = std::path::Path::new(&actual)
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&actual);
+                let automatic = crate::shell::Choice {
+                    label: format!("{} ({actual_name})", tr("Automática", "Automatic")),
+                    value: None,
+                };
+                let mut available = vec![automatic.clone()];
+                available.extend_from_slice(crate::shell::known());
+                let selected = if let Some(path) = &self.prefs.shell {
+                    available
+                        .iter()
+                        .find(|option| option.value.as_ref() == Some(path))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            let custom = crate::shell::Choice {
+                                label: tr("Personalizada", "Custom").into(),
+                                value: Some(path.clone()),
+                            };
+                            available.push(custom.clone());
+                            custom
+                        })
+                } else {
+                    automatic
+                };
+                let modes = if en {
+                    ["Native shell prompt", "Weft prompt"]
+                } else {
+                    ["Prompt nativo de la shell", "Prompt de Weft"]
+                };
+                content = content
+                    .push(label(tr("Shell de inicio", "Startup shell"), fg, 14))
+                    .push(pick_list(available, Some(selected), |choice| StartupShell(choice.value))
+                        .style(selector(p))
+                        .menu_style(choices(p))
+                        .text_size(14)
+                        .padding([9, 12]))
+                    .push(text_input(
+                        tr("Ruta del ejecutable (opcional)", "Executable path (optional)"),
+                        self.prefs.shell.as_deref().unwrap_or_default(),
+                    )
+                        .on_input(|path| StartupShell(Some(path)))
+                        .style(field(p))
+                        .padding([9, 12])
+                        .size(14))
+                    .push(label(tr(
+                        "Si cambias de shell y guardas, se abre una pestaña nueva. Tus sesiones actuales siguen abiertas.",
+                        "Changing the shell and saving opens a new tab. Your existing sessions stay open.",
+                    ), muted, 12))
+                    .push(label(tr("Estilo del prompt", "Prompt style"), fg, 14))
+                    .push(pick_list(modes, Some(modes[usize::from(self.prefs.context)]), move |mode| {
+                        Context(mode == modes[1])
+                    })
+                        .style(selector(p))
+                        .menu_style(choices(p))
+                        .text_size(14)
+                        .padding([9, 12]))
+                    .push(label(tr(
+                        "El prompt nativo usa el perfil de tu shell, incluido Oh My Posh si ya lo configuraste. El estilo se aplica en el siguiente prompt.",
+                        "Native uses your shell profile, including Oh My Posh if already configured. The style applies at the next prompt.",
+                    ), muted, 12));
             }
             2 => {
                 use crate::OptionKey::*;

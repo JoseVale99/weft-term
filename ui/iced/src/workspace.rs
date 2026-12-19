@@ -64,6 +64,8 @@ pub struct Preferences {
     pub restore_session: bool,
     pub cursor: u8,
     pub context: bool,
+    #[serde(skip)]
+    pub shell: Option<String>,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -80,6 +82,7 @@ impl Default for Preferences {
             restore_session: false,
             cursor: 0,
             context: false,
+            shell: None,
         }
     }
 }
@@ -97,6 +100,11 @@ impl Preferences {
                 }
                 prefs
             });
+        // The shared TOML is the single source of truth for [terminal].shell,
+        // including paths configured before the desktop offered a picker.
+        p.shell = weft_config::Config::load(config())
+            .ok()
+            .and_then(|c| c.terminal.shell);
         p.opacity = p.opacity.clamp(0.1, 1.);
         p.font = p.font.clamp(9, 32);
         if !crate::typography::families().contains(&p.family) {
@@ -638,14 +646,20 @@ fn desktop_config(p: &Preferences) -> weft_config::Desktop {
 }
 /// Mirrors the appearance into the shared `config.toml` used by `weft` and other
 /// clients, keeping its other sections (`agent`, `workflows`, themes, store).
-pub fn save_config(p: &Preferences) -> Result<(), String> {
-    let path = config();
-    let mut c = weft_config::Config::load(&path).map_err(|e| e.to_string())?;
+pub fn save_config(p: &Preferences, shell_changed: bool) -> Result<(), String> {
+    save_config_at(&config(), p, shell_changed)
+}
+
+fn save_config_at(path: &Path, p: &Preferences, shell_changed: bool) -> Result<(), String> {
+    let mut c = weft_config::Config::load(path).map_err(|e| e.to_string())?;
+    if shell_changed {
+        c.terminal.shell.clone_from(&p.shell);
+    }
     c.terminal.theme = p.theme.clone();
     c.terminal.font_size = p.font;
     c.terminal.opacity = (p.opacity * 100.).round() as u8;
     c.desktop = desktop_config(p);
-    c.save(&path).map_err(|e| e.to_string())
+    c.save(path).map_err(|e| e.to_string())
 }
 pub fn export(p: &Preferences) -> Result<String, String> {
     #[derive(Serialize)]
@@ -672,6 +686,34 @@ pub fn export(p: &Preferences) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn appearance_save_does_not_replace_the_explicit_shell_unless_requested() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut initial = weft_config::Config::default();
+        let original = String::from("/custom/shell with spaces");
+        initial.terminal.shell = Some(original.clone());
+        initial.save(&path).unwrap();
+        let mut prefs = Preferences::default();
+        save_config_at(&path, &prefs, false).unwrap();
+        assert_eq!(
+            weft_config::Config::load(&path).unwrap().terminal.shell,
+            Some(original)
+        );
+        prefs.shell = Some("pwsh.exe".into());
+        save_config_at(&path, &prefs, true).unwrap();
+        assert_eq!(
+            weft_config::Config::load(&path).unwrap().terminal.shell,
+            prefs.shell
+        );
+        prefs.shell = None;
+        save_config_at(&path, &prefs, true).unwrap();
+        assert_eq!(
+            weft_config::Config::load(&path).unwrap().terminal.shell,
+            None
+        );
+    }
+
     #[test]
     fn desktop_controls_round_trip_without_credentials() {
         let mut prefs = Preferences::default();

@@ -258,6 +258,7 @@ enum Message {
     Cursor(u8),
     Palette(String),
     Context(bool),
+    StartupShell(Option<String>),
     Bind(usize, String),
     OptionChanged(OptionKey, bool),
     Marker(&'static str),
@@ -621,7 +622,7 @@ impl App {
             if deferred {
                 s.term.resize(80, 24);
             }
-            s.start(tab.id, id, &self.prefs)
+            s.start(tab.id, id, &self.saved)
         }))
     }
     fn screen(&mut self, tab: u64, id: Pane) -> Option<&mut terminal::Screen> {
@@ -638,7 +639,7 @@ impl App {
         }
         let mut screen = terminal::Screen::new();
         screen.directory = self.tab().current().directory.clone();
-        let prefs = self.prefs.clone();
+        let prefs = self.saved.clone();
         let tab = self.active();
         if let Some((id, _)) = tab.panes.split(axis, tab.active, screen) {
             tab.active = id;
@@ -1439,8 +1440,9 @@ impl App {
             }
             ResolveLeave(save) if self.panel == Some(Panel::Settings) => {
                 if let Some(next) = self.pending_leave.take() {
+                    let mut saved_task = Task::none();
                     if save {
-                        let _ = self.update(SaveSettings);
+                        saved_task = self.update(SaveSettings);
                         if self.appearance_dirty() {
                             self.pending_leave = Some(next);
                             return Task::none();
@@ -1456,7 +1458,7 @@ impl App {
                         self.invalidate();
                     }
                     self.notice.clear();
-                    return self.update(*next);
+                    return Task::batch([saved_task, self.update(*next)]);
                 }
             }
             ResolveLeave(save) => {
@@ -1636,6 +1638,10 @@ impl App {
                     .unwrap_or_default()
             }
             Context(on) => self.prefs.context = on,
+            StartupShell(value) => {
+                self.prefs.shell = value;
+                self.notice.clear();
+            }
             OptionChanged(key, value) => {
                 let d = &mut self.prefs.desktop;
                 use OptionKey::*;
@@ -1695,6 +1701,30 @@ impl App {
             RestartShells => return self.restart_shells(),
             SaveSettings => {
                 self.opacity_changed = None;
+                if self
+                    .prefs
+                    .shell
+                    .as_deref()
+                    .is_some_and(|s| s.trim().is_empty())
+                {
+                    self.prefs.shell = None;
+                }
+                let shell_changed = self.prefs.shell != self.saved.shell;
+                if shell_changed
+                    && let Some(path) = &self.prefs.shell
+                    && shell::find_executable(path).is_none()
+                {
+                    self.notice = if self.prefs.english {
+                        format!("Shell not found: {path}")
+                    } else {
+                        format!("No se encontró la shell: {path}")
+                    };
+                    return Task::none();
+                }
+                let open_new_shell = shell::should_open_after_save(
+                    self.saved.shell.as_deref(),
+                    self.prefs.shell.as_deref(),
+                );
                 if self.custom_dirty
                     && let Err(e) =
                         workspace::save_custom(&profile().join("custom.json"), &self.themes)
@@ -1702,22 +1732,34 @@ impl App {
                     self.notice = e.to_string();
                     return Task::none();
                 }
-                self.notice = match workspace::save(&profile().join("settings.json"), &self.prefs) {
-                    Ok(()) => {
-                        self.custom_dirty = false;
-                        if let Err(e) =
-                            shell_settings::publish(&profile().join("shell-options"), &self.prefs)
-                        {
-                            self.notice = format!("No se actualizaron las terminales: {e}");
-                            return Task::none();
-                        }
-                        self.saved = self.prefs.clone();
-                        match workspace::save_config(&self.saved) {
-                            Ok(()) => "Ajustes guardados".into(),
-                            Err(e) => format!("Ajustes guardados (config.toml: {e})"),
-                        }
-                    }
-                    Err(e) => e.to_string(),
+                if let Err(e) = workspace::save(&profile().join("settings.json"), &self.prefs) {
+                    self.notice = e.to_string();
+                    return Task::none();
+                }
+                if let Err(e) =
+                    shell_settings::publish(&profile().join("shell-options"), &self.prefs)
+                {
+                    self.notice = format!("No se actualizaron las terminales: {e}");
+                    return Task::none();
+                }
+                let config_result = workspace::save_config(&self.prefs, shell_changed);
+                if shell_changed && let Err(e) = &config_result {
+                    self.notice = format!("config.toml: {e}");
+                    return Task::none();
+                }
+                self.custom_dirty = false;
+                self.saved = self.prefs.clone();
+                self.notice = match config_result {
+                    Ok(()) => "Ajustes guardados".into(),
+                    Err(e) => format!("Ajustes guardados (config.toml: {e})"),
+                };
+                if open_new_shell {
+                    let directory = self
+                        .tabs
+                        .get(self.index)
+                        .map(|tab| tab.current().directory.clone())
+                        .unwrap_or_default();
+                    return self.add(&Layout::leaf(directory));
                 }
             }
             SaveLayout => {

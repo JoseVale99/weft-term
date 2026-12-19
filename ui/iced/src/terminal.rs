@@ -160,12 +160,8 @@ impl Screen {
         let hooks = HOOKS.get_or_init(|| {
             crate::shell::ShellIntegration::new(crate::workspace::profile().join("config.toml"))
         });
-        let cfg = weft_config::Config::load(crate::workspace::config()).unwrap_or_default();
-        let shell = choose_shell(
-            cfg.terminal.shell,
-            std::env::var("SHELL").ok(),
-            crate::shell::default_shell,
-        );
+        let shell = crate::shell::selected(prefs.shell.as_deref());
+        let shell = crate::shell::find_executable(&shell).unwrap_or(shell);
         self.shell = std::path::Path::new(&shell)
             .file_stem()
             .unwrap_or_default()
@@ -414,16 +410,6 @@ impl Screen {
     }
 }
 
-fn choose_shell(
-    configured: Option<String>,
-    environment: Option<String>,
-    platform_default: impl FnOnce() -> String,
-) -> String {
-    configured
-        .or_else(|| environment.filter(|value| !value.trim().is_empty()))
-        .unwrap_or_else(platform_default)
-}
-
 fn branch(directory: &str) -> String {
     for ancestor in std::path::Path::new(directory).ancestors() {
         let head = ancestor.join(".git/HEAD");
@@ -624,18 +610,6 @@ mod tests {
         screen.feed(b"\x1b]133;C\x07Node v11.0.0\r\n");
         assert_eq!(screen.node, "v22.1.0");
     }
-    #[test]
-    fn shell_choice_prefers_configuration_then_environment_then_default() {
-        let fallback = || "default".to_owned();
-        assert_eq!(
-            choose_shell(Some("configured".into()), Some("env".into()), fallback),
-            "configured"
-        );
-        assert_eq!(choose_shell(None, Some("env".into()), fallback), "env");
-        assert_eq!(choose_shell(None, Some("  ".into()), fallback), "default");
-        assert_eq!(choose_shell(None, None, fallback), "default");
-    }
-
     #[cfg(windows)]
     #[test]
     fn power_shell_file_uri_reports_an_absolute_directory() {

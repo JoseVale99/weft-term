@@ -103,6 +103,8 @@ impl App {
                 match workspace::import(&t.content.text(), &self.themes) {
                     Ok(mut prefs) => {
                         self.opacity_changed = None;
+                        // Appearance-only TOML import/export does not replace the shell.
+                        prefs.shell.clone_from(&self.prefs.shell);
                         prefs.restore_session = self.prefs.restore_session;
                         prefs.sidebar = self.prefs.sidebar;
                         // Font metrics are derived locally and never part of TOML.
