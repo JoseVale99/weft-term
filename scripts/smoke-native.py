@@ -1,4 +1,5 @@
 """Start the real desktop in a fresh profile and check the rendered frame."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -19,8 +20,12 @@ if os.name == "nt":
 
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
-    env = dict(os.environ, WEFT_DATA_DIR=folder, WEFT_CONFIG=str(root / "config.toml"),
-               SHELL="cmd.exe" if os.name == "nt" else "/bin/sh")
+    config = root / "config.toml"
+    shell = "cmd.exe" if os.name == "nt" else "/bin/sh"
+    config.write_text(
+        f"[terminal]\nshell = {json.dumps(shell)}\n", encoding="utf-8"
+    )
+    env = dict(os.environ, WEFT_DATA_DIR=folder, WEFT_CONFIG=str(config))
     proc = subprocess.Popen([binary, "--single", "--capture"], cwd=root, env=env)
     try:
         frame = root / "weft-preview.ppm"

@@ -1,4 +1,5 @@
 """Linux desktop smoke test. Only the native host is counted in PSS."""
+import json
 import os
 from pathlib import Path
 from statistics import median
@@ -39,8 +40,14 @@ def measure(binary=BINARY):
         probe = root / "probe"
         probe.write_text(PROBE)
         probe.chmod(0o700)
-        env = dict(os.environ, SHELL=str(probe), WEFT_DATA_DIR=directory,
-                   WEFT_CONFIG=str(root / "config.toml"))
+        # Automatic selection follows the host's installed/login shell, not
+        # the inherited SHELL variable. Pin the probe for all three PTYs.
+        config = root / "config.toml"
+        config.write_text(
+            f"[terminal]\nshell = {json.dumps(str(probe), ensure_ascii=False)}\n",
+            encoding="utf-8",
+        )
+        env = dict(os.environ, WEFT_DATA_DIR=directory, WEFT_CONFIG=str(config))
         app = subprocess.Popen([binary, "--three"], cwd=root, env=env)
         try:
             for phase in ("ready", "done"):
