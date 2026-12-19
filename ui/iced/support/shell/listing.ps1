@@ -1,3 +1,56 @@
+function global:Get-WeftGitBranchWithGit {
+    if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+        $oldExitCode = $global:LASTEXITCODE
+        try { & git symbolic-ref --quiet --short HEAD 2>$null }
+        finally { $global:LASTEXITCODE = $oldExitCode }
+    }
+}
+
+# Reading the symbolic HEAD costs a few file lookups, not a new Git process
+# for every prompt. A .git file points to the actual HEAD for linked worktrees
+# and submodules (its path is relative to the file, not the current directory).
+function global:Get-WeftGitBranch {
+    if ($PWD.Provider.Name -ne 'FileSystem') { return }
+    if ($env:GIT_DIR -or $env:GIT_WORK_TREE -or $env:GIT_COMMON_DIR -or
+        $env:GIT_NAMESPACE -or $env:GIT_CEILING_DIRECTORIES -or $env:GIT_DISCOVERY_ACROSS_FILESYSTEM) {
+        # Let Git interpret explicit repository/discovery overrides.
+        return (Get-WeftGitBranchWithGit)
+    }
+    for ($directory = [IO.DirectoryInfo]::new($PWD.ProviderPath); $null -ne $directory; $directory = $directory.Parent) {
+        $gitDir = [IO.Path]::Combine($directory.FullName, '.git')
+        try {
+            if ([IO.File]::Exists($gitDir)) {
+                if ([IO.FileInfo]::new($gitDir).Length -gt 4096) { return }
+                $pointer = [IO.File]::ReadAllText($gitDir).TrimEnd("`r", "`n")
+                if (-not $pointer.StartsWith('gitdir: ', [StringComparison]::Ordinal)) { return }
+                $gitDir = [IO.Path]::Combine($directory.FullName, $pointer.Substring(8))
+            } elseif (-not [IO.Directory]::Exists($gitDir)) {
+                # A bare repository has no enclosing .git directory.
+                if (-not [IO.File]::Exists([IO.Path]::Combine($directory.FullName, 'HEAD')) -or
+                    -not [IO.Directory]::Exists([IO.Path]::Combine($directory.FullName, 'objects')) -or
+                    -not [IO.Directory]::Exists([IO.Path]::Combine($directory.FullName, 'refs'))) { continue }
+                $gitDir = $directory.FullName
+            }
+            $head = [IO.Path]::Combine($gitDir, 'HEAD')
+            if (-not [IO.File]::Exists($head) -or [IO.FileInfo]::new($head).Length -gt 4096) { return }
+            $target = [IO.File]::ReadAllText($head).TrimEnd("`r", "`n")
+            $prefix = 'ref: refs/heads/'
+            if ($target -eq 'ref: refs/heads/.invalid') {
+                # Git's reftable backend uses a placeholder HEAD on disk.
+                return (Get-WeftGitBranchWithGit)
+            }
+            if ($target.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                return $target.Substring($prefix.Length) -replace '[\x00-\x1f\x7f]', '?'
+            }
+            if ($target.StartsWith('ref: ', [StringComparison]::Ordinal)) {
+                return (Get-WeftGitBranchWithGit)
+            }
+            # Detached HEAD never inherits a branch from an outer repository.
+            return
+        } catch { return }
+    }
+}
+
 function global:WeftList {
     param([switch]$Long, [switch]$Plain, [object[]]$Paths)
     $items = Get-ChildItem -Force @Paths
@@ -108,10 +161,8 @@ function global:prompt {
         $directory = $PWD.Path -replace '[\x00-\x1f\x7f]', '?'
         $line += "$cyan$([char]0x25B8) $directory  $reset"
     }
-    if ($env:WEFT_PROMPT_HIDE_GIT -ne '1' -and (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
-        $oldExitCode = $global:LASTEXITCODE
-        $branch = & git symbolic-ref --quiet --short HEAD 2>$null
-        $global:LASTEXITCODE = $oldExitCode
+    if ($env:WEFT_PROMPT_HIDE_GIT -ne '1') {
+        $branch = Get-WeftGitBranch
         if ($branch) {
             $line += "$green$([char]0x2442) $branch  $reset"
         }
