@@ -37,6 +37,13 @@ def sample(pid):
 def measure(binary=BINARY):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        # Launch from a different folder so the probe also checks that all
+        # three panes honor the configured starting directory.
+        profile = root / "iced"
+        profile.mkdir()
+        (profile / "settings.json").write_text(
+            json.dumps({"startup_directory": directory}), encoding="utf-8"
+        )
         probe = root / "probe"
         probe.write_text(PROBE)
         probe.chmod(0o700)
@@ -48,7 +55,7 @@ def measure(binary=BINARY):
             encoding="utf-8",
         )
         env = dict(os.environ, WEFT_DATA_DIR=directory, WEFT_CONFIG=str(config))
-        app = subprocess.Popen([binary, "--three"], cwd=root, env=env)
+        app = subprocess.Popen([binary, "--three"], cwd=profile, env=env)
         try:
             for phase in ("ready", "done"):
                 deadline = time.monotonic() + 20
