@@ -7,6 +7,14 @@ permissions:
 jobs:
   validate:
     uses: ./.github/workflows/ci.yml
+    with:
+      sign_release: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGN_RELEASES == 'true' }}
+    secrets:
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      MAC_P12_BASE64: ${{ secrets.MAC_P12_BASE64 }}
+      MAC_P12_PASSWORD: ${{ secrets.MAC_P12_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
   publish:
     needs: validate
     runs-on: ubuntu-latest
@@ -25,6 +33,10 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
           test -s "docs/releases/$GITHUB_REF_NAME.md"
           bash scripts/collect-release.sh
+          latest=$(gh release view --json tagName --jq .tagName)
+          test "$(printf '%s\n' "$latest" "$GITHUB_REF_NAME" | sort -V | tail -1)" = "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Back up the previous installers before refreshing a release
         if: github.ref_name == 'v0.2.9' || github.ref_name == 'v0.2.10'
         id: previous
@@ -95,3 +107,39 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --prerelease --latest=false \
             --title "Weft ${GITHUB_REF_NAME}" --notes-file ui/iced/README.md
+  catalog:
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+      - name: Synchronize published packages and verify both locales
+        working-directory: web
+        env:
+          EXPECTED_TAG: ${{ github.ref_name }}
+        run: |
+          GH_TOKEN="${{ github.token }}" npm run sync:releases
+          npm ci
+          npm run check
+          npm test
+          npm run build
+          npm run test:dist
+      - name: Publish catalog and retire older stable releases
+        working-directory: web
+        env:
+          EXPECTED_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- src/data/release.json src/data/releases.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update downloads for $EXPECTED_TAG"
+            git push origin HEAD:main
+          fi
+          ARCHIVE_OLD=true npm run sync:releases

@@ -7,6 +7,21 @@ on:
   pull_request:
     paths-ignore: ['web/**']
   workflow_call:
+    inputs:
+      sign_release:
+        type: boolean
+        default: false
+    secrets:
+      AZURE_CLIENT_SECRET:
+        required: false
+      MAC_P12_BASE64:
+        required: false
+      MAC_P12_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -72,7 +87,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-26-intel, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: ui/iced
@@ -95,7 +110,22 @@ jobs:
           & ../../scripts/test-powershell-prompt.ps1
           powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ../../scripts/test-powershell-prompt.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Build and test the Windows installer
+      - name: Sign Windows application
+        if: runner.os == 'Windows' && inputs.sign_release
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\ui\iced\target\release\weft-iced.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Build the Windows installer
+        id: installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -104,21 +134,63 @@ jobs:
           $version = ((Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value)
           & $compiler "/DVERSION=$version" ../../scripts/windows.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "filename=Weft_${version}_x64-setup.exe" >> $env:GITHUB_OUTPUT
+      - name: Sign Windows installer
+        if: runner.os == 'Windows' && inputs.sign_release
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\ui\iced\target\${{ steps.installer.outputs.filename }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Test the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SIGN_RELEASE: ${{ inputs.sign_release }}
+        run: |
+          $version = ((Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value)
           $setup = (Get-Item target/*-setup.exe).FullName
+          function Confirm-WeftSignature($file) {
+            if ($env:SIGN_RELEASE -eq 'true') {
+              $signature = Get-AuthenticodeSignature -LiteralPath $file
+              if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
+                throw "Invalid or untimestamped signature on $file"
+              }
+            }
+          }
+          Confirm-WeftSignature $setup
           $installed = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($installed.ExitCode) { exit $installed.ExitCode }
           $exe = "$env:LOCALAPPDATA\Programs\Weft Native\weft-iced.exe"
+          Confirm-WeftSignature $exe
           if ((Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "Missing Windows resources" }
           $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Weft Native.lnk'
           if ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne $exe) { throw "Invalid Start shortcut" }
           if (Test-Path (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Weft Native.lnk')) { throw "Unexpected desktop shortcut" }
           if (Get-Process weft-iced -ErrorAction SilentlyContinue) { throw "Unexpected silent launch" }
           python ../../scripts/smoke-native.py "$exe"
-      - name: Build and test the macOS disk image
+      - name: Sign and notarize the macOS disk image
+        if: runner.os == 'macOS' && inputs.sign_release
+        env:
+          MAC_P12_BASE64: ${{ secrets.MAC_P12_BASE64 }}
+          MAC_P12_PASSWORD: ${{ secrets.MAC_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: bash ../../scripts/package-macos.sh --sign
+      - name: Build development disk image
+        if: runner.os == 'macOS' && !inputs.sign_release
+        run: bash ../../scripts/package-macos.sh
+      - name: Test the macOS disk image
         if: runner.os == 'macOS'
-        run: |
-          bash ../../scripts/package-macos.sh
-          bash ../../scripts/smoke-macos.sh target/*.dmg
+        run: bash ../../scripts/smoke-macos.sh target/*.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: weft-native-${{ matrix.os }}

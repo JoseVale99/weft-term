@@ -148,8 +148,10 @@
     "notes": "Release notes",
     "allReleases": "View releases on GitHub",
     "archive": "Previous versions",
-    "archiveHelp": "For a new installation, use the stable version above. Older releases may contain bugs that have since been fixed.",
-    "archiveMore": "Show older versions ({count})",
+    "archiveHelp": "These are the four previous releases. For a new installation, choose the stable version above.",
+    "manualUpdate": "This version needs a manual update. Install the latest release over your current installation to keep your settings.",
+    "inAppUpdate": "Open Settings to check for updates. If that option is missing, update manually once.",
+    "latestDownload": "Download the latest version",
     "systems": {
       "linux": "Linux",
       "windows": "Windows",

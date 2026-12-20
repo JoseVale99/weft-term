@@ -432,6 +432,26 @@ mod tests {
     }
 
     #[test]
+    fn stable_updates_cross_minor_and_major_versions_without_intermediate_installs() {
+        for (installed, latest) in [
+            ("0.2.10", "v1.0.0"),
+            ("1.0.0", "v1.0.1"),
+            ("1.0.9", "v1.0.10"),
+            ("1.0.0", "v1.1.0"),
+            ("1.0.0", "v2.0.0"),
+        ] {
+            assert!(matches!(
+                release(latest).compare(installed),
+                Ok(State::Available(_))
+            ));
+        }
+        assert!(matches!(
+            release("v0.2.10").compare("1.0.0"),
+            Ok(State::Current)
+        ));
+    }
+
+    #[test]
     fn only_newer_stable_versions_offer_an_update() {
         assert!(matches!(
             release("v0.2.10").compare("0.2.9"),

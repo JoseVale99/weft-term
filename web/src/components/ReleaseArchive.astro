@@ -10,26 +10,13 @@ interface Props {
   labels: Messages['download'];
 }
 const { locale, previous, labels } = Astro.props;
-const recent = previous.slice(0, 4);
-const older = previous.slice(4);
 ---
 <section id="versions" aria-labelledby="versions-heading" class="section">
   <div class="shell max-w-4xl">
     <h2 id="versions-heading" class="text-2xl font-semibold">{labels.archive}</h2>
     <p class="mt-2 text-sm leading-6 text-muted">{labels.archiveHelp}</p>
     <div class="mt-5 divide-y divide-border overflow-hidden rounded-2xl border bg-panel/40">
-      {recent.map(entry => <ReleaseEntry {locale} {entry} {labels} />)}
-      {older.length > 0 && (
-        <details class="group/all">
-          <summary class="flex cursor-pointer items-center gap-4 px-4 py-4 text-sm text-muted hover:bg-accent/5 sm:px-6">
-            {labels.archiveMore.replace('{count}', String(older.length))}
-            <span aria-hidden="true" class="ml-auto text-xl group-open/all:rotate-45">+</span>
-          </summary>
-          <div class="divide-y divide-border border-t">
-            {older.map(entry => <ReleaseEntry {locale} {entry} {labels} />)}
-          </div>
-        </details>
-      )}
+      {previous.map(entry => <ReleaseEntry {locale} {entry} {labels} />)}
     </div>
   </div>
 </section>

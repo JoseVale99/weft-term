@@ -21,6 +21,10 @@ const packages = archivedPackages(entry);
     <span aria-hidden="true" class="text-xl text-muted group-open:rotate-45">+</span>
   </summary>
   <div class="px-4 pb-5 sm:px-6">
+    <p class="mb-3 text-sm leading-6 text-muted">
+      {entry.tag.localeCompare('v0.2.10', 'en', { numeric: true }) < 0 ? labels.manualUpdate : labels.inAppUpdate}
+      {' '}<a href="#download" class="text-blue underline">{labels.latestDownload}</a>
+    </p>
     {systems.map(os => {
       const links = packages.filter(pkg => pkg.os === os);
       return links.length > 0 && (

@@ -43,7 +43,7 @@ Weft is an open-source terminal workspace for Linux, macOS, and Windows. It brin
 
 Weft uses [Iced](https://github.com/iced-rs/iced) widgets and [WGPU](https://github.com/gfx-rs/wgpu) rendering. The terminal engine, shell sessions, and interface run in Rust without a WebView.
 
-[Weft 0.2.10](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.10) adds a configurable starting directory, switches shells in the active pane and keeps duplicate session numbers stable during drag and drop. See the [release notes](docs/releases/v0.2.10.md).
+[Weft 1.0.0](https://github.com/JoseVale99/weft-term/releases/tag/v1.0.0) is the first 1.x stable release. Check for updates in **Settings** and install the latest stable version directly. See the [release notes](docs/releases/v1.0.0.md).
 
 ---
 
@@ -149,21 +149,21 @@ Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> to browse commands. 
 
 ## Download & Install
 
-Download [Weft 0.2.10](https://github.com/JoseVale99/weft-term/releases/tag/v0.2.10) for your operating system. The [release notes](docs/releases/v0.2.10.md) include direct links and upgrade details.
+Download [Weft 1.0.0](https://github.com/JoseVale99/weft-term/releases/tag/v1.0.0) for your operating system. The [release notes](docs/releases/v1.0.0.md) include direct links and upgrade details.
 
 | Platform | Installers |
 | --- | --- |
-| Linux x86-64 | [RPM](https://github.com/JoseVale99/weft-term/releases/download/v0.2.10/Weft-0.2.10-1.x86_64.rpm) · [DEB](https://github.com/JoseVale99/weft-term/releases/download/v0.2.10/Weft_0.2.10_amd64.deb) · [AppImage](https://github.com/JoseVale99/weft-term/releases/download/v0.2.10/Weft_0.2.10_amd64.AppImage) |
-| Windows x64 | [Setup EXE](https://github.com/JoseVale99/weft-term/releases/download/v0.2.10/Weft_0.2.10_x64-setup.exe) |
-| macOS | [Apple silicon](https://github.com/JoseVale99/weft-term/releases/download/v0.2.10/Weft_0.2.10_arm64.dmg) · [Intel](https://github.com/JoseVale99/weft-term/releases/download/v0.2.10/Weft_0.2.10_x86_64.dmg) |
+| Linux x86-64 | [RPM](https://github.com/JoseVale99/weft-term/releases/download/v1.0.0/Weft-1.0.0-1.x86_64.rpm) · [DEB](https://github.com/JoseVale99/weft-term/releases/download/v1.0.0/Weft_1.0.0_amd64.deb) · [AppImage](https://github.com/JoseVale99/weft-term/releases/download/v1.0.0/Weft_1.0.0_amd64.AppImage) |
+| Windows x64 | [Setup EXE](https://github.com/JoseVale99/weft-term/releases/download/v1.0.0/Weft_1.0.0_x64-setup.exe) |
+| macOS | [Apple silicon](https://github.com/JoseVale99/weft-term/releases/download/v1.0.0/Weft_1.0.0_arm64.dmg) · [Intel](https://github.com/JoseVale99/weft-term/releases/download/v1.0.0/Weft_1.0.0_x86_64.dmg) |
 
 ### Linux
 
 Install the x86-64 RPM or DEB with your distribution's package manager. Launch Weft from your application menu or run `weft-iced`. To use the standalone AppImage, run the following commands in your downloads folder.
 
 ```bash
-chmod +x Weft_0.2.10_amd64.AppImage
-./Weft_0.2.10_amd64.AppImage
+chmod +x Weft_1.0.0_amd64.AppImage
+./Weft_1.0.0_amd64.AppImage
 ```
 
 ### macOS
@@ -173,6 +173,17 @@ Choose the arm64 disk image for Apple silicon or the x86_64 image for Intel. Ope
 ### Windows
 
 Run the x64 setup executable to install Weft for your account. Open Weft Native from the Start menu. It starts PowerShell by default and loads your profile. The installer is unsigned.
+
+### Updating Weft
+
+Weft checks for a new stable release at startup and every six hours. Open **Settings** to check immediately, download the matching package and confirm installation. Weft verifies the package size and SHA-256 against GitHub. Finish running commands first. Your saved settings and workspaces stay in your profile.
+
+- **Upgrading from 0.2.x** · The revised 0.2.10 installer can upgrade directly to 1.0.0. If Settings has no update control, [install the latest release](https://github.com/JoseVale99/weft-term/releases/latest) once over your current installation.
+- **Windows** · Follow the setup wizard after Weft closes.
+- **macOS** · Launch Weft.app from a writable Applications folder and reopen it after updating.
+- **Linux** · Install curl. DEB and RPM upgrades request authorization with pkexec. AppImage updates replace the writable .AppImage in place. Restart Weft afterwards.
+
+The website and GitHub list up to five stable releases, including the current version. Patch releases increment the last number (1.0.1), feature releases the middle number (1.1.0), and breaking changes the first number (2.0.0). You can skip intermediate versions.
 
 ### Integrity Verification
 

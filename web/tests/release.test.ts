@@ -6,12 +6,25 @@ import { assetUrl, packageCommand, packagesFor, parseRelease, type ReleaseData }
 const release = parseRelease(data);
 
 test('verified release generates exact asset URLs and matching commands', () => {
-  assert.equal(release.tag, 'v0.2.10');
+  assert.match(release.tag, /^v\d+\.\d+\.\d+$/);
   assert.equal(release.packages.length, 6);
   for (const pkg of release.packages) {
-    assert.equal(assetUrl(release.tag, pkg.file), `https://github.com/JoseVale99/weft-term/releases/download/v0.2.10/${pkg.file}`);
+    assert.ok(pkg.file.includes(release.tag.slice(1)));
+    assert.equal(assetUrl(release.tag, pkg.file), `https://github.com/JoseVale99/weft-term/releases/download/${release.tag}/${pkg.file}`);
     assert.ok(packageCommand(pkg).includes(pkg.file));
   }
+});
+
+test('one stable release and four predecessors roll forward in numeric order', async () => {
+  const { buildArchive, previousReleases } = await import('../src/lib/archive.ts');
+  const releases = ['v0.2.9','v1.0.0','v0.2.10','v0.2.7','v0.2.8','v1.0.1','v0.2.6'].map(tag_name => ({
+    tag_name, published_at: '2026-12-20T00:00:00Z', draft: false, prerelease: false, assets: [],
+  }));
+  const archive = buildArchive(releases);
+  assert.equal(archive[0].tag, 'v1.0.1');
+  assert.equal(archive.length, 5);
+  assert.deepEqual(previousReleases(archive, archive[0].tag).map(r => r.tag),
+    ['v1.0.0', 'v0.2.10', 'v0.2.9', 'v0.2.8']);
 });
 
 test('an absent package produces no download entry', () => {

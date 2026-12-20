@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { parseHTML } from 'linkedom';
 import archive from "../src/data/releases.json" with { type: "json" };
 import releaseData from '../src/data/release.json' with { type: 'json' };
 
-const dist = new URL('../dist/', import.meta.url).pathname;
+const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const routes = [
   { file: 'index.html', lang: 'es', path: '/' },
   { file: 'en/index.html', lang: 'en', path: '/en/' },
@@ -48,6 +49,8 @@ for (const route of routes) {
     }
     assert.equal(document.querySelector('[data-terminal-static]')?.hasAttribute('hidden'), false);
     const rows = Array.from(document.querySelectorAll("#versions [data-version]"));
+    assert.ok(rows.length <= 4);
+    assert.ok(rows.every(row => row.querySelector('a[href="#download"]')));
     assert.equal(archive[0].tag, releaseData.tag, "Run npm run sync:releases after updating release.json");
     assert.deepEqual(rows.map(row => row.getAttribute("data-version")), archive.slice(1).map(r => r.tag));
     for (const [i, row] of rows.entries()) {

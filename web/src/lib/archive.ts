@@ -31,8 +31,12 @@ export function archivedPackages(entry: ArchiveEntry) {
   });
 }
 
+export const releaseLimit = 5;
+
 export function previousReleases(archive: ArchiveEntry[], tag: string) {
-  return tag ? archive.filter(entry => entry.tag.localeCompare(tag, 'en', { numeric: true }) < 0) : [];
+  return tag ? archive.filter(entry => entry.tag.localeCompare(tag, 'en', { numeric: true }) < 0)
+    .sort((a, b) => b.tag.localeCompare(a.tag, 'en', { numeric: true }))
+    .slice(0, releaseLimit - 1) : [];
 }
 
 export function buildArchive(releases: PublishedRelease[]): ArchiveEntry[] {
@@ -48,5 +52,6 @@ export function buildArchive(releases: PublishedRelease[]): ArchiveEntry[] {
       if (entry.files.includes('SHA256SUMS')) files.push('SHA256SUMS');
       return { ...entry, files };
     })
-    .sort((a, b) => b.tag.localeCompare(a.tag, 'en', { numeric: true }));
+    .sort((a, b) => b.tag.localeCompare(a.tag, 'en', { numeric: true }))
+    .slice(0, releaseLimit);
 }

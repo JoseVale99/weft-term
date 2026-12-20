@@ -148,8 +148,10 @@
     "notes": "Notas de la versión",
     "allReleases": "Ver versiones en GitHub",
     "archive": "Versiones anteriores",
-    "archiveHelp": "Para una instalación nueva, usa la versión estable de arriba. Las anteriores pueden tener errores ya corregidos.",
-    "archiveMore": "Ver versiones más antiguas ({count})",
+    "archiveHelp": "Aquí encontrarás las cuatro versiones anteriores. Para una instalación nueva, elige la versión estable de arriba.",
+    "manualUpdate": "Esta versión requiere una actualización manual. Instala la última versión sobre la anterior para conservar tus ajustes.",
+    "inAppUpdate": "Abre Ajustes para buscar actualizaciones. Si tu instalación no muestra esa opción, actualiza manualmente una vez.",
+    "latestDownload": "Descargar la última versión",
     "systems": {
       "linux": "Linux",
       "windows": "Windows",
