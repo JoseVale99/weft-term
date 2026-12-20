@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { localeFromPath, localePath, navigation, site, validateSiteConfig, type SiteConfig } from '../src/config/site.ts';
 import { getDictionary, validateDictionaries } from '../src/i18n/index.ts';
@@ -37,7 +38,7 @@ test('components use the central palette instead of local hex colors', async () 
   }
   const roots = [new URL('../src/components/', import.meta.url), new URL('../src/layouts/', import.meta.url)];
   for (const root of roots) {
-    for (const file of await filesIn(root.pathname)) {
+    for (const file of await filesIn(fileURLToPath(root))) {
       const source = await readFile(file, 'utf8');
       assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/, file);
     }
