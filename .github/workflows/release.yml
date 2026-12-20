@@ -25,8 +25,8 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
           test -s "docs/releases/$GITHUB_REF_NAME.md"
           bash scripts/collect-release.sh
-      - name: Back up published v0.2.9 before replacing its installers
-        if: github.ref_name == 'v0.2.9'
+      - name: Back up the previous installers before refreshing a release
+        if: github.ref_name == 'v0.2.9' || github.ref_name == 'v0.2.10'
         id: previous
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.previous.outputs.exists == 'true'
         with:
-          name: previous-v0.2.9-installers
+          name: previous-${{ github.ref_name }}-installers
           path: previous-release/
           if-no-files-found: error
           retention-days: 30
@@ -47,13 +47,13 @@ jobs:
         if: startsWith(github.ref_name, 'v')
         env:
           GH_TOKEN: ${{ github.token }}
-          REPLACE_V029: ${{ steps.previous.outputs.exists }}
+          REPLACE_EXISTING: ${{ steps.previous.outputs.exists }}
         run: |
           # A stale run must not overwrite packages for a tag that has moved.
           tag="refs/tags/$GITHUB_REF_NAME"
           commit=$(git ls-remote origin "$tag" "$tag^{}" | tail -n 1 | cut -f1)
           test "$commit" = "$(git rev-parse HEAD)"
-          if [[ "$REPLACE_V029" == true ]]; then
+          if [[ "$REPLACE_EXISTING" == true ]]; then
             gh release upload "$GITHUB_REF_NAME" dist/Weft* --clobber
             gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS --clobber
             gh release download "$GITHUB_REF_NAME" --dir verified-release

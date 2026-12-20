@@ -31,7 +31,8 @@ Architecture: amd64
 Maintainer: Weft contributors <weft@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: libc6, libgcc-s1, libxkbcommon0, libfontconfig1, libvulkan1 | libgl1
+Depends: libc6, libgcc-s1, libxkbcommon0, libfontconfig1, libvulkan1 | libgl1, curl
+Recommends: pkexec | policykit-1
 Description: Weft native terminal workspace
 CONTROL
 dpkg-deb --root-owner-group --build "$root" "$out/Weft_${version}_amd64.deb"
@@ -43,7 +44,8 @@ Release: 1
 Summary: Native terminal workspace
 License: MIT
 BuildArch: x86_64
-Requires: libxkbcommon, fontconfig
+Requires: libxkbcommon, fontconfig, /usr/bin/curl
+Recommends: polkit
 %description
 Weft native terminal workspace
 %install

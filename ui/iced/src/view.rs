@@ -906,6 +906,23 @@ impl App {
         .min_size(124.);
         let count = self.tab().panes.len();
         let mut footer_items = row![mono(format!("Terminal · {}", p.label), muted)].spacing(12);
+        if let crate::updater::State::Available(_)
+        | crate::updater::State::Ready(_)
+        | crate::updater::State::Installed = &self.updater
+        {
+            let title = match (&self.updater, self.prefs.english) {
+                (crate::updater::State::Installed, true) => "Restart Weft",
+                (crate::updater::State::Installed, false) => "Reinicia Weft",
+                (_, true) => "Update available",
+                _ => "Actualización disponible",
+            };
+            footer_items = footer_items.push(
+                button(label(title, accent, 12))
+                    .padding([0, 4])
+                    .style(style(accent, false))
+                    .on_press(Open(Panel::Settings)),
+            );
+        }
         if self.width > 1050. && self.panel.is_none() && !current.links().is_empty() {
             let key = if std::env::consts::OS == "macos" {
                 "⌘"

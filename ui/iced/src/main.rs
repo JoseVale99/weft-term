@@ -35,6 +35,7 @@ mod shell;
 mod terminal;
 mod transfer;
 mod typography;
+mod updater;
 mod usage;
 mod view;
 mod workspace;
@@ -50,6 +51,8 @@ fn main() -> iced::Result {
 }
 
 fn desktop() -> iced::Result {
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(profile().join("updates/Weft-setup.exe"));
     let geometry = chrome::Geometry::load();
     iced::application(
         move || {
@@ -57,7 +60,12 @@ fn desktop() -> iced::Result {
             app.width = geometry.settings().size.width;
             app.geometry = geometry;
             app.controls = chrome::controls();
-            (app, task)
+            let check = if app.capture || std::env::args().any(|arg| arg == "--three") {
+                Task::none()
+            } else {
+                app.check_updates()
+            };
+            (app, Task::batch([task, check]))
         },
         App::handle,
         App::view,
@@ -82,6 +90,12 @@ fn desktop() -> iced::Result {
         let mut subs = vec![keyboard::listen().filter_map(|event| {
             matches!(event, keyboard::Event::KeyPressed { .. }).then_some(Message::Keyboard(event))
         })];
+        if !app.capture {
+            subs.push(
+                iced::time::every(std::time::Duration::from_secs(21600))
+                    .map(|_| Message::AutoCheck),
+            );
+        }
         if app.panel == Some(Panel::Search) && app.search.pending.is_some() {
             subs.push(iced::time::every(search::DELAY).map(|_| Message::SearchDue));
         }
@@ -207,6 +221,11 @@ enum OptionKey {
 }
 #[derive(Debug, Clone)]
 enum Message {
+    AutoCheck,
+    CheckUpdates,
+    DownloadUpdate,
+    InstallUpdate,
+    UpdateResult(updater::State),
     OpenUrl(url::Url),
     Output(u64, Pane, u64, Vec<u8>),
     Ended(u64, Pane, u64, String),
@@ -398,6 +417,7 @@ struct App {
     generation: u64,
     changes: Vec<String>,
     capture: bool,
+    updater: updater::State,
     blink: bool,
     blinks_left: u8,
     focused: bool,
@@ -493,6 +513,7 @@ impl App {
             generation: 0,
             changes: vec![],
             capture: std::env::args().any(|a| a == "--capture"),
+            updater: updater::State::Idle,
             blink: true,
             blinks_left: 0,
             focused: true,
@@ -911,6 +932,18 @@ impl App {
     }
     fn update(&mut self, msg: Message) -> Task<Message> {
         use Message::*;
+        match msg {
+            AutoCheck if self.updater.can_check() => return self.check_updates(),
+            AutoCheck => return Task::none(),
+            UpdateResult(state) => {
+                self.updater = state;
+                return Task::none();
+            }
+            Window(Win::Exit) if matches!(self.updater, updater::State::Installing) => {
+                return Task::none();
+            }
+            _ => {}
+        }
         if matches!(self.menu, Some(Panel::ClipboardAt(..)))
             && matches!(
                 msg,
@@ -1815,6 +1848,11 @@ impl App {
                 self.confirm_restart = true
             }
             RestartShells => return self.restart_shells(),
+            AutoCheck | UpdateResult(_) => {}
+            CheckUpdates if self.updater.can_check() => return self.check_updates(),
+            CheckUpdates => {}
+            DownloadUpdate => return self.download_update(),
+            InstallUpdate => return self.install_update(),
             SaveSettings => {
                 if let Ok(true) = self.save_appearance()
                     && let Ok(task) = self.refresh_active_shell()

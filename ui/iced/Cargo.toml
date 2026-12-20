@@ -11,6 +11,7 @@ iced = { version = "0.14.0", default-features = false, features = ["canvas", "to
 png = "0.17.16"
 pollster = "1.0.3"
 regex = "1.13.2"
+ring = "0.17.14"
 rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "tokio"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1.0.230", features = ["derive"] }

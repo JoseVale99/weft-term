@@ -944,12 +944,104 @@ impl App {
             tab(tr("Exportar TOML", "Export TOML"), false, p, ExportToml)
         ]
         .spacing(15);
+        use crate::updater::{State, VERSION};
+        let (status, action) = match &self.updater {
+            State::Idle => (
+                tr(
+                    "Búsqueda automática al iniciar",
+                    "Automatic checks at startup",
+                )
+                .into(),
+                None,
+            ),
+            State::Checking => (
+                tr("Buscando actualizaciones…", "Checking for updates…").into(),
+                None,
+            ),
+            State::Current => (tr("Estás al día", "Up to date").into(), None),
+            State::Available(r) => (
+                format!("{} {}", tr("Disponible", "Available"), r.tag_name),
+                Some((tr("Descargar", "Download"), DownloadUpdate)),
+            ),
+            State::Downloading => (
+                tr("Descargando y verificando…", "Downloading and verifying…").into(),
+                None,
+            ),
+            State::Ready(_) if self.update_blocked() => (
+                tr(
+                    "Guarda tus cambios y termina las transferencias para actualizar.",
+                    "Save changes and finish transfers before updating.",
+                )
+                .into(),
+                None,
+            ),
+            State::Ready(pkg) => (
+                format!(
+                    "{} · {}",
+                    pkg.version,
+                    tr(
+                        "Guarda tu trabajo. Windows cerrará Weft. En otros sistemas, reinicia después de instalar.",
+                        "Save your work. Windows will close Weft. On other systems, restart after installation."
+                    )
+                ),
+                Some((tr("Instalar ahora", "Install now"), InstallUpdate)),
+            ),
+            State::Installing => (tr("Instalando…", "Installing…").into(), None),
+            State::Installed => (
+                tr(
+                    "Actualización instalada. Cierra y vuelve a abrir Weft.",
+                    "Update installed. Quit and reopen Weft.",
+                )
+                .into(),
+                None,
+            ),
+            State::Failed => (
+                tr(
+                    "No se pudo actualizar. Comprueba la conexión y los permisos.",
+                    "Update failed. Check your connection and permissions.",
+                )
+                .into(),
+                None,
+            ),
+        };
+        let mut updates = row![
+            label(format!("Weft {VERSION}"), fg, 14),
+            label(status, muted, 12).width(Fill),
+        ]
+        .spacing(16)
+        .align_y(Center);
+        if let Some((caption, msg)) = action.or_else(|| {
+            self.updater.can_check().then_some((
+                tr("Buscar actualizaciones", "Check for updates"),
+                CheckUpdates,
+            ))
+        }) {
+            updates = updates.push(tab(caption, false, p, msg));
+        }
+        if matches!(self.updater, State::Failed) {
+            updates = updates.push(tab(
+                tr("Descarga manual", "Manual download"),
+                false,
+                p,
+                OpenUrl(
+                    url::Url::parse("https://github.com/JoseVale99/weft-term/releases/latest")
+                        .unwrap(),
+                ),
+            ));
+        }
+        let updates = container(updates)
+            .padding([10, 16])
+            .width(Fill)
+            .style(surface(p.panel, edge, 12.));
         let main = scrollable(
             container(
-                container(column![header, language, body, space().height(2), actions].spacing(16))
-                    .width(Fill)
-                    .max_width(1024)
-                    .padding([24, 40]),
+                container(
+                    column![header, updates, language, body, space().height(2), actions]
+                        .spacing(16),
+                )
+                .width(Fill)
+                .max_width(1024)
+                .padding([24, 40]),
             )
             .center_x(Fill),
         )
