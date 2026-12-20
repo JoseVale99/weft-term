@@ -22,3 +22,17 @@ case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
 esac
 
 __weft_refresh_listing
+
+if [[ -n ${WEFT_REDRAW_READY-} && $- == *i* ]]; then
+    __weft_redraw() {
+        [[ -z $READLINE_LINE ]] || return
+        __weft_read_options
+        __weft_refresh_listing
+        __weft_input_prompt
+        __weft_prompt_context
+    }
+    if ! (bind -p; bind -s; bind -X) 2>/dev/null | grep -Fq '"\e[24;5~"'; then
+        bind -x '"\e[24;5~":__weft_redraw' && : > "$WEFT_REDRAW_READY"
+    fi
+    unset WEFT_REDRAW_READY
+fi

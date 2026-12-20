@@ -875,12 +875,25 @@ impl App {
             return Err(());
         }
         self.custom_dirty = false;
-        self.saved = self.prefs.clone();
+        self.apply_saved_preferences();
         self.notice = match config_result {
             Ok(()) => "Ajustes guardados".into(),
             Err(e) => format!("Ajustes guardados (config.toml: {e})"),
         };
         Ok(restart_active)
+    }
+    fn apply_saved_preferences(&mut self) {
+        let refresh = shell_settings::Options::from(&self.saved)
+            != shell_settings::Options::from(&self.prefs);
+        self.saved = self.prefs.clone();
+        self.invalidate();
+        if refresh {
+            for tab in &self.tabs {
+                for (_, screen) in tab.panes.iter() {
+                    screen.refresh_prompt();
+                }
+            }
+        }
     }
     fn refresh_active_shell(&mut self) -> Result<Task<Message>, ()> {
         let Some(tab) = self.tabs.get_mut(self.index) else {

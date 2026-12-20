@@ -586,8 +586,8 @@ impl App {
                         .text_size(14)
                         .padding([9, 12]))
                     .push(label(tr(
-                        "El prompt nativo usa el perfil de tu shell, incluido Oh My Posh si ya lo configuraste. El estilo se aplica en el siguiente prompt.",
-                        "Native uses your shell profile, including Oh My Posh if already configured. The style applies at the next prompt.",
+                        "El prompt nativo usa el perfil de tu shell, incluido Oh My Posh si ya lo configuraste.",
+                        "Native uses your shell profile, including Oh My Posh if already configured.",
                     ), muted, 12));
             }
             2 => {
@@ -644,8 +644,8 @@ impl App {
                     )
                     .push(label(
                         tr(
-                            "Los cambios guardados se aplican en el siguiente prompt de las terminales abiertas, sin reiniciar la sesión.",
-                            "Saved changes apply at the next prompt in open terminals, without restarting the session.",
+                            "Al guardar, se actualizan los prompts compatibles en reposo. Si estás escribiendo o ejecutando un comando, los cambios se aplican en el siguiente prompt.",
+                            "Saving refreshes supported idle prompts. If you’re typing or running a command, changes apply at the next prompt.",
                         ),
                         muted,
                         12,

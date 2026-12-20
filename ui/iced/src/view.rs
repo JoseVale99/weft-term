@@ -906,10 +906,7 @@ impl App {
         .min_size(124.);
         let count = self.tab().panes.len();
         let mut footer_items = row![mono(format!("Terminal · {}", p.label), muted)].spacing(12);
-        if let crate::updater::State::Available(_)
-        | crate::updater::State::Ready(_)
-        | crate::updater::State::Installed = &self.updater
-        {
+        if let crate::updater::State::Ready(_) | crate::updater::State::Installed = &self.updater {
             let title = match (&self.updater, self.prefs.english) {
                 (crate::updater::State::Installed, true) => "Restart Weft",
                 (crate::updater::State::Installed, false) => "Reinicia Weft",
@@ -960,7 +957,31 @@ impl App {
         )
         .padding([4, 9])
         .style(paint(p.base));
-        let content = column![context, line(fg), grid, line(fg), footer].width(Fill);
+        let mut content = column![context, line(fg)].width(Fill);
+        if let crate::updater::State::Available(release) = &self.updater {
+            let title = if self.prefs.english {
+                format!(
+                    "Weft {} is available. Open Settings to update",
+                    release.tag_name
+                )
+            } else {
+                format!(
+                    "Weft {} disponible. Abre Ajustes para actualizar",
+                    release.tag_name
+                )
+            };
+            content = content.push(
+                button(label(title, p.base, 13))
+                    .width(Fill)
+                    .padding([7, 12])
+                    .style(move |_, _| button::Style {
+                        background: Some(accent.into()),
+                        ..Default::default()
+                    })
+                    .on_press(Open(Panel::Settings)),
+            );
+        }
+        let content = content.push(grid).push(line(fg)).push(footer);
         let mut body = row![
             sidebar,
             container(space().width(1).height(Fill)).style(paint(alpha(fg, 0.06))),

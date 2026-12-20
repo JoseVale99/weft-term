@@ -72,3 +72,16 @@ function fish_mode_prompt
         __weft_original_mode_prompt
     end
 end
+
+if set -q WEFT_REDRAW_READY; and status is-interactive
+    function __weft_redraw
+        test -z (commandline | string collect); or return
+        __weft_read_options
+        __weft_refresh_listing
+        commandline -f repaint
+    end
+    if not bind \e\[24\;5\~ >/dev/null 2>&1
+        bind \e\[24\;5\~ __weft_redraw; and printf ready > "$WEFT_REDRAW_READY"
+    end
+    set -e WEFT_REDRAW_READY
+end

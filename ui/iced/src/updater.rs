@@ -513,14 +513,21 @@ mod tests {
         assert_eq!(fs::read(app.join("version")).unwrap(), b"old");
     }
 
-    #[cfg(windows)]
     #[test]
     #[ignore = "downloads a real installer without executing it"]
-    fn download_published_windows_release() {
+    fn verify_published_update() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("latest");
         fetch(API, &path, 1024 * 1024, "20").unwrap();
         let release: Release = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let latest = std::env::var("WEFT_TEST_LATEST").unwrap();
+        assert_eq!(release.tag_name, latest);
+        let state = release.clone().compare(VERSION).unwrap();
+        if latest == format!("v{VERSION}") {
+            assert!(matches!(state, State::Current));
+        } else {
+            assert!(matches!(state, State::Available(_)));
+        }
         assert!(matches!(release.download().unwrap(), State::Ready(_)));
     }
 }

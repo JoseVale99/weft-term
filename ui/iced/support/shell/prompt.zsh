@@ -33,3 +33,19 @@ __weft_refresh_input_prompt() {
 autoload -Uz add-zle-hook-widget
 add-zle-hook-widget line-pre-redraw __weft_refresh_input_prompt
 __weft_refresh_listing
+
+if [[ -n $WEFT_REDRAW_READY && -o interactive ]]; then
+    __weft_redraw() {
+        [[ -z $BUFFER && -z $PREBUFFER ]] || return
+        __weft_read_options
+        __weft_refresh_listing
+        __weft_input_prompt
+        zle -I
+        __weft_prompt_context
+        zle reset-prompt
+    }
+    if [[ $(bindkey '^[[24;5~') == *undefined-key ]]; then
+        zle -N __weft_redraw && bindkey '^[[24;5~' __weft_redraw && : > "$WEFT_REDRAW_READY"
+    fi
+    unset WEFT_REDRAW_READY
+fi
