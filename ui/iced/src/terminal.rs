@@ -675,7 +675,13 @@ mod tests {
                 if ready.is_file()
                     && screen.prompt_ready
                     && if changed {
-                        output.contains("weft-live-settings")
+                        if shell.ends_with("/fish") {
+                            // Fish keeps context outside its input prompt; the
+                            // changed symbol still proves the live redraw.
+                            output.lines().last() == Some(":")
+                        } else {
+                            output.contains("weft-live-settings")
+                        }
                     } else {
                         output.contains('>')
                     }
