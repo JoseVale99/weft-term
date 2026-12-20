@@ -142,4 +142,4 @@ jobs:
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update downloads for $EXPECTED_TAG"
             git push origin HEAD:main
           fi
-          ARCHIVE_OLD=true npm run sync:releases
+          PRUNE_OLD=true npm run sync:releases

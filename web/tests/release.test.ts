@@ -27,6 +27,22 @@ test('one stable release and four predecessors roll forward in numeric order', a
     ['v1.0.0', 'v0.2.10', 'v0.2.9', 'v0.2.8']);
 });
 
+test('cleanup preserves the latest five, GitHub drafts, previews and unrelated releases', async () => {
+  const { buildArchive, expiredReleases } = await import('../src/lib/archive.ts');
+  const stable = ['v1.0.1', 'v1.0.0', 'v0.2.10', 'v0.2.9', 'v0.2.8', 'v0.2.7'].map(tag_name => ({
+    tag_name, draft: false, prerelease: false, published_at: '2026-12-20T00:00:00Z',
+    assets: ['SHA256SUMS', `Weft_${tag_name.slice(1)}_amd64.deb`].map(name => ({ name, state: 'uploaded' })),
+  }));
+  const all = [...stable, { ...stable[0], tag_name: 'v0.1.1', draft: true },
+    { ...stable[0], tag_name: 'v0.1.2', prerelease: true }, { ...stable[0], tag_name: 'native-0.1.0' }];
+  const catalog = buildArchive(all);
+  assert.deepEqual(expiredReleases(all, catalog).map(r => r.tag_name), ['v0.2.7']);
+  assert.deepEqual(expiredReleases(all, catalog.slice(1)), []);
+  assert.deepEqual(expiredReleases(all, [...catalog].reverse()), []);
+  catalog[0].files = [];
+  assert.deepEqual(expiredReleases(all, catalog), []);
+});
+
 test('an absent package produces no download entry', () => {
   const linuxOnly: ReleaseData = { tag: 'v1.0.0', packages: release.packages.filter(({ os }) => os === 'linux') };
   assert.deepEqual(packagesFor(linuxOnly, 'windows'), []);

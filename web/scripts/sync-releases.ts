@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { buildArchive } from '../src/lib/archive.ts';
+import { buildArchive, expiredReleases, type PublishedRelease } from '../src/lib/archive.ts';
 import current from '../src/data/release.json' with { type: 'json' };
 import { site } from '../src/config/site.ts';
 
@@ -8,7 +8,7 @@ const endpoint = 'repos' + new URL(site.repository).pathname + '/releases?per_pa
 const pages = execFileSync('gh', ['api', '--paginate', '--slurp', endpoint], {
   encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
 });
-const releases = JSON.parse(pages).flat();
+const releases: (PublishedRelease & { id: number })[] = JSON.parse(pages).flat();
 const archive = buildArchive(releases);
 const stable = archive[0];
 if (!stable || (process.env.EXPECTED_TAG && stable.tag !== process.env.EXPECTED_TAG)
@@ -28,16 +28,17 @@ writeFileSync(new URL('../src/data/release.json', import.meta.url), JSON.stringi
 writeFileSync(new URL('../src/data/releases.json', import.meta.url), JSON.stringify(archive, null, 2) + '\n');
 console.log(`Saved ${archive.length} stable releases`);
 
-if (process.env.ARCHIVE_OLD === 'true') {
-  if (!process.env.EXPECTED_TAG || process.env.GITHUB_REPOSITORY !== new URL(site.repository).pathname.slice(1)) {
-    throw new Error('Archiving requires the release workflow and an expected tag');
+if (process.env.PRUNE_OLD === 'true') {
+  if (process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_REF !== 'refs/tags/' + stable.tag
+      || process.env.EXPECTED_TAG !== stable.tag || current.tag !== stable.tag
+      || process.env.GITHUB_REPOSITORY !== new URL(site.repository).pathname.slice(1)) {
+    throw new Error('Cleanup requires the published catalog and its release workflow');
   }
-  const keep = new Set(archive.map(entry => entry.tag));
-  for (const r of releases) {
-    if (r.draft || r.prerelease || !/^v\d+\.\d+\.\d+$/.test(r.tag_name) || keep.has(r.tag_name)) continue;
+  for (const r of expiredReleases(releases, archive)) {
     const resource = `repos/${process.env.GITHUB_REPOSITORY}/releases/${r.id}`;
-    const result = execFileSync('gh', ['api', resource, '-X', 'PATCH', '-F', 'draft=true'], {encoding: 'utf8'});
-    if (!JSON.parse(result).draft) throw new Error(`Could not archive ${r.tag_name}`);
-    console.log(`Archived ${r.tag_name} as a draft`);
+    const live = JSON.parse(execFileSync('gh', ['api', resource], {encoding: 'utf8'}));
+    if (live.draft || live.prerelease || live.tag_name !== r.tag_name) throw new Error('Release changed during cleanup');
+    execFileSync('gh', ['api', resource, '-X', 'DELETE']);
+    console.log(`Removed release ${r.tag_name}, retained Git tag`);
   }
 }

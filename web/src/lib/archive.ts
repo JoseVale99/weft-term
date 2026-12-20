@@ -33,6 +33,18 @@ export function archivedPackages(entry: ArchiveEntry) {
 
 export const releaseLimit = 5;
 
+// Only published stable releases outside the verified catalog can expire.
+// Never touch drafts being prepared, previews, or their Git tags.
+export function expiredReleases<T extends PublishedRelease>(releases: T[], catalog: ArchiveEntry[]) {
+  const expected = buildArchive(releases);
+  if (catalog.length !== releaseLimit || catalog.some((entry, i) =>
+    entry.tag !== expected[i]?.tag || !entry.files.includes('SHA256SUMS') || !archivedPackages(entry).length
+  )) return [];
+  const oldest = catalog[releaseLimit - 1].tag;
+  return releases.filter(r => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name)
+    && r.tag_name.localeCompare(oldest, 'en', { numeric: true }) < 0);
+}
+
 export function previousReleases(archive: ArchiveEntry[], tag: string) {
   return tag ? archive.filter(entry => entry.tag.localeCompare(tag, 'en', { numeric: true }) < 0)
     .sort((a, b) => b.tag.localeCompare(a.tag, 'en', { numeric: true }))
