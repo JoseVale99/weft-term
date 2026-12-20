@@ -644,8 +644,8 @@ impl App {
                     )
                     .push(label(
                         tr(
-                            "Al guardar, se actualizan los prompts compatibles en reposo. Si estás escribiendo o ejecutando un comando, los cambios se aplican en el siguiente prompt.",
-                            "Saving refreshes supported idle prompts. If you’re typing or running a command, changes apply at the next prompt.",
+                            "Los cambios guardados se aplican en el siguiente prompt de las terminales abiertas, sin reiniciar la sesión.",
+                            "Saved changes apply at the next prompt in open terminals, without restarting the session.",
                         ),
                         muted,
                         12,

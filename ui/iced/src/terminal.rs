@@ -14,11 +14,6 @@ use std::{
 use weft_term::{Session, Terminal};
 
 type PtyData = Result<Vec<u8>, String>;
-const REDRAW: &[u8] = b"\x1b[24;5~"; // Ctrl+F12
-fn redraw_key(shell: &str) -> &'static [u8] {
-    // Bash 3.2 on macOS only supports two-byte bindings for bind -x.
-    if shell == "bash" { b"\x18\x1d" } else { REDRAW }
-}
 
 // Drain already queued reads only. Never delay an interactive keystroke for a batch.
 fn batches(rx: mpsc::Receiver<PtyData>) -> impl Stream<Item = PtyData> {
@@ -70,7 +65,6 @@ pub struct Screen {
     pub prompt_epoch: u64,
     pub epoch: u64,
     pub started_with: Option<crate::shell_settings::Options>,
-    redraw: Option<tempfile::TempDir>,
     pub offset: usize,
     pub cache: canvas::Cache,
     links: std::cell::OnceCell<Vec<crate::links::Link>>,
@@ -104,7 +98,6 @@ impl Screen {
             prompt_epoch: 0,
             epoch: 0,
             started_with: None,
-            redraw: None,
             offset: 0,
             cache: canvas::Cache::default(),
             links: Default::default(),
@@ -135,21 +128,6 @@ impl Screen {
     }
     pub fn outdated(&self, settings: crate::shell_settings::Options) -> bool {
         self.input.is_some() && self.started_with.is_some_and(|s| s != settings)
-    }
-    pub fn refresh_prompt(&self) {
-        // The shell opts in after registering its own redraw handler. Never
-        // synthesize Enter, interrupt a process, or edit the current line.
-        if self.prompt_ready
-            && !self.term.grid.alt_active()
-            && !self.awaiting_echo.get()
-            && self
-                .redraw
-                .as_ref()
-                .is_some_and(|dir| dir.path().join("ready").is_file())
-            && let Some(tx) = &self.input
-        {
-            let _ = tx.try_send(redraw_key(&self.shell).to_vec());
-        }
     }
     pub fn restart(
         &mut self,
@@ -191,15 +169,6 @@ impl Screen {
         let mut settings = prefs.desktop.clone();
         settings.terminal_context = prefs.context;
         let mut init = hooks.startup(&shell, &settings).map_err(io::Error::other)?;
-        if init.env.iter().any(|(key, _)| *key == "WEFT_SHELL_OPTIONS")
-            && let Ok(dir) = tempfile::tempdir()
-        {
-            init.env.push((
-                "WEFT_REDRAW_READY",
-                dir.path().join("ready").display().to_string(),
-            ));
-            self.redraw = Some(dir);
-        }
         init.env.extend([
             ("TERM", "xterm-256color".into()),
             ("COLORTERM", "truecolor".into()),
@@ -578,7 +547,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saving_updates_idle_panes_without_submitting_input() {
+    fn saving_appearance_never_writes_to_open_panes() {
         use crate::workspace::{Layout, Tab};
         let mut app = crate::App::empty();
         app.tabs = vec![
@@ -590,9 +559,6 @@ mod tests {
             for (_, pane) in tab.panes.iter_mut() {
                 let (tx, rx) = sync_channel(4);
                 pane.input = Some(std::sync::Arc::new(tx));
-                let dir = tempfile::tempdir().unwrap();
-                std::fs::write(dir.path().join("ready"), "").unwrap();
-                pane.redraw = Some(dir);
                 pane.prompt_ready = !readers.is_empty();
                 readers.push(rx);
             }
@@ -600,11 +566,7 @@ mod tests {
         app.prefs = app.saved.clone();
         app.prefs.desktop.prompt_user = !app.saved.desktop.prompt_user;
         app.apply_saved_preferences();
-        assert!(readers[0].try_recv().is_err());
-        for rx in &readers[1..] {
-            assert_eq!(rx.try_recv().unwrap(), REDRAW);
-        }
-        assert!(!REDRAW.contains(&b'\r') && !REDRAW.contains(&b'\n'));
+        assert!(readers.iter().all(|rx| rx.try_recv().is_err()));
         app.prefs.font += 1;
         app.apply_saved_preferences();
         assert!(readers.iter().all(|rx| rx.try_recv().is_err()));
@@ -643,9 +605,6 @@ mod tests {
         }
         init.env.push(("HOME", dir.path().display().to_string()));
         init.env.push(("TERM", "xterm-256color".into()));
-        let ready = dir.path().join("ready");
-        init.env
-            .push(("WEFT_REDRAW_READY", ready.display().to_string()));
         let args: Vec<_> = init.args.iter().map(String::as_str).collect();
         let mut session =
             Session::spawn_stamped_in(&shell, &args, 150, 24, &init.env, Some(&cwd)).unwrap();
@@ -665,19 +624,17 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        screen.redraw = Some(dir);
         let (input, keys) = sync_channel(1);
         screen.input = Some(std::sync::Arc::new(input));
         let wait = |screen: &mut Screen, changed, session: &mut Session| {
             let deadline = Instant::now() + Duration::from_secs(15);
             loop {
                 let output = screen.copy_text();
-                if ready.is_file()
-                    && screen.prompt_ready
+                if screen.prompt_ready
                     && if changed {
                         if shell.ends_with("/fish") {
                             // Fish keeps context outside its input prompt; the
-                            // changed symbol still proves the live redraw.
+                            // updated symbol proves next-prompt refresh.
                             output.lines().last() == Some(":")
                         } else {
                             output.contains("weft-live-settings")
@@ -696,8 +653,7 @@ mod tests {
                         }
                     }
                     Err(_) => panic!(
-                        "{shell} changed={changed} registered={} prompt_ready={} output={output:?}",
-                        ready.is_file(),
+                        "{shell} changed={changed} prompt_ready={} output={output:?}",
                         screen.prompt_ready
                     ),
                 }
@@ -707,8 +663,8 @@ mod tests {
         prefs.desktop.prompt_hide_directory = false;
         prefs.desktop.prompt_symbol = weft_config::PromptSymbol::Colon;
         crate::shell_settings::publish(&path, &prefs).unwrap();
-        screen.refresh_prompt();
-        session.write(&keys.try_recv().unwrap()).unwrap();
+        // Simulate the user pressing Enter; saving itself sends no input.
+        session.write(b"\r").unwrap();
         wait(&mut screen, true, &mut session);
     }
     #[test]

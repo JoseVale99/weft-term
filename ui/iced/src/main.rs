@@ -883,17 +883,10 @@ impl App {
         Ok(restart_active)
     }
     fn apply_saved_preferences(&mut self) {
-        let refresh = shell_settings::Options::from(&self.saved)
-            != shell_settings::Options::from(&self.prefs);
+        // The render settings change immediately. Shells read their saved
+        // options at their next prompt; never write to a pane on save.
         self.saved = self.prefs.clone();
         self.invalidate();
-        if refresh {
-            for tab in &self.tabs {
-                for (_, screen) in tab.panes.iter() {
-                    screen.refresh_prompt();
-                }
-            }
-        }
     }
     fn refresh_active_shell(&mut self) -> Result<Task<Message>, ()> {
         let Some(tab) = self.tabs.get_mut(self.index) else {

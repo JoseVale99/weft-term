@@ -253,21 +253,3 @@ function global:prompt {
     WeftSetPromptLines 1
     return "$($line.TrimEnd())$reset`n$symbol"
 }
-
-# ConPTY translates the redraw sequence to Ctrl+F12. Leave a user's existing
-# binding alone. Only advertise the handler after PSReadLine accepts it.
-if ($env:WEFT_REDRAW_READY) {
-    try {
-        $binding = Get-PSReadLineKeyHandler -Chord 'Ctrl+F12' -ErrorAction Stop
-        if (-not $binding) {
-            Set-PSReadLineKeyHandler -Chord 'Ctrl+F12' -ScriptBlock {
-                $line = $null
-                $point = 0
-                [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$point)
-                if (-not $line) { [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt() }
-            } -ErrorAction Stop
-            [IO.File]::WriteAllText($env:WEFT_REDRAW_READY, 'ready')
-        }
-    } catch {}
-    Remove-Item Env:WEFT_REDRAW_READY -ErrorAction SilentlyContinue
-}

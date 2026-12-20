@@ -193,7 +193,7 @@ Download `SHA256SUMS` from the same release as your archive. Compare the matchin
 
 ## Terminal Integration
 
-Save **Settings > Appearance** to refresh open tabs and panes. The revised 1.0.0 installer refreshes idle integrated prompts without submitting input. If you are typing, running a command, or using a shell without a redraw handler, the next supported prompt picks up the saved options. Listing icons change on the next listing. Changing the startup shell restarts the focused pane only. Startup folders and session restoration apply on the next launch.
+Save **Settings > Appearance** to update open tabs and panes. Visual settings apply immediately. Integrated shells pick up prompt changes at the next prompt without restarting the session. Listing icons change on the next listing. Changing the startup shell restarts the focused pane only. Startup folders and session restoration apply on the next launch.
 
 Weft extends traditional terminal sessions with structured command blocks, customizable prompts, and workspace-aware navigation.
 
