@@ -35,7 +35,7 @@ jobs:
           cargo fmt --check
           rustfmt --edition 2024 --check support/agent.rs support/browse.rs support/shell.rs
           cargo clippy --release --locked --all-targets -- -D warnings
-          cargo test --release --locked
+          timeout 120 cargo test --release --locked
           for shell in /bin/bash /usr/bin/zsh /usr/bin/fish; do
             WEFT_TEST_SHELL="$shell" cargo test --release --locked live_prompt_in_a_real_shell -- --ignored --nocapture
           done

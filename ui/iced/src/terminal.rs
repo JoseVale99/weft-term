@@ -634,6 +634,10 @@ mod tests {
         crate::shell_settings::publish(&path, &prefs).unwrap();
         let hooks = crate::shell::ShellIntegration::new(dir.path().join("config.toml"));
         let mut init = hooks.startup(&shell, &prefs.desktop).unwrap();
+        if shell.ends_with("/zsh") {
+            // Isolate the PTY from interactive system-wide completion setup.
+            init.args.insert(0, "-d".into());
+        }
         if cfg!(windows) {
             init.args.insert(0, "-NoProfile".to_owned());
         }
@@ -664,7 +668,7 @@ mod tests {
         screen.redraw = Some(dir);
         let (input, keys) = sync_channel(1);
         screen.input = Some(std::sync::Arc::new(input));
-        let wait = |screen: &mut Screen, changed| {
+        let wait = |screen: &mut Screen, changed, session: &mut Session| {
             let deadline = Instant::now() + Duration::from_secs(15);
             loop {
                 let output = screen.copy_text();
@@ -679,7 +683,12 @@ mod tests {
                     break;
                 }
                 match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                    Ok(bytes) => screen.feed(&bytes),
+                    Ok(bytes) => {
+                        screen.feed(&bytes);
+                        for reply in keys.try_iter() {
+                            session.write(&reply).unwrap();
+                        }
+                    }
                     Err(_) => panic!(
                         "{shell} changed={changed} registered={} prompt_ready={} output={output:?}",
                         ready.is_file(),
@@ -688,13 +697,13 @@ mod tests {
                 }
             }
         };
-        wait(&mut screen, false);
+        wait(&mut screen, false, &mut session);
         prefs.desktop.prompt_hide_directory = false;
         prefs.desktop.prompt_symbol = weft_config::PromptSymbol::Colon;
         crate::shell_settings::publish(&path, &prefs).unwrap();
         screen.refresh_prompt();
         session.write(&keys.try_recv().unwrap()).unwrap();
-        wait(&mut screen, true);
+        wait(&mut screen, true, &mut session);
     }
     #[test]
     fn live_output_preserves_only_the_selected_view_until_cleared() {
@@ -835,6 +844,9 @@ mod tests {
             init.env.retain(|(key, _)| *key != "WEFT_USER_ZDOTDIR_SET");
             init.env.push(("WEFT_USER_ZDOTDIR_SET", "0".into()));
             let mut args: Vec<_> = init.args.iter().map(String::as_str).collect();
+            if shell.ends_with("/zsh") {
+                args.insert(0, "-d");
+            }
             args.extend(["-c", "ls; ll; ls .; ls -lh .; ls | cat"]);
             let session =
                 Session::spawn_stamped_in(shell, &args, 100, 24, &init.env, Some(dir.path()))
