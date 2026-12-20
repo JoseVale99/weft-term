@@ -176,9 +176,9 @@ Run the x64 setup executable to install Weft for your account. Open Weft Native 
 
 ### Updating Weft
 
-Weft checks for a new stable release at startup and every six hours. Open **Settings** to check immediately, download the matching package and confirm installation. Weft verifies the package size and SHA-256 against GitHub. Finish running commands first. Your saved settings and workspaces stay in your profile.
+Weft checks for a new stable release at startup and every six hours. Click the banner above the terminal or open **Settings** to check immediately, download the matching package and confirm installation. Weft verifies SHA-256 against GitHub and checks the size when available. Finish running commands first. Your saved settings and workspaces stay in your profile.
 
-- **Upgrading from 0.2.x** · The revised 0.2.10 installer can upgrade directly to 1.0.0. If Settings has no update control, [install the latest release](https://github.com/JoseVale99/weft-term/releases/latest) once over your current installation.
+- **Upgrading from 0.2.x** · The refreshed installers from 0.2.7 through 0.2.10 update directly to the latest stable release. If Settings has no update control, [install the latest release](https://github.com/JoseVale99/weft-term/releases/latest) once over your current installation.
 - **Windows** · Follow the setup wizard after Weft closes.
 - **macOS** · Launch Weft.app from a writable Applications folder and reopen it after updating.
 - **Linux** · Install curl. DEB and RPM upgrades request authorization with pkexec. AppImage updates replace the writable .AppImage in place. Restart Weft afterwards.
@@ -192,6 +192,8 @@ Download `SHA256SUMS` from the same release as your archive. Compare the matchin
 ---
 
 ## Terminal Integration
+
+Save **Settings > Appearance** to refresh open tabs and panes. The revised 1.0.0 installer refreshes idle integrated prompts without submitting input. If you are typing, running a command, or using a shell without a redraw handler, the next supported prompt picks up the saved options. Listing icons change on the next listing. Changing the startup shell restarts the focused pane only. Startup folders and session restoration apply on the next launch.
 
 Weft extends traditional terminal sessions with structured command blocks, customizable prompts, and workspace-aware navigation.
 

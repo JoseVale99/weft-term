@@ -149,8 +149,7 @@
     "allReleases": "View releases on GitHub",
     "archive": "Previous versions",
     "archiveHelp": "These are the four previous releases. For a new installation, choose the stable version above.",
-    "manualUpdate": "This version needs a manual update. Install the latest release over your current installation to keep your settings.",
-    "inAppUpdate": "Open Settings to check for updates. If that option is missing, update manually once.",
+    "inAppUpdate": "This installer includes the updater. Click the banner above the terminal or open Settings. If your older copy lacks this option, install the latest release once.",
     "latestDownload": "Download the latest version",
     "systems": {
       "linux": "Linux",
