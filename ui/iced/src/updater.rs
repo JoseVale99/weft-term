@@ -45,7 +45,7 @@ pub struct Release {
 #[derive(Debug, Clone, Deserialize)]
 struct Asset {
     name: String,
-    size: u64,
+    size: Option<u64>,
     digest: Option<String>,
 }
 
@@ -127,11 +127,62 @@ fn fetch(url: &str, dest: &Path, limit: u64, timeout: &str) -> io::Result<()> {
 }
 
 fn check() -> io::Result<State> {
+    latest_release()?.compare(VERSION)
+}
+
+fn latest_release() -> io::Result<Release> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("release.json");
-    fetch(API, &file, 1024 * 1024, "20")?;
-    let release: Release = serde_json::from_slice(&fs::read(file)?)?;
-    release.compare(VERSION)
+    if fetch(API, &file, 1024 * 1024, "20").is_ok() {
+        return Ok(serde_json::from_slice(&fs::read(file)?)?);
+    }
+    // The public API may be rate-limited on shared networks. The release's
+    // own manifest is independent of the API and still pins each digest.
+    let sums = dir.path().join("SHA256SUMS");
+    fetch(
+        "https://github.com/JoseVale99/weft-term/releases/latest/download/SHA256SUMS",
+        &sums,
+        16384,
+        "20",
+    )?;
+    from_checksums(&fs::read_to_string(sums)?)
+}
+
+fn from_checksums(text: &str) -> io::Result<Release> {
+    let mut assets = Vec::new();
+    let mut release = None;
+    for line in text.lines() {
+        let (hash, name) = line.split_once("  ").ok_or_else(invalid)?;
+        if hash.len() != 64
+            || !hash.bytes().all(|c| c.is_ascii_hexdigit())
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || assets.iter().any(|a: &Asset| a.name == name)
+        {
+            return Err(invalid());
+        }
+        let v = name
+            .strip_prefix("Weft_")
+            .and_then(|s| s.split_once('_'))
+            .or_else(|| name.strip_prefix("Weft-").and_then(|s| s.split_once('-')))
+            .map(|(v, _)| v)
+            .ok_or_else(invalid)?;
+        if version(v).is_none() || release.replace(v).is_some_and(|prev| prev != v) {
+            return Err(invalid());
+        }
+        assets.push(Asset {
+            name: name.to_owned(),
+            size: None,
+            digest: Some(format!("sha256:{hash}")),
+        });
+    }
+    Ok(Release {
+        tag_name: format!("v{}", release.ok_or_else(invalid)?),
+        draft: false,
+        prerelease: false,
+        assets,
+    })
 }
 
 impl Release {
@@ -155,7 +206,7 @@ impl Release {
             .into_iter()
             .find(|a| a.name == name)
             .ok_or_else(invalid)?;
-        if asset.size == 0 || asset.size > LIMIT || asset.digest.is_none() {
+        if asset.size.is_some_and(|size| size == 0 || size > LIMIT) || asset.digest.is_none() {
             return Err(invalid());
         }
         let dir = tempfile::tempdir()?;
@@ -163,7 +214,7 @@ impl Release {
         fetch(
             &format!("{DOWNLOAD}/{}/{name}", self.tag_name),
             &path,
-            asset.size,
+            asset.size.unwrap_or(LIMIT),
             "300",
         )?;
         verify(&path, &asset)?;
@@ -177,7 +228,8 @@ impl Release {
 
 fn verify(path: &Path, asset: &Asset) -> io::Result<()> {
     let mut file = fs::File::open(path)?;
-    if file.metadata()?.len() != asset.size {
+    let size = file.metadata()?.len();
+    if size == 0 || size > LIMIT || asset.size.is_some_and(|expected| expected != size) {
         return Err(invalid());
     }
     let mut hash = Context::new(&SHA256);
@@ -474,7 +526,7 @@ mod tests {
         let path = dir.path().join("update");
         let asset = Asset {
             name: "update".into(),
-            size: 3,
+            size: Some(3),
             digest: Some(
                 "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
             ),
@@ -514,12 +566,24 @@ mod tests {
     }
 
     #[test]
+    fn fallback_rejects_mixed_versions_and_ambiguous_files() {
+        let hash = "a".repeat(64);
+        let deb = format!("{hash}  Weft_1.0.0_amd64.deb\n");
+        let rpm = format!("{hash}  Weft-1.0.0-1.x86_64.rpm\n");
+        assert_eq!(
+            from_checksums(&format!("{deb}{rpm}")).unwrap().tag_name,
+            "v1.0.0"
+        );
+        assert!(from_checksums(&format!("{deb}{deb}")).is_err());
+        assert!(from_checksums(&format!("{deb}{}", rpm.replace("1.0.0", "1.1.0"))).is_err());
+        assert!(from_checksums("bad  Weft_1.0.0_x64-setup.exe").is_err());
+        assert!(from_checksums(&format!("{hash}  Weft_1.0.0_../file")).is_err());
+    }
+
+    #[test]
     #[ignore = "downloads a real installer without executing it"]
     fn verify_published_update() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("latest");
-        fetch(API, &path, 1024 * 1024, "20").unwrap();
-        let release: Release = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let release = latest_release().unwrap();
         let latest = std::env::var("WEFT_TEST_LATEST").unwrap();
         assert_eq!(release.tag_name, latest);
         let state = release.clone().compare(VERSION).unwrap();

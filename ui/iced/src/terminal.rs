@@ -15,6 +15,10 @@ use weft_term::{Session, Terminal};
 
 type PtyData = Result<Vec<u8>, String>;
 const REDRAW: &[u8] = b"\x1b[24;5~"; // Ctrl+F12
+fn redraw_key(shell: &str) -> &'static [u8] {
+    // Bash 3.2 on macOS only supports two-byte bindings for bind -x.
+    if shell == "bash" { b"\x18\x1d" } else { REDRAW }
+}
 
 // Drain already queued reads only. Never delay an interactive keystroke for a batch.
 fn batches(rx: mpsc::Receiver<PtyData>) -> impl Stream<Item = PtyData> {
@@ -144,7 +148,7 @@ impl Screen {
                 .is_some_and(|dir| dir.path().join("ready").is_file())
             && let Some(tx) = &self.input
         {
-            let _ = tx.try_send(REDRAW.to_vec());
+            let _ = tx.try_send(redraw_key(&self.shell).to_vec());
         }
     }
     pub fn restart(
@@ -657,7 +661,10 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let mut wait = |changed| {
+        screen.redraw = Some(dir);
+        let (input, keys) = sync_channel(1);
+        screen.input = Some(std::sync::Arc::new(input));
+        let wait = |screen: &mut Screen, changed| {
             let deadline = Instant::now() + Duration::from_secs(15);
             loop {
                 let output = screen.copy_text();
@@ -681,12 +688,13 @@ mod tests {
                 }
             }
         };
-        wait(false);
+        wait(&mut screen, false);
         prefs.desktop.prompt_hide_directory = false;
         prefs.desktop.prompt_symbol = weft_config::PromptSymbol::Colon;
         crate::shell_settings::publish(&path, &prefs).unwrap();
-        session.write(REDRAW).unwrap();
-        wait(true);
+        screen.refresh_prompt();
+        session.write(&keys.try_recv().unwrap()).unwrap();
+        wait(&mut screen, true);
     }
     #[test]
     fn live_output_preserves_only_the_selected_view_until_cleared() {

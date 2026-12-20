@@ -31,8 +31,8 @@ if [[ -n ${WEFT_REDRAW_READY-} && $- == *i* ]]; then
         __weft_input_prompt
         __weft_prompt_context
     }
-    if ! (bind -p; bind -s; bind -X) 2>/dev/null | grep -Fq '"\e[24;5~"'; then
-        bind -x '"\e[24;5~":__weft_redraw' && : > "$WEFT_REDRAW_READY"
+    if ! (bind -p; bind -s; bind -X) 2>/dev/null | grep -Fq '"\C-x\C-]"'; then
+        bind -x '"\C-x\C-]":__weft_redraw' && : > "$WEFT_REDRAW_READY"
     fi
     unset WEFT_REDRAW_READY
 fi
