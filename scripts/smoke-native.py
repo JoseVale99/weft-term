@@ -1,4 +1,5 @@
 """Start the real desktop in a fresh profile and check the rendered frame."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,25 @@ if os.name == "nt":
         if subsystem != 2:
             raise RuntimeError(f"Expected Windows GUI subsystem (2), got {subsystem}")
 
-with tempfile.TemporaryDirectory() as folder:
+@contextmanager
+def temporary_profile():
+    profile = tempfile.TemporaryDirectory()
+    try:
+        yield profile.name
+    finally:
+        # On Windows the console host can briefly hold the working directory
+        # after the GUI process exits. Never suppress a persistent lock.
+        for attempt in range(51):
+            try:
+                profile.cleanup()
+                break
+            except PermissionError:
+                if os.name != "nt" or attempt == 50:
+                    raise
+                time.sleep(0.1)
+
+
+with temporary_profile() as folder:
     root = Path(folder)
     config = root / "config.toml"
     shell = "cmd.exe" if os.name == "nt" else "/bin/sh"
