@@ -105,6 +105,9 @@ impl App {
                         self.opacity_changed = None;
                         // Appearance-only TOML import/export does not replace the shell.
                         prefs.shell.clone_from(&self.prefs.shell);
+                        prefs
+                            .startup_directory
+                            .clone_from(&self.prefs.startup_directory);
                         prefs.restore_session = self.prefs.restore_session;
                         prefs.sidebar = self.prefs.sidebar;
                         // Font metrics are derived locally and never part of TOML.
@@ -174,13 +177,19 @@ mod tests {
         app.panel = Some(crate::Panel::Settings);
         let saved = app.saved.clone();
         let mut changed = saved.clone();
+        app.prefs.startup_directory = dir.path().display().to_string();
+        let before_preview = app.prefs.clone();
         changed.opacity = 0.57;
         changed.font = if saved.font == 17 { 19 } else { 17 };
         std::fs::write(&path, workspace::export(&changed).unwrap()).unwrap();
         let _ = app.update(ImportToml);
         let _ = app.update(TransferDrop(path.clone()));
-        assert_eq!(app.prefs, saved);
+        assert_eq!(app.prefs, before_preview);
         let _ = app.update(TransferAccept);
+        assert_eq!(
+            app.prefs.startup_directory,
+            dir.path().display().to_string()
+        );
         assert!(app.transfer.is_none());
         assert_eq!(app.prefs.opacity, 0.57);
         assert_eq!(app.prefs.font, changed.font);

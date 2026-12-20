@@ -27,6 +27,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
+          sudo apt-get install -y zsh fish
           sudo apt-get install -y rpm cpio squashfs-tools fonts-firacode libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb1 libxi6 libxrandr2 libxcursor1 libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers xvfb xauth
       - name: Validate and build native Linux desktop
         working-directory: ui/iced
@@ -34,7 +35,10 @@ jobs:
           cargo fmt --check
           rustfmt --edition 2024 --check support/agent.rs support/browse.rs support/shell.rs
           cargo clippy --release --locked --all-targets -- -D warnings
-          cargo test --release --locked
+          timeout 120 cargo test --release --locked
+          for shell in /bin/bash /usr/bin/zsh /usr/bin/fish; do
+            WEFT_TEST_SHELL="$shell" cargo test --release --locked live_prompt_in_a_real_shell -- --ignored --nocapture
+          done
           cargo build --release --locked
       - name: Check launcher graphics overrides
         run: bash scripts/test-native-launcher.sh

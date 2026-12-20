@@ -875,12 +875,18 @@ impl App {
             return Err(());
         }
         self.custom_dirty = false;
-        self.saved = self.prefs.clone();
+        self.apply_saved_preferences();
         self.notice = match config_result {
             Ok(()) => "Ajustes guardados".into(),
             Err(e) => format!("Ajustes guardados (config.toml: {e})"),
         };
         Ok(restart_active)
+    }
+    fn apply_saved_preferences(&mut self) {
+        // The render settings change immediately. Shells read their saved
+        // options at their next prompt; never write to a pane on save.
+        self.saved = self.prefs.clone();
+        self.invalidate();
     }
     fn refresh_active_shell(&mut self) -> Result<Task<Message>, ()> {
         let Some(tab) = self.tabs.get_mut(self.index) else {

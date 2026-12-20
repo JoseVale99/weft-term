@@ -545,6 +545,128 @@ fn highlight_matches_copy_for_either_half_of_a_wide_character() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_appearance_never_writes_to_open_panes() {
+        use crate::workspace::{Layout, Tab};
+        let mut app = crate::App::empty();
+        app.tabs = vec![
+            Tab::new(1, &Layout::initial(false)),
+            Tab::new(2, &Layout::initial(true)),
+        ];
+        let mut readers = vec![];
+        for tab in &mut app.tabs {
+            for (_, pane) in tab.panes.iter_mut() {
+                let (tx, rx) = sync_channel(4);
+                pane.input = Some(std::sync::Arc::new(tx));
+                pane.prompt_ready = !readers.is_empty();
+                readers.push(rx);
+            }
+        }
+        app.prefs = app.saved.clone();
+        app.prefs.desktop.prompt_user = !app.saved.desktop.prompt_user;
+        app.apply_saved_preferences();
+        assert!(readers.iter().all(|rx| rx.try_recv().is_err()));
+        app.prefs.font += 1;
+        app.apply_saved_preferences();
+        assert!(readers.iter().all(|rx| rx.try_recv().is_err()));
+    }
+
+    #[test]
+    #[ignore = "requires an interactive shell and a PTY"]
+    fn live_prompt_in_a_real_shell() {
+        use std::time::{Duration, Instant};
+        let shell = std::env::var("WEFT_TEST_SHELL").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("weft-live-settings");
+        std::fs::create_dir(&cwd).unwrap();
+        let path = dir.path().join("shell-options");
+        let mut prefs = crate::workspace::Preferences {
+            context: true,
+            ..Default::default()
+        };
+        prefs.desktop.terminal_context = true;
+        prefs.desktop.prompt_hide_directory = true;
+        prefs.desktop.prompt_user = false;
+        prefs.desktop.prompt_host = false;
+        prefs.desktop.prompt_time = false;
+        prefs.desktop.prompt_node = false;
+        prefs.desktop.prompt_hide_git = true;
+        prefs.desktop.prompt_symbol = weft_config::PromptSymbol::Chevron;
+        crate::shell_settings::publish(&path, &prefs).unwrap();
+        let hooks = crate::shell::ShellIntegration::new(dir.path().join("config.toml"));
+        let mut init = hooks.startup(&shell, &prefs.desktop).unwrap();
+        if shell.ends_with("/zsh") {
+            // Isolate the PTY from interactive system-wide completion setup.
+            init.args.insert(0, "-d".into());
+        }
+        if cfg!(windows) {
+            init.args.insert(0, "-NoProfile".to_owned());
+        }
+        init.env.push(("HOME", dir.path().display().to_string()));
+        init.env.push(("TERM", "xterm-256color".into()));
+        let args: Vec<_> = init.args.iter().map(String::as_str).collect();
+        let mut session =
+            Session::spawn_stamped_in(&shell, &args, 150, 24, &init.env, Some(&cwd)).unwrap();
+        let mut reader = session.try_clone_master().unwrap();
+        let (tx, rx) = sync_channel(256);
+        thread::spawn(move || {
+            let mut buf = [0; 8192];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut screen = Screen::with_size(150, 24);
+        screen.shell = std::path::Path::new(&shell)
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let (input, keys) = sync_channel(1);
+        screen.input = Some(std::sync::Arc::new(input));
+        let wait = |screen: &mut Screen, changed, session: &mut Session| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                let output = screen.copy_text();
+                if screen.prompt_ready
+                    && if changed {
+                        if shell.ends_with("/fish") {
+                            // Fish keeps context outside its input prompt; the
+                            // updated symbol proves next-prompt refresh.
+                            output.lines().last() == Some(":")
+                        } else {
+                            output.contains("weft-live-settings")
+                        }
+                    } else {
+                        output.contains('>')
+                    }
+                {
+                    break;
+                }
+                match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(bytes) => {
+                        screen.feed(&bytes);
+                        for reply in keys.try_iter() {
+                            session.write(&reply).unwrap();
+                        }
+                    }
+                    Err(_) => panic!(
+                        "{shell} changed={changed} prompt_ready={} output={output:?}",
+                        screen.prompt_ready
+                    ),
+                }
+            }
+        };
+        wait(&mut screen, false, &mut session);
+        prefs.desktop.prompt_hide_directory = false;
+        prefs.desktop.prompt_symbol = weft_config::PromptSymbol::Colon;
+        crate::shell_settings::publish(&path, &prefs).unwrap();
+        // Simulate the user pressing Enter; saving itself sends no input.
+        session.write(b"\r").unwrap();
+        wait(&mut screen, true, &mut session);
+    }
     #[test]
     fn live_output_preserves_only_the_selected_view_until_cleared() {
         let mut s = Screen::new();
@@ -684,6 +806,9 @@ mod tests {
             init.env.retain(|(key, _)| *key != "WEFT_USER_ZDOTDIR_SET");
             init.env.push(("WEFT_USER_ZDOTDIR_SET", "0".into()));
             let mut args: Vec<_> = init.args.iter().map(String::as_str).collect();
+            if shell.ends_with("/zsh") {
+                args.insert(0, "-d");
+            }
             args.extend(["-c", "ls; ll; ls .; ls -lh .; ls | cat"]);
             let session =
                 Session::spawn_stamped_in(shell, &args, 100, 24, &init.env, Some(dir.path()))
