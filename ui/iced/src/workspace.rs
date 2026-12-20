@@ -10,6 +10,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub fn home_directory() -> String {
+    std::env::home_dir()
+        .filter(|path| path.is_absolute() && path.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
 pub fn root() -> PathBuf {
     if let Some(path) = std::env::var_os("WEFT_DATA_DIR") {
         return path.into();
@@ -62,6 +71,7 @@ pub struct Preferences {
     pub font: u16,
     pub sidebar: bool,
     pub restore_session: bool,
+    pub startup_directory: String,
     pub cursor: u8,
     pub context: bool,
     #[serde(skip)]
@@ -80,6 +90,7 @@ impl Default for Preferences {
             advance: 9.,
             sidebar: false,
             restore_session: false,
+            startup_directory: String::new(),
             cursor: 0,
             context: false,
             shell: None,
@@ -87,6 +98,18 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    pub fn startup_path(&self) -> Option<String> {
+        let value = self.startup_directory.trim();
+        if value.is_empty() || value == "~" {
+            return Some(home_directory());
+        }
+        let path = match value.strip_prefix("~/") {
+            Some(relative) => PathBuf::from(home_directory()).join(relative),
+            None => PathBuf::from(value),
+        };
+        (path.is_absolute() && path.is_dir()).then(|| path.to_string_lossy().into_owned())
+    }
+
     pub fn load() -> Self {
         let mut p: Self = fs::read(profile().join("settings.json"))
             .ok()
@@ -362,10 +385,9 @@ impl Layout {
         }
     }
     pub fn initial(single: bool) -> Self {
-        let path = std::env::current_dir()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        Self::initial_in(single, home_directory())
+    }
+    pub fn initial_in(single: bool, path: String) -> Self {
         let leaf = Self::leaf(path.clone());
         if single {
             return leaf;

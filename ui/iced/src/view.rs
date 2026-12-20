@@ -131,10 +131,13 @@ fn prompt_offset(
     }
 }
 
-fn session_numbers(names: &[String]) -> Vec<Option<usize>> {
+fn session_numbers(names: &[String], ids: &[u64]) -> Vec<Option<usize>> {
     let mut counts = std::collections::HashMap::new();
     let mut numbers = vec![None; names.len()];
-    for (i, name) in names.iter().enumerate() {
+    let mut order: Vec<_> = (0..names.len()).collect();
+    order.sort_unstable_by_key(|&i| ids[i]);
+    for i in order {
+        let name = &names[i];
         let (first, count) = counts.entry(name).or_insert((i, 0));
         *count += 1;
         if *count > 1 {
@@ -258,7 +261,8 @@ impl App {
         let mut items = column![].spacing(3);
         let mut strip = row![].spacing(4).align_y(Center).height(42);
         let names: Vec<_> = self.tabs.iter().map(|t| t.name()).collect();
-        let numbers = session_numbers(&names);
+        let ids: Vec<_> = self.tabs.iter().map(|tab| tab.id).collect();
+        let numbers = session_numbers(&names, &ids);
         // Horizontal tabs also appear in the expanded sessions list.
         for vertical in
             std::iter::once(vertical).chain((!vertical && self.prefs.sidebar).then_some(true))
@@ -370,6 +374,7 @@ impl App {
                     )
                 }))
                 .on_enter(HoverTab(i))
+                .on_release(DropOnTab(i))
                 .on_exit(LeaveTab(i));
                 if vertical {
                     items = items.push(entry)
@@ -1314,11 +1319,11 @@ fn prompt_menu_anchors_follow_visible_controls() {
 }
 
 #[test]
-fn session_badges_follow_display_order_and_only_number_duplicates() {
+fn session_badges_follow_creation_order_and_only_number_duplicates() {
     let names = ["API", "Tests", "API", "API", "api"].map(String::from);
     assert_eq!(
-        session_numbers(&names),
-        [Some(1), None, Some(2), Some(3), None]
+        session_numbers(&names, &[4, 2, 1, 3, 5]),
+        [Some(3), None, Some(1), Some(2), None]
     );
 }
 

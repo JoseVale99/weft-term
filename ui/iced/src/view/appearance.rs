@@ -564,8 +564,18 @@ impl App {
                         .padding([9, 12])
                         .size(14))
                     .push(label(tr(
-                        "Si cambias de shell y guardas, se abre una pestaña nueva. Tus sesiones actuales siguen abiertas.",
-                        "Changing the shell and saving opens a new tab. Your existing sessions stay open.",
+                        "Al guardar el cambio de shell se reinicia solo el panel activo. Termina los procesos en curso antes de guardar.",
+                        "Saving a shell change restarts only the active pane. Finish any running commands before saving.",
+                    ), muted, 12))
+                    .push(label(tr("Carpeta de inicio", "Starting directory"), fg, 14))
+                    .push(text_input(&crate::workspace::home_directory(), &self.prefs.startup_directory)
+                        .on_input(StartupDirectory)
+                        .style(field(p))
+                        .padding([9, 12])
+                        .size(14))
+                    .push(label(tr(
+                        "Usa una ruta completa o ~/ para el inicio y las pestañas nuevas. Si lo dejas vacío, Weft inicia en tu carpeta personal y las pestañas nuevas heredan la carpeta actual.",
+                        "Use a full path or ~/ for startup and new tabs. Leave blank to start in your home folder and let new tabs inherit the current folder.",
                     ), muted, 12))
                     .push(label(tr("Estilo del prompt", "Prompt style"), fg, 14))
                     .push(pick_list(modes, Some(modes[usize::from(self.prefs.context)]), move |mode| {

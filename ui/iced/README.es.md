@@ -1,4 +1,4 @@
-# Weft nativo 0.2.9
+# Weft nativo 0.2.10
 
 Aplicación en Rust, Iced y WGPU con el motor de terminal de Weft.
 Es el único escritorio de esta rama. Se puede ejecutar junto a la versión 0.1.5

@@ -108,10 +108,7 @@ impl Screen {
         let path = std::path::Path::new(&self.directory);
         if !path.is_absolute() || !path.is_dir() {
             self.directory_fallback = !self.directory.is_empty();
-            self.directory = std::env::current_dir()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            self.directory = crate::workspace::home_directory();
         }
     }
     pub fn start(
@@ -140,6 +137,7 @@ impl Screen {
     ) -> io::Result<Task<Message>> {
         let mut next = Screen::new();
         next.directory = self.directory.clone();
+        next.resolve_directory();
         next.epoch = self.epoch + 1;
         next.prompt_epoch = self.prompt_epoch + 1;
         next.term

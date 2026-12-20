@@ -239,6 +239,7 @@ enum Message {
     HoverTab(usize),
     LeaveTab(usize),
     DropTab,
+    DropOnTab(usize),
     CloseTab(usize),
     Reopen,
     SaveLayout,
@@ -259,6 +260,7 @@ enum Message {
     Palette(String),
     Context(bool),
     StartupShell(Option<String>),
+    StartupDirectory(String),
     Bind(usize, String),
     OptionChanged(OptionKey, bool),
     Marker(&'static str),
@@ -400,8 +402,13 @@ struct App {
     blinks_left: u8,
     focused: bool,
 }
-fn startup_layout(mut args: impl Iterator<Item = impl AsRef<str>>) -> Layout {
-    Layout::initial(!args.any(|arg| arg.as_ref() == "--three"))
+fn startup_layout(mut args: impl Iterator<Item = impl AsRef<str>>, prefs: &Preferences) -> Layout {
+    Layout::initial_in(
+        !args.any(|arg| arg.as_ref() == "--three"),
+        prefs
+            .startup_path()
+            .unwrap_or_else(workspace::home_directory),
+    )
 }
 impl App {
     fn new() -> (Self, Task<Message>) {
@@ -418,7 +425,7 @@ impl App {
         };
         let task = match session {
             Some(ws) => app.restore(ws, None),
-            None => app.add(&startup_layout(std::env::args())),
+            None => app.add(&startup_layout(std::env::args(), &app.saved)),
         };
         if std::env::args().any(|v| v == "--settings") {
             let _ = app.update(Message::Open(Panel::Settings));
@@ -792,6 +799,17 @@ impl App {
         }
     }
     fn save_appearance(&mut self) -> Result<bool, ()> {
+        if self.prefs.startup_directory != self.saved.startup_directory
+            && self.prefs.startup_path().is_none()
+        {
+            self.notice = if self.prefs.english {
+                "Enter an existing folder with an absolute path or leave it blank."
+            } else {
+                "Escribe la ruta absoluta de una carpeta existente o deja el campo vacío."
+            }
+            .into();
+            return Err(());
+        }
         self.opacity_changed = None;
         if self
             .prefs
@@ -814,7 +832,7 @@ impl App {
             return Err(());
         }
         let current_shell = workspace::configured_shell(&workspace::config(), &self.saved);
-        let open_new_shell = shell_changed
+        let restart_active = shell_changed
             && shell::should_open_after_save(current_shell.as_deref(), self.prefs.shell.as_deref());
         if self.custom_dirty
             && let Err(e) = workspace::save_custom(&profile().join("custom.json"), &self.themes)
@@ -841,22 +859,42 @@ impl App {
             Ok(()) => "Ajustes guardados".into(),
             Err(e) => format!("Ajustes guardados (config.toml: {e})"),
         };
-        Ok(open_new_shell)
+        Ok(restart_active)
+    }
+    fn refresh_active_shell(&mut self) -> Result<Task<Message>, ()> {
+        let Some(tab) = self.tabs.get_mut(self.index) else {
+            return Ok(Task::none());
+        };
+        let pane = tab.active;
+        let screen = tab.panes.get_mut(pane).expect("active pane");
+        screen.restart(tab.id, pane, &self.saved).map_err(|error| {
+            self.notice = if self.saved.english {
+                format!("Settings saved. Could not restart the shell: {error}")
+            } else {
+                format!("Ajustes guardados. No se pudo reiniciar la shell: {error}")
+            };
+        })
     }
     fn save_appearance_then(
         &mut self,
         next: Box<Message>,
         persist: impl FnOnce(&mut Self) -> Result<bool, ()>,
     ) -> Task<Message> {
-        if persist(self).is_err() {
-            self.pending_leave = Some(next);
-            return Task::none();
-        }
+        let refresh = match persist(self) {
+            Err(()) => {
+                self.pending_leave = Some(next);
+                return Task::none();
+            }
+            Ok(true) if !matches!(*next, Message::Close(_) | Message::CloseTab(_)) => {
+                match self.refresh_active_shell() {
+                    Ok(task) => task,
+                    Err(()) => return Task::none(),
+                }
+            }
+            _ => Task::none(),
+        };
         self.notice.clear();
-        // A modal save is "save and continue". The queued New/Reopen/Split
-        // already creates a terminal, and a queued Close/Switch must still
-        // target the original context rather than an auto-opened tab.
-        self.update(*next)
+        Task::batch([refresh, self.update(*next)])
     }
     fn appearance_dirty(&self) -> bool {
         self.prefs != self.saved || self.custom_dirty
@@ -1213,7 +1251,10 @@ impl App {
             }
             LeaveTab(i) if self.drop_tab == Some(i) => self.drop_tab = None,
             HoverTab(_) | LeaveTab(_) => {}
-            DropTab => {
+            DropTab | DropOnTab(_) => {
+                if let DropOnTab(i) = msg {
+                    self.drop_tab = Some(i);
+                }
                 if let (Some(id), Some(i)) = (self.drag_tab.take(), self.drop_tab.take())
                     && self.tab().id == id
                     && self
@@ -1227,7 +1268,17 @@ impl App {
                 }
             }
             Switch(i) => return self.choose(i),
-            New => return self.add(&Layout::leaf(self.tab().current().directory.clone())),
+            New => {
+                let path =
+                    if self.tabs.is_empty() || !self.saved.startup_directory.trim().is_empty() {
+                        self.saved
+                            .startup_path()
+                            .unwrap_or_else(workspace::home_directory)
+                    } else {
+                        self.tab().current().directory.clone()
+                    };
+                return self.add(&Layout::leaf(path));
+            }
             Reopen => {
                 if let Some((title, layout, pinned, group)) = self.closed.pop() {
                     let task = self.add(&layout);
@@ -1699,6 +1750,10 @@ impl App {
                     .unwrap_or_default()
             }
             Context(on) => self.prefs.context = on,
+            StartupDirectory(value) => {
+                self.prefs.startup_directory = value;
+                self.notice.clear();
+            }
             StartupShell(value) => {
                 self.prefs.shell = value;
                 self.notice.clear();
@@ -1761,13 +1816,11 @@ impl App {
             }
             RestartShells => return self.restart_shells(),
             SaveSettings => {
-                if let Ok(true) = self.save_appearance() {
-                    let directory = self
-                        .tabs
-                        .get(self.index)
-                        .map(|tab| tab.current().directory.clone())
-                        .unwrap_or_default();
-                    return self.add(&Layout::leaf(directory));
+                if let Ok(true) = self.save_appearance()
+                    && let Ok(task) = self.refresh_active_shell()
+                {
+                    self.panel = None;
+                    return task;
                 }
             }
             SaveLayout => {
@@ -2093,10 +2146,71 @@ mod desktop_regressions {
     }
 }
 #[test]
-fn desktop_opens_one_shell_unless_the_three_pane_demo_is_requested() {
-    assert_eq!(startup_layout(["weft-iced"].into_iter()).count(), 1);
+fn refreshing_the_shell_reuses_only_the_focused_pane() {
+    let mut app = App::empty();
+    app.tabs.push(Tab::new(1, &Layout::initial(true)));
+    app.tabs.push(Tab::new(2, &Layout::initial(false)));
+    app.index = 1;
+    let pane = app.tab().active;
+    let directory = app.tab().current().directory.clone();
+    let _task = app.refresh_active_shell().expect("restart active shell");
+    assert_eq!(app.tabs.len(), 2);
+    assert_eq!(app.tabs[0].current().epoch, 0);
+    assert_eq!(app.tab().id, 2);
+    assert_eq!(app.tab().active, pane);
+    assert_eq!(app.tab().current().directory, directory);
+    for (&id, screen) in app.tab().panes.iter() {
+        assert_eq!(screen.epoch, u64::from(id == pane));
+    }
+}
+
+#[test]
+fn startup_and_missing_folders_use_home_but_valid_folders_survive() {
+    let home = std::env::home_dir().unwrap();
+    for single in [true, false] {
+        let tab = Tab::new(1, &Layout::initial(single));
+        for (_, screen) in tab.panes.iter() {
+            assert_eq!(std::path::Path::new(&screen.directory), home);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut screen = terminal::Screen::new();
+    screen.directory = dir.path().to_string_lossy().into_owned();
+    screen.resolve_directory();
+    assert_eq!(std::path::Path::new(&screen.directory), dir.path());
+    dir.close().unwrap();
+    screen.resolve_directory();
+    assert!(screen.directory_fallback);
+    assert_eq!(std::path::Path::new(&screen.directory), home);
+}
+
+#[test]
+fn startup_folder_is_saved_and_falls_back_when_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut prefs = Preferences::default();
+    assert_eq!(prefs.startup_path(), Some(workspace::home_directory()));
+    prefs.startup_directory = "relative".into();
+    assert!(prefs.startup_path().is_none());
+    prefs.startup_directory = dir.path().to_string_lossy().into_owned();
+    let saved: Preferences = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+    let layout = || startup_layout(["weft-iced"].into_iter(), &saved);
     assert_eq!(
-        startup_layout(["weft-iced", "--three"].into_iter()).count(),
+        Tab::new(1, &layout()).current().directory,
+        prefs.startup_directory
+    );
+    dir.close().unwrap();
+    assert_eq!(
+        Tab::new(1, &layout()).current().directory,
+        workspace::home_directory()
+    );
+}
+
+#[test]
+fn desktop_opens_one_shell_unless_the_three_pane_demo_is_requested() {
+    let prefs = Preferences::default();
+    assert_eq!(startup_layout(["weft-iced"].into_iter(), &prefs).count(), 1);
+    assert_eq!(
+        startup_layout(["weft-iced", "--three"].into_iter(), &prefs).count(),
         3
     );
 }
@@ -2374,9 +2488,7 @@ fn saving_on_the_way_to_new_tab_only_opens_the_requested_tab() {
     let next = app.pending_leave.take().unwrap();
     let _ = app.save_appearance_then(next, |app| {
         app.saved = app.prefs.clone();
-        // In a real save a changed interpreter would request one automatically
-        // opened tab when Save is pressed directly.
-        Ok(true)
+        Ok(false)
     });
     assert_eq!(app.tabs.len(), 2);
     assert_eq!(app.tabs[0].id, 1);
@@ -2435,6 +2547,11 @@ fn moving_tabs_by_pointer_preserves_identity_and_pinned_groups() {
     let _ = app.update(DropTab);
     assert_eq!(app.index, 1);
     assert_eq!(app.tabs[1].id, 2);
+    let _ = app.update(PressTab(1));
+    let _ = app.update(DropOnTab(2));
+    let _ = app.update(DropTab);
+    assert_eq!(app.tabs[2].id, 2);
+    assert_eq!(app.index, 2);
 }
 
 #[test]
