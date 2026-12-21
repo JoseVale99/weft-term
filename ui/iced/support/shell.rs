@@ -528,6 +528,52 @@ refresh
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn weft_zsh_prompt_suspends_and_restores_powerlevel10k() {
+        if find_executable("zsh").is_none() {
+            return;
+        }
+        let output = std::process::Command::new("zsh")
+            .args([
+                "-f",
+                "-c",
+                concat!(
+                    r#"PROMPT='native> '
+autoload -Uz add-zsh-hook
+__p9k_enabled=1
+function prompt_powerlevel9k_teardown() { __p9k_enabled=0; }
+function prompt_powerlevel9k_setup() { __p9k_enabled=1; PROMPT='fallback> '; }
+function _p9k_precmd_first() { :; }
+function _p9k_precmd() { PROMPT='native> '; }
+function __weft_read_options() { :; }
+function __weft_refresh_listing() { :; }
+WEFT_TERMINAL_CONTEXT=1 WEFT_PROMPT_SYMBOL=':'
+"#,
+                    include_str!("shell/prompt.zsh"),
+                    r#"
+[[ $__p9k_enabled = 0 ]] || exit 1
+__weft_input_prompt >/dev/null
+[[ $PROMPT = ': ' ]] || exit 2
+WEFT_TERMINAL_CONTEXT=0
+__weft_input_prompt >/dev/null
+[[ $__p9k_enabled = 1 && $PROMPT = 'native> ' ]] || exit 3
+WEFT_TERMINAL_CONTEXT=1
+__weft_input_prompt >/dev/null
+[[ $__p9k_enabled = 0 && $PROMPT = ': ' ]] || exit 4
+"#,
+                ),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "exit: {}; stderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     #[test]
     fn executable_lookup_checks_each_path_entry_and_strips_quotes() {
         let directory = tempfile::tempdir().expect("temporary directory");
