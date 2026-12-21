@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ui/iced/Cargo.toml | head -1)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $(uname -m) == x86_64 ]]
+# Keep the published filename for old updaters, but make DNF recognize
+# the rebuilt 1.0.1 RPM as newer than the original 1.0.1-1 package.
+rpm_release=1
+if [[ $version == 1.0.1 ]]; then
+    rpm_release=2
+fi
 out=$PWD/ui/iced/target
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -40,7 +46,7 @@ mv "$root/DEBIAN" "$stage/control"
 cat >"$stage/weft.spec" <<SPEC
 Name: weft-iced
 Version: $version
-Release: 1
+Release: $rpm_release
 Summary: Native terminal workspace
 License: MIT
 BuildArch: x86_64

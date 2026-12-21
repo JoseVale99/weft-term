@@ -25,12 +25,39 @@ pub enum State {
     Ready(Arc<Package>),
     Installing,
     Installed,
+    #[cfg(target_os = "linux")]
+    RpmFallback(url::Url, RpmFailure),
     Failed,
 }
 
 impl State {
     pub fn can_check(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if matches!(self, Self::RpmFallback(..)) {
+            return true;
+        }
         matches!(self, Self::Idle | Self::Current | Self::Failed)
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RpmFailure {
+    Download,
+    Verification,
+    Cancelled,
+    Authorization,
+    Installation,
+}
+
+#[cfg(target_os = "linux")]
+impl RpmFailure {
+    fn authorization_status(code: Option<i32>) -> Self {
+        match code {
+            Some(126) => Self::Cancelled,
+            Some(127) => Self::Authorization,
+            _ => Self::Installation,
+        }
     }
 }
 
@@ -40,6 +67,9 @@ pub struct Release {
     draft: bool,
     prerelease: bool,
     assets: Vec<Asset>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    pub rpm_url: Option<url::Url>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -54,6 +84,18 @@ pub struct Package {
     dir: tempfile::TempDir,
     asset: Asset,
     pub version: String,
+}
+
+#[cfg(target_os = "linux")]
+impl Package {
+    pub fn rpm_url(&self) -> Option<url::Url> {
+        let v = self.version.strip_prefix('v')?;
+        version(v)?;
+        if self.asset.name != format!("Weft-{v}-1.x86_64.rpm") {
+            return None;
+        }
+        url::Url::parse(&format!("{DOWNLOAD}/{}/{}", self.version, self.asset.name)).ok()
+    }
 }
 
 fn version(value: &str) -> Option<[u32; 3]> {
@@ -182,6 +224,8 @@ fn from_checksums(text: &str) -> io::Result<Release> {
         draft: false,
         prerelease: false,
         assets,
+        #[cfg(target_os = "linux")]
+        rpm_url: None,
     })
 }
 
@@ -193,10 +237,34 @@ impl Release {
             .and_then(version)
             .ok_or_else(invalid)?;
         if !self.draft && !self.prerelease && next > version(installed).ok_or_else(invalid)? {
-            Ok(State::Available(self))
+            #[cfg(target_os = "linux")]
+            let release = {
+                let mut release = self;
+                if let Ok(name) = filename(&release.tag_name[1..]) {
+                    release.rpm_url = release.rpm_url_for(&name);
+                }
+                release
+            };
+            #[cfg(not(target_os = "linux"))]
+            let release = self;
+            Ok(State::Available(release))
         } else {
             Ok(State::Current)
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn rpm_url_for(&self, name: &str) -> Option<url::Url> {
+        let v = self.tag_name.strip_prefix('v')?;
+        version(v)?;
+        if self.draft
+            || self.prerelease
+            || name != format!("Weft-{v}-1.x86_64.rpm")
+            || !self.assets.iter().any(|asset| asset.name == name)
+        {
+            return None;
+        }
+        url::Url::parse(&format!("{DOWNLOAD}/{}/{name}", self.tag_name)).ok()
     }
 
     fn download(self) -> io::Result<State> {
@@ -276,7 +344,17 @@ impl App {
             return Task::none();
         };
         self.updater = State::Downloading;
-        work(move || release.download())
+        work(move || {
+            #[cfg(target_os = "linux")]
+            let rpm_url = release.rpm_url.clone();
+            let result = release.download();
+            #[cfg(target_os = "linux")]
+            if let (Err(e), Some(url)) = (&result, rpm_url) {
+                eprintln!("Weft RPM download: {e}");
+                return Ok(State::RpmFallback(url, RpmFailure::Download));
+            }
+            result
+        })
     }
     pub fn update_blocked(&self) -> bool {
         self.appearance_dirty()
@@ -303,6 +381,10 @@ impl App {
         }
         #[cfg(not(windows))]
         work(move || {
+            #[cfg(target_os = "linux")]
+            if let Some(url) = package.rpm_url() {
+                return Ok(rpm_install_result(url, install_rpm(&package)));
+            }
             install(&package)?;
             Ok(State::Installed)
         })
@@ -370,6 +452,37 @@ fn filename(v: &str) -> io::Result<String> {
 }
 
 #[cfg(target_os = "linux")]
+fn rpm_install_result(url: url::Url, result: Result<(), RpmFailure>) -> State {
+    match result {
+        Ok(()) => State::Installed,
+        Err(reason) => State::RpmFallback(url, reason),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn install_rpm(package: &Package) -> Result<(), RpmFailure> {
+    let path = package.dir.path().join(&package.asset.name);
+    verify(&path, &package.asset).map_err(|e| {
+        eprintln!("Weft RPM verification: {e}");
+        RpmFailure::Verification
+    })?;
+    let status = command("pkexec")
+        .args(["--disable-internal-agent", "/usr/bin/rpm", "-U"])
+        .arg(path)
+        .status()
+        .map_err(|e| {
+            eprintln!("Weft RPM authorization: {e}");
+            RpmFailure::Authorization
+        })?;
+    if status.success() {
+        Ok(())
+    } else {
+        eprintln!("Weft RPM installation: {status}");
+        Err(RpmFailure::authorization_status(status.code()))
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn install(package: &Package) -> io::Result<()> {
     let path = package.dir.path().join(&package.asset.name);
     verify(&path, &package.asset)?;
@@ -384,12 +497,15 @@ fn install(package: &Package) -> io::Result<()> {
         }
         return replace_image(&path, &target, &package.asset);
     }
-    let args = if package.asset.name.ends_with(".deb") {
-        ["/usr/bin/dpkg", "-i"]
-    } else {
-        ["/usr/bin/rpm", "-U"]
-    };
-    if !command("pkexec").args(args).arg(path).status()?.success() {
+    if !package.asset.name.ends_with(".deb") {
+        return Err(invalid());
+    }
+    if !command("pkexec")
+        .args(["/usr/bin/dpkg", "-i"])
+        .arg(path)
+        .status()?
+        .success()
+    {
         return Err(invalid());
     }
     Ok(())
@@ -480,6 +596,8 @@ mod tests {
             draft: false,
             prerelease: false,
             assets: vec![],
+            #[cfg(target_os = "linux")]
+            rpm_url: None,
         }
     }
 
@@ -578,6 +696,65 @@ mod tests {
         assert!(from_checksums(&format!("{deb}{}", rpm.replace("1.0.0", "1.1.0"))).is_err());
         assert!(from_checksums("bad  Weft_1.0.0_x64-setup.exe").is_err());
         assert!(from_checksums(&format!("{hash}  Weft_1.0.0_../file")).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn manual_rpm_link_matches_the_exact_stable_release_asset() {
+        let rpm = "Weft-1.0.1-1.x86_64.rpm";
+        let mut latest = release("v1.0.1");
+        assert!(latest.rpm_url_for(rpm).is_none());
+        latest.assets.push(Asset {
+            name: rpm.into(),
+            size: None,
+            digest: None,
+        });
+        assert_eq!(
+            latest.rpm_url_for(rpm).unwrap().as_str(),
+            format!("{DOWNLOAD}/v1.0.1/{rpm}")
+        );
+        assert!(latest.rpm_url_for("Weft_1.0.1_amd64.deb").is_none());
+        latest.prerelease = true;
+        assert!(latest.rpm_url_for(rpm).is_none());
+        latest.prerelease = false;
+        latest.tag_name = "v1.0.1/other".into();
+        assert!(latest.rpm_url_for(rpm).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rpm_failure_explains_cancelled_and_unavailable_authorization() {
+        assert_eq!(
+            RpmFailure::authorization_status(Some(126)),
+            RpmFailure::Cancelled
+        );
+        assert_eq!(
+            RpmFailure::authorization_status(Some(127)),
+            RpmFailure::Authorization
+        );
+        assert_eq!(
+            RpmFailure::authorization_status(Some(1)),
+            RpmFailure::Installation
+        );
+        assert_eq!(
+            RpmFailure::authorization_status(None),
+            RpmFailure::Installation
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rpm_authorization_failure_keeps_manual_download_available() {
+        let url = url::Url::parse(&format!("{DOWNLOAD}/v1.0.1/Weft-1.0.1-1.x86_64.rpm")).unwrap();
+        for code in [126, 127, 1] {
+            let cause = RpmFailure::authorization_status(Some(code));
+            let state = rpm_install_result(url.clone(), Err(cause));
+            assert!(state.can_check());
+            assert!(
+                matches!(state, State::RpmFallback(link, reason) if link == url && reason == cause)
+            );
+        }
+        assert!(matches!(rpm_install_result(url, Ok(())), State::Installed));
     }
 
     #[test]

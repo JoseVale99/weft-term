@@ -959,6 +959,11 @@ impl App {
                 None,
             ),
             State::Current => (tr("Estás al día", "Up to date").into(), None),
+            #[cfg(target_os = "linux")]
+            State::Available(r) if r.rpm_url.is_some() => (
+                format!("{} {}", tr("Disponible", "Available"), r.tag_name),
+                Some((tr("Descargar en Weft", "Download in Weft"), DownloadUpdate)),
+            ),
             State::Available(r) => (
                 format!("{} {}", tr("Disponible", "Available"), r.tag_name),
                 Some((tr("Descargar", "Download"), DownloadUpdate)),
@@ -995,6 +1000,42 @@ impl App {
                 .into(),
                 None,
             ),
+            #[cfg(target_os = "linux")]
+            State::RpmFallback(_, reason) => {
+                use crate::updater::RpmFailure;
+                let message = match reason {
+                    RpmFailure::Download => tr(
+                        "Weft no pudo descargar o verificar la actualización.",
+                        "Weft could not download or verify the update.",
+                    ),
+                    RpmFailure::Verification => tr(
+                        "No se pudo verificar el RPM descargado.",
+                        "The downloaded RPM could not be verified.",
+                    ),
+                    RpmFailure::Cancelled => tr(
+                        "Se canceló la autorización del sistema.",
+                        "System authorization was cancelled.",
+                    ),
+                    RpmFailure::Authorization => tr(
+                        "No se pudo obtener autorización del sistema.",
+                        "System authorization was unavailable.",
+                    ),
+                    RpmFailure::Installation => tr(
+                        "El gestor de paquetes no pudo instalar el RPM.",
+                        "The package manager could not install the RPM.",
+                    ),
+                };
+                (
+                    format!(
+                        "{message} {}",
+                        tr(
+                            "Puedes descargar el RPM oficial e instalarlo desde tu gestor de paquetes.",
+                            "You can download the official RPM and install it with your package manager."
+                        )
+                    ),
+                    None,
+                )
+            }
             State::Failed => (
                 tr(
                     "No se pudo actualizar. Comprueba la conexión y los permisos.",
@@ -1017,6 +1058,20 @@ impl App {
             ))
         }) {
             updates = updates.push(tab(caption, false, p, msg));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(url) = match &self.updater {
+            State::Available(release) => release.rpm_url.clone(),
+            State::Ready(package) => package.rpm_url(),
+            State::RpmFallback(url, _) => Some(url.clone()),
+            _ => None,
+        } {
+            updates = updates.push(tab(
+                tr("Descargar RPM", "Download RPM"),
+                false,
+                p,
+                OpenUrl(url),
+            ));
         }
         if matches!(self.updater, State::Failed) {
             updates = updates.push(tab(
