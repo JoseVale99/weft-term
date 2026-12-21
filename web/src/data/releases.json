@@ -1,5 +1,18 @@
 [
   {
+    "tag": "v1.0.1",
+    "date": "2026-12-21",
+    "files": [
+      "Weft-1.0.1-1.x86_64.rpm",
+      "Weft_1.0.1_amd64.deb",
+      "Weft_1.0.1_amd64.AppImage",
+      "Weft_1.0.1_x64-setup.exe",
+      "Weft_1.0.1_arm64.dmg",
+      "Weft_1.0.1_x86_64.dmg",
+      "SHA256SUMS"
+    ]
+  },
+  {
     "tag": "v1.0.0",
     "date": "2026-12-20",
     "files": [
@@ -48,19 +61,6 @@
       "Weft_0.2.8_x64-setup.exe",
       "Weft_0.2.8_arm64.dmg",
       "Weft_0.2.8_x86_64.dmg",
-      "SHA256SUMS"
-    ]
-  },
-  {
-    "tag": "v0.2.7",
-    "date": "2026-12-18",
-    "files": [
-      "Weft-0.2.7-1.x86_64.rpm",
-      "Weft_0.2.7_amd64.deb",
-      "Weft_0.2.7_amd64.AppImage",
-      "Weft_0.2.7_x64-setup.exe",
-      "Weft_0.2.7_arm64.dmg",
-      "Weft_0.2.7_x86_64.dmg",
       "SHA256SUMS"
     ]
   }
