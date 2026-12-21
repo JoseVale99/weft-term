@@ -1,4 +1,23 @@
+# Powerlevel10k owns asynchronous ZLE redraws, so assigning PROMPT alone
+# cannot reliably take over. Suspend only this theme while Weft owns the
+# Linux prompt, and bring it back when the native prompt is selected.
+__weft_sync_linux_zsh_theme() {
+    [[ $OSTYPE == linux* ]] || return 0
+    if [[ ${WEFT_TERMINAL_CONTEXT-} = 1 ]]; then
+        if [[ -z ${__weft_p10k_suspended-} && ${__p9k_enabled-} = 1 ]] &&
+            (( $+functions[prompt_powerlevel9k_teardown] && $+functions[prompt_powerlevel9k_setup] )); then
+            prompt_powerlevel9k_teardown
+            __weft_p10k_suspended=1
+        fi
+    elif [[ -n ${__weft_p10k_suspended-} ]]; then
+        unset __weft_p10k_suspended
+        prompt_powerlevel9k_setup
+    fi
+    return 0
+}
+
 __weft_input_prompt() {
+    __weft_sync_linux_zsh_theme
     if [[ ${WEFT_TERMINAL_CONTEXT-} = 1 ]]; then
         if [[ -z ${__weft_last_prompt+x} || $PROMPT != "$__weft_last_prompt" ]]; then
             __weft_original_prompt=$PROMPT
@@ -19,6 +38,10 @@ __weft_input_prompt() {
     fi
 }
 
+if [[ $OSTYPE == linux* ]]; then
+    __weft_read_options
+    __weft_sync_linux_zsh_theme
+fi
 add-zsh-hook precmd __weft_input_prompt
 
 # Powerlevel10k can redraw asynchronously. Re-assert Weft's input symbol
