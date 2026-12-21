@@ -540,6 +540,7 @@ refresh
                 "-c",
                 concat!(
                     r#"PROMPT='native> '
+autoload -Uz add-zsh-hook
 __p9k_enabled=1
 function prompt_powerlevel9k_teardown() { __p9k_enabled=0; }
 function prompt_powerlevel9k_setup() { __p9k_enabled=1; PROMPT='native> '; }
