@@ -12,6 +12,12 @@ __weft_sync_linux_zsh_theme() {
     elif [[ -n ${__weft_p10k_suspended-} ]]; then
         unset __weft_p10k_suspended
         prompt_powerlevel9k_setup
+        # The precmd hook list for this prompt was already snapshotted.
+        # Initialize the restored theme now instead of showing Zsh defaults
+        # until the following command. Older themes can use their next hook.
+        if (( $+functions[_p9k_precmd_first] && $+functions[_p9k_precmd] )); then
+            { _p9k_precmd_first; _p9k_precmd; } >/dev/null
+        fi
     fi
     return 0
 }
@@ -44,8 +50,7 @@ if [[ $OSTYPE == linux* ]]; then
 fi
 add-zsh-hook precmd __weft_input_prompt
 
-# Powerlevel10k can redraw asynchronously. Re-assert Weft's input symbol
-# without tearing down the user's theme, so it can be restored later.
+# Keep Weft's input symbol when another redraw changes it.
 __weft_refresh_input_prompt() {
     if [[ ${WEFT_TERMINAL_CONTEXT-} = 1 ]] &&
        [[ $PROMPT != "$WEFT_PROMPT_SYMBOL " || -n $RPROMPT ]]; then

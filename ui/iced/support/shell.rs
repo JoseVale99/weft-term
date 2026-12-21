@@ -543,7 +543,9 @@ refresh
 autoload -Uz add-zsh-hook
 __p9k_enabled=1
 function prompt_powerlevel9k_teardown() { __p9k_enabled=0; }
-function prompt_powerlevel9k_setup() { __p9k_enabled=1; PROMPT='native> '; }
+function prompt_powerlevel9k_setup() { __p9k_enabled=1; PROMPT='fallback> '; }
+function _p9k_precmd_first() { :; }
+function _p9k_precmd() { PROMPT='native> '; }
 function __weft_read_options() { :; }
 function __weft_refresh_listing() { :; }
 WEFT_TERMINAL_CONTEXT=1 WEFT_PROMPT_SYMBOL=':'
