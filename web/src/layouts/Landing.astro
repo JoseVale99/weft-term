@@ -9,6 +9,7 @@ import Features from '../components/Features.astro';
 import Screenshots from '../components/Screenshots.astro';
 import NativeEdge from '../components/NativeEdge.astro';
 import Benchmark from '../components/Benchmark.astro';
+import Contributors from '../components/Contributors.astro';
 import Download from '../components/Download.astro';
 import ReleaseArchive from '../components/ReleaseArchive.astro';
 import archive from '../data/releases.json';
@@ -37,6 +38,7 @@ const previous = previousReleases(archive, parseRelease(releaseData).tag);
     {isVisible('benchmark') && <Benchmark {locale} {messages} />}
     {isVisible('download') && <Download {locale} {messages} />}
     {isVisible('versions') && previous.length > 0 && <ReleaseArchive {locale} {previous} labels={messages.download} />}
+    {isVisible('contributors') && <Contributors {locale} {messages} />}
     {isVisible('faq') && <Faq {locale} {messages} />}
   </main>
   <ImagePreview labels={messages.preview} />
@@ -46,6 +48,7 @@ const previous = previousReleases(archive, parseRelease(releaseData).tag);
 <script>
   import { setupFastfetch } from "../scripts/fastfetch.ts";
   import { setupPreview } from '../scripts/preview.ts';
+  import { setupContributors } from '../scripts/contributors.ts';
   import { setupWorkspaceDemo } from '../scripts/workspace.ts';
   import { setupSections } from '../scripts/sections.ts';
   import { showStars } from '../scripts/stars.ts';
@@ -58,6 +61,7 @@ const previous = previousReleases(archive, parseRelease(releaseData).tag);
     if (repository) void showStars(repository);
     setupTheme(document);
     setupWorkspaceDemo(document);
+    void setupContributors(document);
     setupPreview(document);
     restoreView(document, view);
     if (view) document.body.dataset.translated = "true";

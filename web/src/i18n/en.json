@@ -23,7 +23,8 @@
     "stars": "GitHub stars: {count}",
     "lightMode": "Light mode",
     "languageLabel": "Cambiar a español",
-    "benchmark": "Performance"
+    "benchmark": "Performance",
+    "contributors": "Contributors"
   },
   "hero": {
     "eyebrow": "Open source · Rust",
@@ -284,5 +285,15 @@
     "pane": "Test pane",
     "run": "Show git diff --stat",
     "note": "Interactive demonstration with illustrative data. The controls switch tabs and panes; no real commands are executed."
+  },
+  "contributors": {
+    "kicker": "Open source",
+    "title": "The people behind Weft",
+    "description": "Thank you to the contributors who help improve the terminal experience.",
+    "creator": "Creator and maintainer",
+    "contributor": "Contributor",
+    "github": "View contributions on GitHub",
+    "more": "See all {count} contributors",
+    "less": "Show fewer"
   }
 }

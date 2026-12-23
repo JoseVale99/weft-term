@@ -23,7 +23,8 @@
     "stars": "GitHub, estrellas: {count}",
     "lightMode": "Modo claro",
     "languageLabel": "Switch to English",
-    "benchmark": "Rendimiento"
+    "benchmark": "Rendimiento",
+    "contributors": "Colaboradores"
   },
   "hero": {
     "eyebrow": "Código abierto · Rust",
@@ -284,5 +285,15 @@
     "pane": "Panel de pruebas",
     "run": "Mostrar git diff --stat",
     "note": "Demostración interactiva con datos ilustrativos. Los botones cambian pestañas y paneles, no ejecutan comandos reales."
+  },
+  "contributors": {
+    "kicker": "Código abierto",
+    "title": "Las personas detrás de Weft",
+    "description": "Gracias a quienes contribuyen al proyecto y ayudan a mejorar la experiencia de la terminal.",
+    "creator": "Creador y mantenedor",
+    "contributor": "Colaborador",
+    "github": "Ver contribuciones en GitHub",
+    "more": "Ver los {count} colaboradores",
+    "less": "Ver menos"
   }
 }

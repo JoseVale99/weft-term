@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseHTML } from 'linkedom';
+import { publicContributors, fetchContributors, setupContributors } from '../src/scripts/contributors.ts';
 import { setupWorkspaceDemo } from '../src/scripts/workspace.ts';
 import { scrolledSectionUrl } from '../src/scripts/sections.ts';
 import { detectOperatingSystem, setupDownloads } from '../src/scripts/download.ts';
@@ -334,4 +335,30 @@ test('workspace demo switches panels and tabs without executing commands', () =>
   assert.equal(split.getAttribute('aria-pressed'), 'true');
   split.click();
   assert.equal(must<HTMLElement>(root, '[data-workspace-pane]').hidden, true);
+});
+
+test('contributors exclude automated accounts and deduplicate public profiles', () => {
+  const user = (login: string, type = 'User') => ({login, type, avatar_url: 'https://avatars.githubusercontent.com/u/42?v=4'});
+  assert.deepEqual(publicContributors([user('dot'), user('OpenAI-Dot'), user('github-actions[bot]','Bot'), user('Krauser-alv'), user('krauser-ALV'), user('new-person')]).map(p=>p.login.toLowerCase()), ['krauser-alv','new-person']);
+  assert.equal(publicContributors([{...user('evil'),avatar_url:'https://example.org/u/42'}]).length,0);
+});
+
+test('fetch contributors paginates and can expand beyond six without losing credits', async () => {
+  const { document } = parseHTML(`<html><body><section data-contributors data-role="Contributor" data-more="See all {count}" data-less="Show fewer"><div data-contributor-list>
+    <a data-contributor-handle="JoseVale99"><img alt="Jose"><div><strong>Jose</strong><span data-handle>@JoseVale99</span><small>Maintainer</small></div></a></div>
+    <button data-contributor-more hidden></button></section></body></html>`);
+  const people = Array.from({length:8},(_,i)=>({login:'person-'+i,type:'User',avatar_url:'https://avatars.githubusercontent.com/u/'+(i+1)}));
+  const request = (async () => ({ok:true,json:async()=>people}) as Response) as typeof fetch;
+  await setupContributors(document as unknown as Document,request);
+  const root=must(document as unknown as Document,'[data-contributors]');
+  assert.equal(root.querySelectorAll('[data-contributor-handle]').length,9);
+  assert.equal(root.querySelectorAll('[data-contributor-handle]:not([hidden])').length,6);
+  must<HTMLButtonElement>(root,'[data-contributor-more]').click();
+  assert.equal(root.querySelectorAll('[data-contributor-handle]:not([hidden])').length,9);
+  must<HTMLButtonElement>(root,'[data-contributor-more]').click();
+  assert.equal(root.querySelectorAll('[data-contributor-handle]:not([hidden])').length,6);
+  let calls=0;
+  const page=(async () => ({ok:true,json:async()=>++calls===1?Array.from({length:100},(_,i)=>({...people[0],login:'member-'+i})):people}) as Response) as typeof fetch;
+  assert.equal((await fetchContributors(page)).length,108);
+  assert.equal(calls,2);
 });

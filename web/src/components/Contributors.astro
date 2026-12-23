@@ -1,0 +1,41 @@
+---
+import type { Messages } from '../i18n/index.ts';
+import type { Locale } from '../config/site.ts';
+import { site } from '../config/site.ts';
+interface Props { locale: Locale; messages: Messages }
+const { messages } = Astro.props;
+const c = messages.contributors;
+const people = [
+  { name: 'José Valentín Zárate', handle: 'JoseVale99', role: c.creator, image: '/contributors/josevale99.jpg' },
+  { name: 'Krauser-alv', handle: 'Krauser-alv', role: c.contributor, image: '/contributors/krauser-alv.jpg' },
+];
+---
+<section id="contributors" class="section" data-contributors data-role={c.contributor} data-more={c.more} data-less={c.less}>
+  <div class="shell contributors-layout">
+    <div><p class="kicker">{c.kicker}</p><h2 class="section-title">{c.title}</h2><p class="section-copy">{c.description}</p>
+    <a class="contributors-link" href={`${site.repository}/graphs/contributors`} target="_blank" rel="noreferrer">{c.github} ↗</a></div>
+    <div>
+    <div class="contributors-list" data-contributor-list id="contributor-list">
+      {people.map(p => <a class="contributor-card" data-contributor-handle={p.handle} href={`https://github.com/${p.handle}`} target="_blank" rel="noreferrer"><img src={p.image} width="64" height="64" alt={p.name} loading="lazy" /><div><strong>{p.name}</strong><span data-handle>@{p.handle}</span><small>{p.role}</small></div><span class="link-arrow" aria-hidden="true">↗</span></a>)}
+    </div>
+    <button class="button button-secondary contributor-more" type="button" data-contributor-more aria-controls="contributor-list" aria-expanded="false" hidden>{c.more}</button>
+    </div>
+  </div>
+</section>
+<style>
+  .contributors-layout { display:grid; gap:2rem; align-items:center; }
+  .contributors-list { display:grid; gap:.9rem; }
+  .contributors-list[data-many="true"] { grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); }
+  .contributor-card[hidden], .contributor-more[hidden] { display:none; }
+  .contributor-more { margin-top:1rem; width:100%; }
+  .contributor-card { display:flex; align-items:center; gap:1rem; padding:1.05rem; border:1px solid var(--color-border); border-radius:14px; background:var(--color-panel); transition:border-color .18s; }
+  .contributor-card:hover { border-color:var(--color-accent); }
+  .contributor-card img { border-radius:50%; object-fit:cover; flex:none;width:64px;height:64px; border:1px solid var(--color-border); }
+  .contributor-card strong,.contributor-card span,.contributor-card small { display:block; overflow-wrap:anywhere; }
+  .contributor-card strong { font-size:1.05rem; font-weight:600; }
+  .contributor-card span { color:var(--color-muted); font-size:.9rem; }
+  .contributor-card small { color:var(--color-accent); font-size:.85rem; margin-top:.25rem; }
+  .contributor-card .link-arrow { margin-left:auto; }
+  .contributors-link { display:inline-block; margin-top:1rem; color:var(--color-accent); font-weight:600; font-size:.9rem; }
+  @media(min-width:800px) { .contributors-layout { grid-template-columns:minmax(0,1fr) minmax(0,1.35fr); gap:4rem; align-items:start; } }
+</style>
