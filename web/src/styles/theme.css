@@ -1,21 +1,22 @@
 @import "tailwindcss";
 
 @theme static {
-  --color-surface: #080d12;
-  --color-glow-left: #154c43;
-  --color-glow-right: #18365c;
-  --color-panel: #101820;
+  --color-surface: #101114;
+  --color-glow-left: #183931;
+  --color-glow-right: #1b2d38;
+  --color-panel: #191c20;
   --color-text: #f4f7fa;
-  --color-muted: #abbaca;
-  --color-border: #2a2f38;
-  --color-accent: #76efc2;
+  --color-muted: #b0b7c0;
+  --color-border: #32363c;
+  --color-border-strong: #494f55;
+  --color-accent: #82e8b7;
   --color-blue: #82c3f5;
   --color-violet: #c3a6ec;
   --color-amber: #e9ca83;
   --color-red: #ef8a9c;
 
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
-  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
 
   --radius-sm: 4px;
   --radius-md: 12px;
@@ -33,12 +34,12 @@
 }
 
 @font-face {
-  font-family: "Space Grotesk";
+  font-family: "IBM Plex Sans";
   font-style: normal;
-  font-weight: 500 700;
+  font-weight: 100 700;
   font-display: swap;
   size-adjust: 100%;
-  src: url("/fonts/space-grotesk-latin.woff2") format("woff2");
+  src: url("/fonts/ibm-plex-sans-latin.woff2") format("woff2");
 }
 
 @layer base {
@@ -50,13 +51,14 @@
 
   :root[data-theme="light"] {
     color-scheme: light;
-    --color-surface: #f7fafc;
+    --color-surface: #f5f6f2;
     --color-panel: #ffffff;
-    --color-glow-left: #c6f4e6;
-    --color-glow-right: #d6e8ff;
+    --color-glow-left: #d8ede0;
+    --color-glow-right: #e1e8e7;
     --color-text: #112334;
     --color-muted: #43586a;
-    --color-border: #cbd8e1;
+    --color-border: #d6dbd5;
+    --color-border-strong: #b8c2ba;
     --color-accent: #00694e;
     --color-blue: #17559b;
     --color-violet: #6841a0;
@@ -151,7 +153,7 @@
 
 @layer components {
   .shell {
-    width: min(100% - 2rem, 72rem);
+    width: min(100% - 2.5rem, 80rem);
     margin-inline: auto;
   }
 
@@ -161,23 +163,23 @@
   }
 
   .section-heading {
-    max-width: 46rem;
+    max-width: 48rem;
     margin-bottom: 2.5rem;
   }
 
   .kicker {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     margin-bottom: 0.75rem;
     color: var(--color-accent);
-    font-size: 0.75rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-size: 0.92rem;
+    font-weight: 600;
+    letter-spacing: 0;
   }
 
   .section-title {
     font-size: clamp(1.8rem, 4vw, 3.4rem);
     line-height: 1.12;
-    letter-spacing: -0.035em;
+    letter-spacing: -0.028em;
   }
 
   .section-copy {
@@ -194,7 +196,7 @@
     justify-content: center;
     gap: 0.55rem;
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
+    border-radius: 10px;
     padding: 0.9rem 1.35rem;
     font-size: 0.95rem;
     font-weight: 600;
@@ -291,3 +293,28 @@
     from { opacity: 0; transform: translateY(24px); }
   }
 }
+
+/* Editorial product design: one quiet surface, strong typography, actual product captures. */
+@layer components {
+  .section { border-top: 1px solid var(--color-border); }
+  .section-heading { margin-bottom:clamp(1.6rem, 4vw, 3.2rem); }
+  .section-heading .kicker { display:inline-block; padding:0; border:0; background:none; }
+  .section-title { font-weight:650; letter-spacing:-.035em; }
+  .section-copy { font-size:clamp(.95rem,1.4vw,1.12rem); line-height:1.65; }
+  .card { position:relative; isolation:isolate; background:var(--color-panel); border-radius:14px; overflow:hidden; }
+  .card::before { content:""; position:absolute; inset:0; z-index:-1; opacity:0; background:radial-gradient(ellipse at 0 0, color-mix(in srgb,var(--color-accent) 10%,transparent),transparent 65%); transition:opacity .2s; }
+  .card:hover::before { opacity:1; }
+  .frame { border-radius:16px; background:var(--color-panel); }
+  #features { background:color-mix(in srgb,var(--color-panel) 38%,var(--color-surface)); }
+  #screenshots { background:radial-gradient(ellipse at 50% 40%,color-mix(in srgb,var(--color-glow-left) 50%,transparent),transparent 62%); }
+  #screenshots [data-controls] { padding:6px; border:1px solid var(--color-border); border-radius:14px; background:var(--color-panel); width:fit-content; margin-inline:auto; max-width:100%; }
+  #screenshots [data-controls] button { border-color:transparent; background:transparent; }
+  #screenshots [data-controls] button[aria-pressed="true"] { border-color:var(--color-border-strong); background:color-mix(in srgb,var(--color-accent) 9%,var(--color-panel)); }
+  #native { background:color-mix(in srgb,var(--color-panel) 46%,var(--color-surface)); }
+  #faq details { transition:background .18s; padding-inline:1rem; }
+  #faq details[open] { background:var(--color-panel); }
+  :root[data-theme="light"] .frame { box-shadow:0 12px 36px -20px #26392e3b; }
+  @media(max-width:500px) { .shell { width:calc(100% - 1.5rem); } }
+}
+
+@layer base { code, pre, kbd { font-family: var(--font-mono); } }

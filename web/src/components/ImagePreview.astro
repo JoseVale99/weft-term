@@ -8,7 +8,7 @@ const { labels } = Astro.props;
   <div class="flex items-center gap-1 p-2 sm:gap-2 sm:px-4">
     <h2 data-title aria-live="polite" class="mr-auto truncate text-sm font-semibold sm:text-lg"></h2>
     <button data-previous aria-label={labels.previous} title={labels.previous}>‹</button>
-    <span data-count class="font-mono text-xs text-muted"></span>
+    <span data-count class="text-xs text-muted"></span>
     <button data-next aria-label={labels.next} title={labels.next}>›</button>
     <button data-zoom aria-label={labels.zoom} title={labels.zoom} aria-pressed="false">
       <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

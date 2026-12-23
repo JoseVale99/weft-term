@@ -33,13 +33,13 @@ const socialImage = new URL('/og.png', base);
     </script>
     <style is:inline>
       .weft-loader {
-        --weft-loader-bg: rgb(8 13 18);
-        --weft-loader-glow-left: rgb(21 76 67);
-        --weft-loader-glow-right: rgb(24 54 92);
+        --weft-loader-bg: rgb(16 17 20);
+        --weft-loader-glow-left: rgb(24 57 49);
+        --weft-loader-glow-right: rgb(27 45 56);
         --weft-loader-ink: rgb(244 247 250);
-        --weft-loader-muted: rgb(171 186 202);
-        --weft-loader-accent: rgb(118 239 194);
-        --weft-loader-track: rgba(42, 47, 56, 0.65);
+        --weft-loader-muted: rgb(176 183 192);
+        --weft-loader-accent: rgb(130 232 183);
+        --weft-loader-track: rgba(50, 54, 60, 0.65);
         position: fixed;
         inset: 0;
         z-index: 100;
@@ -54,9 +54,9 @@ const socialImage = new URL('/og.png', base);
         transition: opacity 380ms ease, visibility 380ms ease;
       }
       :root[data-theme="light"] .weft-loader {
-        --weft-loader-bg: rgb(247 250 252);
-        --weft-loader-glow-left: rgb(198 244 230);
-        --weft-loader-glow-right: rgb(214 232 255);
+        --weft-loader-bg: rgb(245 246 242);
+        --weft-loader-glow-left: rgb(216 237 224);
+        --weft-loader-glow-right: rgb(225 232 231);
         --weft-loader-ink: rgb(17 35 52);
         --weft-loader-muted: rgb(67 88 106);
         --weft-loader-accent: rgb(0 105 78);
@@ -66,7 +66,7 @@ const socialImage = new URL('/og.png', base);
         display: flex;
         align-items: baseline;
         gap: 0.55rem;
-        font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+        font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
         font-size: clamp(2rem, 7vw, 2.75rem);
         font-weight: 700;
         letter-spacing: -0.04em;
@@ -131,7 +131,7 @@ const socialImage = new URL('/og.png', base);
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" href="/weft.png" />
     <link rel="preload" href="/fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Weft" />
     <meta property="og:title" content={title} />

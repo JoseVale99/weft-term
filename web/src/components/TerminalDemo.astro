@@ -7,13 +7,13 @@ interface Props {
 
 const { messages } = Astro.props;
 ---
-<figure class="font-mono overflow-hidden rounded-md border border-border bg-panel" data-terminal aria-label={messages.label}>
+<figure class="overflow-hidden rounded-md border border-border bg-panel" data-terminal aria-label={messages.label}>
   <div class="flex items-center gap-4 border-b border-border px-4 py-3 text-xs text-muted">
     <span class="terminal-dots" aria-hidden="true"><span></span></span>
     <span class="truncate">{messages.title}</span>
     <span class="ml-auto hidden text-accent sm:inline">weft</span>
   </div>
-  <div class="min-h-[22rem] p-4 text-left text-[0.68rem] leading-6 sm:p-6 sm:text-xs">
+  <div class="font-mono min-h-[22rem] p-4 text-left text-[0.68rem] leading-6 sm:p-6 sm:text-xs">
     <div data-terminal-static aria-hidden="true">
       {messages.steps.map((step) => (
         <div class="mb-5 last:mb-0" data-demo-step>
@@ -39,7 +39,7 @@ const { messages } = Astro.props;
     {messages.note}
     {messages.steps.map((step) => <span>{step.command}. {step.output.join('. ')}. {messages.exit}. {step.duration}. </span>)}
   </figcaption>
-  <p class="border-t border-border px-4 py-2 text-[0.62rem] text-muted" aria-hidden="true">{messages.note}</p>
+  <p class="border-t border-border px-4 py-2 text-sm text-muted" aria-hidden="true">{messages.note}</p>
 </figure>
 
 

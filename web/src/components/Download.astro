@@ -20,7 +20,7 @@ const previous = previousReleases(archive, release.tag);
 const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
 ---
 <section id="download" class="section">
-  <div class="shell max-w-4xl">
+  <div class="shell max-w-5xl">
     <SectionHeading {...messages.download}>
       {release.tag && (
         <div class="mt-5 flex justify-center flex-wrap items-center gap-x-5 gap-y-2 text-xs">
@@ -44,7 +44,7 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
           </label>
           <div class="space-y-5">
             {systems.map((os) => (
-              <section class="overflow-hidden rounded-2xl border border-border bg-panel/40" data-os-group={os} aria-labelledby={`download-${os}`}>
+              <section class="overflow-hidden rounded-2xl border border-border bg-panel/60 shadow-sm" data-os-group={os} aria-labelledby={`download-${os}`}>
                 <div class="flex flex-wrap items-center gap-3 border-b border-border bg-panel px-5 py-4 sm:px-7">
                   <h3 id={`download-${os}`} class="text-lg font-semibold">{messages.download.systems[os]}</h3>
                   <span class="rounded-full bg-accent/10 px-3 py-1 text-xs text-accent" data-suggested-badge hidden>{messages.download.suggestedBadge}</span>

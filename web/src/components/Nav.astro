@@ -13,11 +13,11 @@ const alternate = otherLocale(locale);
 type NavigationId = Exclude<SectionId, 'hero'>;
 ---
 <header class="sticky top-0 z-20 backdrop-blur-xl border-b border-border/80 bg-surface/85">
-  <div class="shell flex min-h-20 flex-wrap items-center gap-x-2 gap-y-0 sm:gap-x-5 pt-1 md:py-4 max-md:[&_a]:inline-flex max-md:[&_a]:min-h-11 max-md:[&_a]:items-center">
-    <a class="mr-auto font-sans text-xl font-semibold tracking-tight" href={localePath(locale)} aria-label="Weft">
-      <span class="mr-2 font-mono text-accent" aria-hidden="true">&gt;_</span>Weft
+  <div class="shell flex min-h-18 flex-wrap items-center gap-x-2 gap-y-0 sm:gap-x-5 pt-1 md:py-4 max-md:[&_a]:inline-flex max-md:[&_a]:min-h-11 max-md:[&_a]:items-center">
+    <a class="mr-auto inline-flex items-center gap-2.5 font-sans text-xl font-semibold tracking-tight" href={localePath(locale)} aria-label="Weft">
+      <img src="/weft.png" alt="Weft" aria-hidden="true" class="size-8 rounded-lg" width="32" height="32" /><span>Weft<span class="text-accent">.</span></span>
     </a>
-    <nav class="order-3 flex w-full items-center justify-between gap-4 text-sm text-muted md:order-none md:w-auto md:justify-start" aria-label={messages.nav.label}>
+    <nav class="order-3 flex w-full items-center justify-between gap-2 text-sm text-muted md:gap-4 md:order-none md:w-auto md:justify-start max-[390px]:text-xs" aria-label={messages.nav.label}>
       {links.map(({ id }) => (
         <a class="transition-colors hover:text-text" href={sectionHref(locale, id)}>
           {messages.nav[id as NavigationId]}
@@ -26,12 +26,12 @@ type NavigationId = Exclude<SectionId, 'hero'>;
     </nav>
     <a class="group inline-flex min-h-11 items-center rounded-full" href={site.repository}
       target="_blank" rel="noreferrer" data-star-label={messages.nav.stars}>
-      <span class="inline-flex h-9 items-center gap-2 rounded-full border-2 border-text/90 px-3 font-mono text-xs text-muted transition-colors group-hover:border-accent group-hover:bg-accent/5 group-hover:text-text sm:px-4">
+      <span class="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs text-muted transition-colors group-hover:border-accent group-hover:bg-accent/5 group-hover:text-text sm:px-4">
         <svg aria-hidden="true" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M9 22v-3.6c0-1 .25-1.7.8-2.2-4.3-.5-7-2.1-7-6.6 0-1.7.6-3.1 1.75-4.3-.35-1.2-.3-2.45.15-3.6 1.4.05 2.8.7 4.1 1.55a14 14 0 0 1 6.4 0c1.3-.85 2.7-1.5 4.1-1.55.45 1.15.5 2.4.15 3.6a6 6 0 0 1 1.75 4.3c0 4.5-2.7 6.1-7 6.6.55.5.8 1.2.8 2.2V22M9 19c-4.6 1.4-4.8-2-7-2.5" />
         </svg>
         <span class="max-[390px]:sr-only">{messages.nav.github}</span>
-        <span hidden data-stars class="inline-flex items-center gap-1 text-[0.7rem] tabular-nums">
+        <span hidden data-stars class="inline-flex items-center gap-1 text-xs tabular-nums">
           <svg aria-hidden="true" class="size-3.5 transition-colors group-hover:fill-amber group-hover:text-amber motion-safe:transition-transform motion-safe:group-hover:rotate-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
             <path d="m12 1.8 3.1 6.45 7.12 1.01-5.16 4.98 1.24 7.06L12 17.94 5.7 21.3l1.24-7.06-5.16-4.98 7.12-1.01Z" />
           </svg>
@@ -49,7 +49,7 @@ type NavigationId = Exclude<SectionId, 'hero'>;
         <path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z" />
       </svg>
     </button>
-    <a class="rounded-sm border border-border px-3 py-1.5 text-sm text-accent transition-colors hover:border-accent" href={localePath(alternate)} hreflang={alternate} aria-label={messages.nav.languageLabel}>
+    <a class="rounded-lg border border-border px-3 py-1.5 text-sm text-accent transition-colors hover:border-accent" href={localePath(alternate)} hreflang={alternate} aria-label={messages.nav.languageLabel}>
       {messages.nav.language}
     </a>
   </div>

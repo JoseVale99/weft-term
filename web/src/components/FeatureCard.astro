@@ -9,8 +9,8 @@ interface Props {
 
 const { icon, title, description } = Astro.props;
 ---
-<article class="card p-5 sm:p-6">
-  <div class="mb-5 grid size-11 place-items-center rounded-xl bg-accent/10 text-accent"><Icon name={icon} /></div>
+<article class="card min-h-[12rem] p-5 sm:p-6">
+  <div class="mb-5 grid size-11 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent"><Icon name={icon} /></div>
   <h3 class="text-xl font-semibold">{title}</h3>
-  <p class="mt-2 text-base leading-6 text-muted">{description}</p>
+  <p class="mt-2 text-base leading-7 text-muted">{description}</p>
 </article>

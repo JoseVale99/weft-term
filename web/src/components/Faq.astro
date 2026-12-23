@@ -13,7 +13,7 @@ const { messages } = Astro.props;
 <section id="faq" class="section">
   <div class="shell">
     <SectionHeading {...messages.faq} />
-    <div class="divide-y divide-border border-y border-border">
+    <div class="divide-y divide-border rounded-2xl border border-border bg-panel/30">
       {messages.faq.items.map((item) => (
         <details class="group py-1">
           <summary class="flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-sm font-medium marker:hidden">

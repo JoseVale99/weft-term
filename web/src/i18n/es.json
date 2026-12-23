@@ -4,7 +4,12 @@
     "description": "Weft es una terminal nativa en Rust con paneles, bloques de comandos, editor, Git local y un asistente de IA opcional."
   },
   "skip": "Saltar al contenido",
-  "preview": {"close": "Cerrar", "previous": "Anterior", "next": "Siguiente", "zoom": "Ampliar imagen"},
+  "preview": {
+    "close": "Cerrar",
+    "previous": "Anterior",
+    "next": "Siguiente",
+    "zoom": "Ampliar imagen"
+  },
   "nav": {
     "label": "Navegación principal",
     "features": "Funciones",
@@ -26,7 +31,12 @@
     "tagline": "Abre una terminal, edita archivos y revisa tus cambios de Git en la misma ventana.",
     "download": "Descargar Weft",
     "github": "Ver en GitHub",
-    "platforms": ["Linux", "macOS", "Windows", "MIT"]
+    "platforms": [
+      "Linux",
+      "macOS",
+      "Windows",
+      "MIT"
+    ]
   },
   "terminal": {
     "title": "orbit · zsh",
@@ -36,23 +46,30 @@
     "steps": [
       {
         "command": "weft",
-        "output": ["Terminal, editor y Git en una sola ventana."],
+        "output": [
+          "Terminal, editor y Git en una sola ventana."
+        ],
         "duration": "18 ms"
       },
       {
         "command": "git status --short",
-        "output": ["M src/main.ts", "?? notes.md"],
+        "output": [
+          "M src/main.ts",
+          "?? notes.md"
+        ],
         "duration": "24 ms"
       },
       {
         "command": "cargo test",
-        "output": ["test result: ok. 24 passed; 0 failed"],
+        "output": [
+          "test result: ok. 24 passed; 0 failed"
+        ],
         "duration": "0.42 s"
       }
     ]
   },
   "features": {
-    "kicker": "$ features",
+    "kicker": "Flujo de trabajo",
     "title": "Todo lo necesario, sin cambiar de ventana",
     "description": "Herramientas integradas para trabajar con el shell y el código sin perder el contexto.",
     "items": [
@@ -68,7 +85,7 @@
       },
       {
         "icon": "folder-open",
-        "title": "Workspace integrado",
+        "title": "Espacio de trabajo integrado",
         "description": "Explora archivos, edita código y revisa el estado de Git local en el mismo espacio."
       },
       {
@@ -89,16 +106,31 @@
     ]
   },
   "screenshots": {
-    "kicker": "$ screenshots",
+    "kicker": "La interfaz",
     "title": "Weft, tal como lo verás",
     "description": "Terminal, proyecto y apariencia comparten una interfaz sobria y configurable.",
     "open": "Ver captura completa",
     "appearance": [
-      {"title": "Temas", "caption": "Explora los temas claros y oscuros y elige tu favorito."},
-      {"title": "Texto y cursor", "caption": "Ajusta la fuente, el tamaño del texto y la forma del cursor."},
-      {"title": "Prompt", "caption": "Elige qué mostrar junto al comando, como la ruta, la rama de Git o la hora."},
-      {"title": "Ventana", "caption": "Ajusta la opacidad y la densidad de la interfaz."},
-      {"title": "Crear tema", "caption": "Combina colores de fondo, texto y acento con tu propia paleta ANSI."}
+      {
+        "title": "Temas",
+        "caption": "Explora los temas claros y oscuros y elige tu favorito."
+      },
+      {
+        "title": "Texto y cursor",
+        "caption": "Ajusta la fuente, el tamaño del texto y la forma del cursor."
+      },
+      {
+        "title": "Prompt",
+        "caption": "Elige qué mostrar junto al comando, como la ruta, la rama de Git o la hora."
+      },
+      {
+        "title": "Ventana",
+        "caption": "Ajusta la opacidad y la densidad de la interfaz."
+      },
+      {
+        "title": "Crear tema",
+        "caption": "Combina colores de fondo, texto y acento con tu propia paleta ANSI."
+      }
     ],
     "items": [
       {
@@ -119,7 +151,7 @@
     ]
   },
   "native": {
-    "kicker": "$ native",
+    "kicker": "Arquitectura nativa",
     "title": "Sin Electron. Puro Rust.",
     "description": "El escritorio nativo de Weft usa Iced para la interfaz y WGPU para el renderizado. La terminal, el editor y las herramientas de Git comparten el mismo proceso de aplicación, sin cargar una WebView.",
     "items": [
@@ -138,7 +170,7 @@
     ]
   },
   "download": {
-    "kicker": "$ download",
+    "kicker": "Instalación",
     "title": "Descarga Weft",
     "description": "Elige el paquete compatible con tu equipo. Puedes cambiar de sistema para descargar en otro dispositivo.",
     "showCommand": "Ver comando",
@@ -194,7 +226,7 @@
     "requirements": "En Windows, el instalador no está firmado. En macOS, la aplicación tiene firma ad hoc y no está notarizada, por lo que el sistema puede mostrar una advertencia. Guarda tu trabajo antes de actualizar. Los procesos del shell no sobreviven al reinicio."
   },
   "faq": {
-    "kicker": "$ faq",
+    "kicker": "Ayuda",
     "title": "Preguntas frecuentes",
     "items": [
       {

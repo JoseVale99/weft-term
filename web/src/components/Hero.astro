@@ -12,53 +12,96 @@ interface Props {
 
 const { locale, messages } = Astro.props;
 ---
-<section id="hero" class="relative isolate overflow-hidden pt-10 pb-12 md:pt-20 md:pb-28">
-  <svg aria-hidden="true" class="threads pointer-events-none absolute top-32 sm:top-44 -z-10 h-[36rem] w-full" viewBox="0 0 1440 600" preserveAspectRatio="none" fill="none">
+<section id="hero" class="weft-hero relative isolate overflow-hidden">
+  <div class="hero-grid" aria-hidden="true"></div>
+  <svg aria-hidden="true" class="threads pointer-events-none absolute -z-10 h-full w-full" viewBox="0 0 1440 680" preserveAspectRatio="none" fill="none">
     <defs>
-      <linearGradient id="thread">
-        <stop stop-color="var(--color-accent)" />
-        <stop offset="1" stop-color="var(--color-blue)" />
+      <linearGradient id="thread" x1="0" x2="1">
+        <stop stop-color="var(--color-accent)" stop-opacity="0" />
+        <stop offset=".6" stop-color="var(--color-accent)" stop-opacity=".65" />
+        <stop offset="1" stop-color="var(--color-blue)" stop-opacity=".12" />
       </linearGradient>
     </defs>
-    {Array.from({ length: 32 }, (_, i) => (
-      <path stroke="url(#thread)" stroke-opacity=".32" d={`M-20 ${112+i*8} C340 ${580-i*12} 660 610 920 400 S1250 ${30+i*15} 1460 ${225-i*5}`} />
+    {Array.from({ length: 11 }, (_, i) => (
+      <path stroke="url(#thread)" stroke-width=".8" d={`M-40 ${335+i*16} C330 ${560-i*12} 570 ${570+i*5} 880 ${260+i*16} S1280 ${60+i*16} 1480 ${150+i*10}`} />
     ))}
   </svg>
-  <div class="shell flex flex-col items-center text-center">
-    <p class="enter kicker max-sm:text-[0.65rem]">Weft {release.tag} · {messages.hero.eyebrow}</p>
-    <h1 class="enter text-[clamp(1.875rem,9.8vw,6rem)] leading-[1.02] font-bold tracking-[-0.065em]">
-      {messages.hero.headline}
-      <span class="block bg-linear-to-r from-accent to-blue bg-clip-text text-transparent">{messages.hero.highlight}</span>
-    </h1>
-    <p class="enter mt-6 max-w-xl text-base leading-relaxed text-muted sm:text-xl">{messages.hero.tagline}</p>
-    <div class="enter mt-6 flex w-full max-w-sm flex-col justify-center gap-3 min-[370px]:flex-row sm:mt-8 sm:max-w-none max-sm:[&>.button]:px-3 max-sm:[&>.button]:text-sm">
-      <a class="button button-primary" href={sectionHref(locale, 'download')}>
-        <Icon name="download" size="small" />{messages.hero.download}
-      </a>
-      <a class="button button-secondary" href={site.repository} target="_blank" rel="noreferrer">{messages.hero.github}</a>
+  <div class="shell hero-layout">
+    <div class="hero-copy enter">
+      <div class="release-pill"><span class="release-dot" aria-hidden="true"></span>Weft {release.tag}<span class="pill-sep">·</span>{messages.hero.eyebrow}</div>
+      <h1 class="hero-title">{messages.hero.headline}<span>{messages.hero.highlight}</span></h1>
+      <p class="hero-description">{messages.hero.tagline}</p>
+      <div class="hero-actions">
+        <a class="button button-primary" href={sectionHref(locale, 'download')}>
+          <Icon name="download" size="small" />{messages.hero.download}
+        </a>
+        <a class="button button-secondary" href={site.repository} target="_blank" rel="noreferrer">{messages.hero.github}<span aria-hidden="true">↗</span></a>
+      </div>
+      <ul class="hero-platforms" aria-label="Linux, macOS, Windows, MIT">
+        {messages.hero.platforms.map((platform) => <li><span aria-hidden="true"></span>{platform}</li>)}
+      </ul>
     </div>
-    <ul class="mt-5 font-mono flex flex-wrap justify-center gap-x-5 gap-y-2 text-[0.7rem] text-muted" aria-label="Linux, macOS, Windows, MIT">
-      {messages.hero.platforms.map((platform) => <li>{platform}</li>)}
-    </ul>
-    <div class="enter mt-8 w-full max-w-[60rem] sm:mt-12">
+    <div class="hero-product enter">
+      <div class="product-label">
+        <span><span class="terminal-symbol" aria-hidden="true">&gt;_</span> {locale === 'es' ? 'Espacio de trabajo' : 'Workspace'}</span>
+        <span class="product-status"><span></span>{locale === 'es' ? 'Captura real' : 'Actual screenshot'}</span>
+      </div>
       <ProductShot {locale} shot="terminal" title={messages.screenshots.items[0].title}
         alt={messages.screenshots.items[0].alt} openLabel={messages.screenshots.open} priority fastfetch />
+      <div class="product-caption">
+        <span><span class="caption-indicator"></span> Rust · Iced · WGPU</span>
+        <span>{locale === 'es' ? 'Amplía la captura' : 'Expand screenshot'} <span aria-hidden="true">↗</span></span>
+      </div>
     </div>
+  </div>
+  <div class="shell hero-foundation">
+    <div class="foundation-cell"><Icon name="columns-2" /><div><strong>{locale === 'es' ? 'Multipanel' : 'Multi-pane'}</strong><span>{locale === 'es' ? 'Pestañas y divisiones' : 'Tabs and splits'}</span></div></div>
+    <div class="foundation-cell"><Icon name="git-branch" /><div><strong>{locale === 'es' ? 'Git integrado' : 'Built-in Git'}</strong><span>{locale === 'es' ? 'Un solo espacio de trabajo' : 'One workspace'}</span></div></div>
+    <div class="foundation-cell"><Icon name="square-terminal" /><div><strong>{locale === 'es' ? 'Motor nativo' : 'Native engine'}</strong><span>{locale === 'es' ? 'Sin Electron ni WebView' : 'No Electron or WebView'}</span></div></div>
+    <div class="foundation-cell"><Icon name="palette" /><div><strong>{locale === 'es' ? 'Personalizable' : 'Customizable'}</strong><span>{locale === 'es' ? '79 temas y atajos' : '79 themes and shortcuts'}</span></div></div>
   </div>
 </section>
 
 <style>
-  #hero {
-    background: radial-gradient(ellipse at 35% 52%, var(--color-glow-left), transparent 49%),
-                radial-gradient(ellipse at 78% 46%, var(--color-glow-right), transparent 44%);
+  .weft-hero { padding: clamp(3.2rem, 6vw, 6rem) 0 2rem; background: radial-gradient(ellipse at 80% 45%, var(--color-glow-left), transparent 60%); }
+  .hero-grid { position:absolute; inset:0; z-index:-2; background-image: linear-gradient(var(--color-border) 1px, transparent 1px), linear-gradient(90deg,var(--color-border) 1px,transparent 1px); background-size:48px 48px; opacity:.17; mask-image:linear-gradient(90deg,transparent,var(--color-text) 50%,var(--color-text) 100%); }
+  .threads { inset: 0; opacity:.38; }
+  .hero-layout { display:grid; align-items:center; gap:clamp(2rem,4vw,4rem); grid-template-columns:minmax(0,1fr); }
+  .hero-copy { min-width:0; }
+  .release-pill { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.55rem; border:1px solid var(--color-border); padding:.55rem .85rem; border-radius:999px; background:var(--color-panel); color:var(--color-muted); font-size:.84rem; font-weight:500; }
+  .release-dot, .product-status > span, .caption-indicator { width:7px; height:7px; border-radius:50%; display:inline-block; background:var(--color-accent); box-shadow:0 0 12px color-mix(in srgb,var(--color-accent) 45%, transparent); }
+  .pill-sep { color:var(--color-border-strong); }
+  .hero-title { margin-top:1.4rem; font-size:clamp(2.65rem,5.3vw,5.4rem); line-height:1.01; letter-spacing:-.04em; font-weight:600; text-wrap:balance; }
+  .hero-title span { display:block; color:var(--color-accent); }
+  .hero-description { margin-top:1.4rem; max-width:33rem; color:var(--color-muted); font-size:clamp(1rem,1.4vw,1.23rem); line-height:1.7; }
+  .hero-actions { display:flex; gap:.7rem; flex-wrap:wrap; margin-top:1.8rem; }
+  .hero-actions .button { padding:.92rem 1.12rem; }
+  .hero-platforms { display:flex; flex-wrap:wrap; gap:.7rem 1.1rem; margin-top:1.45rem; color:var(--color-muted); font-size:.88rem; font-weight:500; padding:0; list-style:none; }
+  .hero-platforms li { display:flex; align-items:center; gap:.3rem; }
+  .hero-platforms li span { width:5px; height:5px; background:var(--color-accent); border-radius:1px; transform:rotate(45deg); }
+  .hero-product { min-width:0; position:relative; padding:10px; border:1px solid var(--color-border-strong); border-radius:20px; background:color-mix(in srgb,var(--color-panel) 90%,transparent); box-shadow:0 24px 80px -35px color-mix(in srgb,var(--color-accent) 26%,var(--color-surface)); }
+  .hero-product :global(.frame) { padding:0; border:1px solid var(--color-border); border-radius:12px; box-shadow:none; overflow:hidden; }
+  .product-label,.product-caption { display:flex; gap:.7rem; align-items:center; justify-content:space-between; font-size:.84rem; font-weight:500; padding: .55rem .5rem .9rem; color:var(--color-muted); }
+  .product-caption { padding:.8rem .5rem .2rem; }
+  .terminal-symbol { color:var(--color-accent); font-weight:bold; }
+  .product-status { display:flex; align-items:center; gap:.4rem; text-align:right; }
+  .caption-indicator { margin-right:.4rem; width:6px;height:6px; }
+  .hero-foundation { margin-top:clamp(2.8rem,5vw,5rem); display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border:1px solid var(--color-border); border-radius:16px; background:var(--color-panel); overflow:hidden; }
+  .foundation-cell { display:flex; align-items:center; min-width:0; gap:.8rem; padding:1.15rem; border-bottom:1px solid var(--color-border); }
+  .foundation-cell:nth-child(odd) { border-right:1px solid var(--color-border); }
+  .foundation-cell:nth-last-child(-n+2) { border-bottom:0; }
+  .foundation-cell > :global(.icon) { width:1.2rem; height:1.2rem; color:var(--color-accent); }
+  .foundation-cell strong,.foundation-cell div span { display:block; }
+  .foundation-cell strong { font-size:1.03rem; font-weight:600; }
+  .foundation-cell div span { margin-top:.24rem; font-size:.88rem; color:var(--color-muted); line-height:1.4; }
+  @media(min-width:960px) {
+    .hero-layout { grid-template-columns:minmax(0,.92fr) minmax(0,1.2fr); }
+    .hero-foundation { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .foundation-cell { border-bottom:0; border-right:1px solid var(--color-border); }
+    .foundation-cell:last-child { border-right:0; }
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .threads { animation: drift 4s ease-in-out both; }
-    h1 { animation-delay: 80ms; }
-    h1 + p { animation-delay: 160ms; }
-    div.enter:last-child { animation-delay: 260ms; }
-  }
-  @keyframes drift {
-    from { transform: translateY(65px) scaleY(.72); opacity: 0; }
-  }
+  @media(max-width:959px) { .hero-copy { text-align:center; } .hero-description { margin-inline:auto; } .hero-actions,.hero-platforms { justify-content:center; } .hero-product { max-width:760px; width:100%; margin-inline:auto; } }
+  @media(max-width:500px) { .hero-product { padding:6px; border-radius:14px; } .product-caption,.product-label { font-size:.73rem; } .foundation-cell { padding:.85rem .6rem; gap:.5rem; } .foundation-cell div span { font-size:.76rem; } .hero-title { font-size:clamp(2.5rem,12vw,3.4rem); } .release-pill { font-size:.75rem; } }
+  @media(prefers-reduced-motion:no-preference) { .hero-product { animation-delay:180ms; } .threads { animation:drift 1.6s ease both; } }
+  @keyframes drift { from { transform:translateY(20px); opacity:0; } }
 </style>

@@ -4,7 +4,12 @@
     "description": "Weft is a native Rust terminal with panes, command blocks, an editor, local Git, and an optional AI assistant."
   },
   "skip": "Skip to content",
-  "preview": {"close": "Close", "previous": "Previous", "next": "Next", "zoom": "Zoom image"},
+  "preview": {
+    "close": "Close",
+    "previous": "Previous",
+    "next": "Next",
+    "zoom": "Zoom image"
+  },
   "nav": {
     "label": "Main navigation",
     "features": "Features",
@@ -26,7 +31,12 @@
     "tagline": "Open a terminal, edit files, and review your Git changes in the same window.",
     "download": "Download Weft",
     "github": "View on GitHub",
-    "platforms": ["Linux", "macOS", "Windows", "MIT"]
+    "platforms": [
+      "Linux",
+      "macOS",
+      "Windows",
+      "MIT"
+    ]
   },
   "terminal": {
     "title": "orbit · zsh",
@@ -36,23 +46,30 @@
     "steps": [
       {
         "command": "weft",
-        "output": ["Terminal, editor, and Git in one window."],
+        "output": [
+          "Terminal, editor, and Git in one window."
+        ],
         "duration": "18 ms"
       },
       {
         "command": "git status --short",
-        "output": ["M src/main.ts", "?? notes.md"],
+        "output": [
+          "M src/main.ts",
+          "?? notes.md"
+        ],
         "duration": "24 ms"
       },
       {
         "command": "cargo test",
-        "output": ["test result: ok. 24 passed; 0 failed"],
+        "output": [
+          "test result: ok. 24 passed; 0 failed"
+        ],
         "duration": "0.42 s"
       }
     ]
   },
   "features": {
-    "kicker": "$ features",
+    "kicker": "Workflow",
     "title": "Everything you need, without switching windows",
     "description": "Integrated tools for working with the shell and code without losing context.",
     "items": [
@@ -89,16 +106,31 @@
     ]
   },
   "screenshots": {
-    "kicker": "$ screenshots",
+    "kicker": "Inside Weft",
     "title": "Weft, just as you will see it",
     "description": "Terminal, project, and appearance settings share a clean, configurable interface.",
     "open": "View full screenshot",
     "appearance": [
-      {"title": "Themes", "caption": "Browse light and dark themes and choose your favorite."},
-      {"title": "Text and cursor", "caption": "Adjust the font, text size and cursor shape."},
-      {"title": "Prompt", "caption": "Choose what appears beside each command, including the path, Git branch or time."},
-      {"title": "Window", "caption": "Adjust the opacity and density of the interface."},
-      {"title": "Create a theme", "caption": "Pair background, text and accent colors with your own ANSI palette."}
+      {
+        "title": "Themes",
+        "caption": "Browse light and dark themes and choose your favorite."
+      },
+      {
+        "title": "Text and cursor",
+        "caption": "Adjust the font, text size and cursor shape."
+      },
+      {
+        "title": "Prompt",
+        "caption": "Choose what appears beside each command, including the path, Git branch or time."
+      },
+      {
+        "title": "Window",
+        "caption": "Adjust the opacity and density of the interface."
+      },
+      {
+        "title": "Create a theme",
+        "caption": "Pair background, text and accent colors with your own ANSI palette."
+      }
     ],
     "items": [
       {
@@ -119,7 +151,7 @@
     ]
   },
   "native": {
-    "kicker": "$ native",
+    "kicker": "Native architecture",
     "title": "No Electron. Pure Rust.",
     "description": "The Weft native desktop uses Iced for its interface and WGPU for rendering. The terminal, editor, and Git tools share the same application process, without loading a WebView.",
     "items": [
@@ -138,7 +170,7 @@
     ]
   },
   "download": {
-    "kicker": "$ download",
+    "kicker": "Installation",
     "title": "Download Weft",
     "description": "Choose a package for your computer, or switch systems to download for another device.",
     "showCommand": "Show command",
@@ -194,7 +226,7 @@
     "requirements": "The Windows installer is unsigned. The macOS app is ad hoc signed and has not been notarized, so your system may show a warning. Save your work before upgrading. Running shell processes do not survive a restart."
   },
   "faq": {
-    "kicker": "$ faq",
+    "kicker": "Help",
     "title": "Frequently asked questions",
     "items": [
       {
