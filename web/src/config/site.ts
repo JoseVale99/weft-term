@@ -11,6 +11,7 @@ export interface SiteConfig {
   docs: string;
   userGuide: string;
   license: string;
+  microsoftStore: string;
   defaultLocale: Locale;
   sections: readonly { id: SectionId; visible: boolean; navigation: boolean }[];
 }
@@ -22,6 +23,7 @@ export const site: SiteConfig = {
   docs: 'https://github.com/JoseVale99/weft-term/tree/main/docs',
   userGuide: 'https://github.com/JoseVale99/weft-term/blob/main/docs/USER_GUIDE.md',
   license: 'https://github.com/JoseVale99/weft-term/blob/main/LICENSE',
+  microsoftStore: 'https://apps.microsoft.com/detail/9NKB5VVPQQQ0',
   defaultLocale: 'es',
   sections: [
     { id: 'hero', visible: true, navigation: false },

@@ -225,7 +225,9 @@
     "verifyTitle": "Comprueba la descarga",
     "verifyText": "Descarga SHA256SUMS junto al paquete y ejecuta este comando en el mismo directorio.",
     "checksums": "Descargar SHA256SUMS",
-    "requirements": "En Windows, el instalador no está firmado. En macOS, la aplicación tiene firma ad hoc y no está notarizada, por lo que el sistema puede mostrar una advertencia. Guarda tu trabajo antes de actualizar. Los procesos del shell no sobreviven al reinicio."
+    "requirements": "En Windows, el instalador no está firmado. En macOS, la aplicación tiene firma ad hoc y no está notarizada, por lo que el sistema puede mostrar una advertencia. Guarda tu trabajo antes de actualizar. Los procesos del shell no sobreviven al reinicio.",
+    "storeDescription": "Instala Weft desde su ficha oficial de Windows. La versión disponible puede diferir de GitHub.",
+    "storeButton": "Abrir Microsoft Store"
   },
   "faq": {
     "kicker": "Ayuda",

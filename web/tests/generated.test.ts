@@ -46,6 +46,7 @@ for (const route of routes) {
     assert.ok(document.querySelector('[data-workspace-demo] [data-workspace-split]'));
     assert.ok(document.querySelector('#contributors a[href="https://github.com/Krauser-alv"]'));
     assert.equal(document.querySelectorAll('#contributors .contributor-card').length, 2);
+    assert.ok(document.querySelector('[data-os-group="windows"] a[href="https://apps.microsoft.com/detail/9NKB5VVPQQQ0"]'));
     assert.equal(document.querySelectorAll('[data-os-group]').length, 3);
     assert.equal(document.querySelectorAll('[data-package]').length, releaseData.packages.length);
     assert.equal(document.querySelectorAll('#faq details').length, 4);

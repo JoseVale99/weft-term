@@ -225,7 +225,9 @@
     "verifyTitle": "Verify your download",
     "verifyText": "Download SHA256SUMS next to the package and run this command in the same directory.",
     "checksums": "Download SHA256SUMS",
-    "requirements": "The Windows installer is unsigned. The macOS app is ad hoc signed and has not been notarized, so your system may show a warning. Save your work before upgrading. Running shell processes do not survive a restart."
+    "requirements": "The Windows installer is unsigned. The macOS app is ad hoc signed and has not been notarized, so your system may show a warning. Save your work before upgrading. Running shell processes do not survive a restart.",
+    "storeDescription": "Install Weft from its official Windows listing. The available version may differ from GitHub.",
+    "storeButton": "Open Microsoft Store"
   },
   "faq": {
     "kicker": "Help",

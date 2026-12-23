@@ -49,6 +49,10 @@ const systems: OperatingSystem[] = ['linux', 'windows', 'macos'];
                   <h3 id={`download-${os}`} class="text-lg font-semibold">{messages.download.systems[os]}</h3>
                   <span class="rounded-full bg-accent/10 px-3 py-1 text-xs text-accent" data-suggested-badge hidden>{messages.download.suggestedBadge}</span>
                 </div>
+                {os === 'windows' && <div class="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-accent/5 px-5 py-4 sm:px-7">
+                  <div><p class="font-semibold">Microsoft Store</p><p class="mt-1 text-sm text-muted">{messages.download.storeDescription}</p></div>
+                  <a class="button button-secondary gap-2" href={site.microsoftStore} target="_blank" rel="noreferrer"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><path d="M1 1h7v7H1zM10 1h7v7h-7zM1 10h7v7H1zM10 10h7v7h-7z"/></svg>{messages.download.storeButton} ↗</a>
+                </div>}
                 <div class="divide-y divide-border">
                   {packagesFor(release, os).map((pkg) => {
                     const text = messages.download.packages[pkg.id];
