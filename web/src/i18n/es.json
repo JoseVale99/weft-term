@@ -22,7 +22,8 @@
     "language": "EN",
     "stars": "GitHub, estrellas: {count}",
     "lightMode": "Modo claro",
-    "languageLabel": "Switch to English"
+    "languageLabel": "Switch to English",
+    "benchmark": "Rendimiento"
   },
   "hero": {
     "eyebrow": "Código abierto · Rust",
@@ -164,8 +165,8 @@
         "description": "Renderizado acelerado por GPU mediante la API gráfica multiplataforma de Rust."
       },
       {
-        "title": "Sin cifras inventadas",
-        "description": "Las mediciones públicas deben indicar versión, equipo y una prueba reproducible."
+        "title": "Historial compacto",
+        "description": "El motor conserva las celdas necesarias de cada línea y reutiliza buffers del mismo tamaño al llenar el historial."
       }
     ]
   },
@@ -258,5 +259,30 @@
     "description": "La dirección que has abierto no existe.",
     "home": "Ir al inicio en español",
     "other": "Go to the English home page"
+  },
+  "benchmark": {
+    "kicker": "Rendimiento medible",
+    "title": "Menos memoria en historiales largos",
+    "description": "Weft conserva el historial sin almacenar las celdas vacías que no aportan información. Comprobamos el efecto con una prueba del motor.",
+    "metric": "Ahorro en datos de celdas",
+    "less": "menos almacenamiento de historial",
+    "context": "Tres paneles, 10,000 líneas por panel y 160 columnas.",
+    "chart": "Memoria usada por las celdas del historial",
+    "baseline": "160 columnas completas (referencia calculada)",
+    "optimized": "Weft: historial compacto (medición)",
+    "note": "Comparamos el tamaño de las celdas del historial, no la RAM total de Weft ni la de otra terminal. El ahorro varía según la longitud y los atributos de las líneas.",
+    "method": "Cómo lo medimos",
+    "methodText": "La prueba three_full_histories genera 10,040 líneas de 21 caracteres por panel en tres terminales de 160 × 40. Cada una conserva 10,000 líneas. Sumamos la longitud real de las filas del historial y la multiplicamos por los 24 bytes de cada Cell.",
+    "baselineText": "La referencia teórica almacena 160 celdas para cada una de las 30,000 líneas. No corresponde a una medición de otro programa; excluye también asignaciones y metadatos de los vectores, pantalla activa y GPU.",
+    "output": "Salida verificada",
+    "source": "Ver la prueba original en GitHub"
+  },
+  "workspace": {
+    "tabs": "Pestañas del ejemplo",
+    "terminal": "Terminal",
+    "split": "Dividir panel",
+    "pane": "Panel de pruebas",
+    "run": "Mostrar git diff --stat",
+    "note": "Demostración interactiva con datos ilustrativos. Los botones cambian pestañas y paneles, no ejecutan comandos reales."
   }
 }

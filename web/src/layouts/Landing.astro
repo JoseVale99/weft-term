@@ -8,6 +8,7 @@ import Hero from '../components/Hero.astro';
 import Features from '../components/Features.astro';
 import Screenshots from '../components/Screenshots.astro';
 import NativeEdge from '../components/NativeEdge.astro';
+import Benchmark from '../components/Benchmark.astro';
 import Download from '../components/Download.astro';
 import ReleaseArchive from '../components/ReleaseArchive.astro';
 import archive from '../data/releases.json';
@@ -33,6 +34,7 @@ const previous = previousReleases(archive, parseRelease(releaseData).tag);
     {isVisible('features') && <Features {locale} {messages} />}
     {isVisible('screenshots') && <Screenshots {locale} {messages} />}
     {isVisible('native') && <NativeEdge {locale} {messages} />}
+    {isVisible('benchmark') && <Benchmark {locale} {messages} />}
     {isVisible('download') && <Download {locale} {messages} />}
     {isVisible('versions') && previous.length > 0 && <ReleaseArchive {locale} {previous} labels={messages.download} />}
     {isVisible('faq') && <Faq {locale} {messages} />}
@@ -44,6 +46,7 @@ const previous = previousReleases(archive, parseRelease(releaseData).tag);
 <script>
   import { setupFastfetch } from "../scripts/fastfetch.ts";
   import { setupPreview } from '../scripts/preview.ts';
+  import { setupWorkspaceDemo } from '../scripts/workspace.ts';
   import { setupSections } from '../scripts/sections.ts';
   import { showStars } from '../scripts/stars.ts';
   import { setupTheme } from '../scripts/theme.ts';
@@ -54,6 +57,7 @@ const previous = previousReleases(archive, parseRelease(releaseData).tag);
     const repository = document.querySelector<HTMLAnchorElement>('a[data-star-label]');
     if (repository) void showStars(repository);
     setupTheme(document);
+    setupWorkspaceDemo(document);
     setupPreview(document);
     restoreView(document, view);
     if (view) document.body.dataset.translated = "true";

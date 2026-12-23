@@ -38,6 +38,12 @@ for (const route of routes) {
       assert.ok(document.getElementById(fragment), href);
     }
 
+    assert.ok(document.querySelector('#benchmark'));
+    assert.match(document.querySelector('#benchmark')?.textContent ?? '', /14[.,]4 MiB/);
+    assert.match(document.querySelector('#benchmark')?.textContent ?? '', /109[.,]9 MiB/);
+    assert.match(document.querySelector('#benchmark')?.textContent ?? '', /86[.,]9%/);
+    assert.ok(document.querySelector('#benchmark details code')?.textContent?.includes('three_full_histories'));
+    assert.ok(document.querySelector('[data-workspace-demo] [data-workspace-split]'));
     assert.equal(document.querySelectorAll('[data-os-group]').length, 3);
     assert.equal(document.querySelectorAll('[data-package]').length, releaseData.packages.length);
     assert.equal(document.querySelectorAll('#faq details').length, 4);

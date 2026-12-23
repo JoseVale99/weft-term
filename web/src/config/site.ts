@@ -1,7 +1,7 @@
 export const locales = ['es', 'en'] as const;
 export type Locale = (typeof locales)[number];
 
-export const sectionIds = ['hero', 'features', 'screenshots', 'native', 'download', 'versions', 'faq'] as const;
+export const sectionIds = ['hero', 'features', 'screenshots', 'native', 'benchmark', 'download', 'versions', 'faq'] as const;
 export type SectionId = (typeof sectionIds)[number];
 
 export interface SiteConfig {
@@ -28,6 +28,7 @@ export const site: SiteConfig = {
     { id: 'features', visible: true, navigation: true },
     { id: 'screenshots', visible: true, navigation: true },
     { id: 'native', visible: true, navigation: false },
+    { id: 'benchmark', visible: true, navigation: true },
     { id: 'download', visible: true, navigation: true },
     { id: 'versions', visible: true, navigation: false },
     { id: 'faq', visible: true, navigation: false },

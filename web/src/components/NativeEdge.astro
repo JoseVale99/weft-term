@@ -1,5 +1,5 @@
 ---
-import TerminalDemo from './TerminalDemo.astro';
+import WorkspaceDemo from './WorkspaceDemo.astro';
 import type { Locale } from '../config/site.ts';
 import type { Messages } from '../i18n/index.ts';
 
@@ -25,6 +25,6 @@ const { messages } = Astro.props;
         ))}
       </div>
     </div>
-    <div class="frame min-w-0"><TerminalDemo messages={messages.terminal} /></div>
+    <div class="min-w-0"><WorkspaceDemo {messages} /></div>
   </div>
 </section>

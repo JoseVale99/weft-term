@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseHTML } from 'linkedom';
+import { setupWorkspaceDemo } from '../src/scripts/workspace.ts';
 import { scrolledSectionUrl } from '../src/scripts/sections.ts';
 import { detectOperatingSystem, setupDownloads } from '../src/scripts/download.ts';
 import { setupFastfetch } from '../src/scripts/fastfetch.ts';
@@ -312,4 +313,25 @@ test('scrolling preserves language and query and only changes the route once per
   assert.equal(next?.href, 'https://example.org/en/features/?ref=test');
   assert.equal(scrolledSectionUrl(document, next!, 'en', 600, false), undefined);
   assert.equal(scrolledSectionUrl(document, url, 'en', 600, true)?.pathname, '/en/faq/');
+});
+
+test('workspace demo switches panels and tabs without executing commands', () => {
+  const { document } = parseHTML(`<html><body><div data-workspace-demo>
+    <div data-workspace-controls hidden><button data-workspace-tab="terminal" aria-pressed="true"></button><button data-workspace-tab="git" aria-pressed="false"></button></div>
+    <button data-workspace-split hidden aria-pressed="false"></button>
+    <div data-workspace-layout><div data-workspace-view="terminal"></div><div data-workspace-view="git" hidden><button data-workspace-run></button><div data-workspace-result hidden></div></div><aside data-workspace-pane hidden></aside></div>
+  </div></body></html>`);
+  setupWorkspaceDemo(document as unknown as Document);
+  const root = must(document as unknown as Document, '[data-workspace-demo]');
+  must<HTMLButtonElement>(root, '[data-workspace-tab="git"]').click();
+  assert.equal(must<HTMLElement>(root, '[data-workspace-view="terminal"]').hidden, true);
+  assert.equal(must<HTMLElement>(root, '[data-workspace-view="git"]').hidden, false);
+  must<HTMLButtonElement>(root, '[data-workspace-run]').click();
+  assert.equal(must<HTMLElement>(root, '[data-workspace-result]').hidden, false);
+  const split = must<HTMLButtonElement>(root, '[data-workspace-split]');
+  split.click();
+  assert.equal(must<HTMLElement>(root, '[data-workspace-pane]').hidden, false);
+  assert.equal(split.getAttribute('aria-pressed'), 'true');
+  split.click();
+  assert.equal(must<HTMLElement>(root, '[data-workspace-pane]').hidden, true);
 });

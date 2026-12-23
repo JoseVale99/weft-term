@@ -22,7 +22,8 @@
     "language": "ES",
     "stars": "GitHub stars: {count}",
     "lightMode": "Light mode",
-    "languageLabel": "Cambiar a español"
+    "languageLabel": "Cambiar a español",
+    "benchmark": "Performance"
   },
   "hero": {
     "eyebrow": "Open source · Rust",
@@ -164,8 +165,8 @@
         "description": "GPU-accelerated rendering through Rust's cross-platform graphics API."
       },
       {
-        "title": "No invented numbers",
-        "description": "Published measurements must include the version, hardware, and a reproducible test."
+        "title": "Compact scrollback",
+        "description": "The engine preserves the necessary cells for each row and reuses equal-sized buffers when history fills up."
       }
     ]
   },
@@ -258,5 +259,30 @@
     "description": "The address you opened does not exist.",
     "home": "Go to the English home page",
     "other": "Ir al inicio en español"
+  },
+  "benchmark": {
+    "kicker": "Measurable performance",
+    "title": "Less memory for long histories",
+    "description": "Weft keeps scrollback without storing unused blank cells. We measured the effect using a test of the terminal engine.",
+    "metric": "History cell storage saved",
+    "less": "less scrollback cell storage",
+    "context": "Three panes, 10,000 history lines per pane, 160 columns.",
+    "chart": "Memory used by scrollback cell data",
+    "baseline": "All 160 columns (calculated baseline)",
+    "optimized": "Weft: compact history (measured)",
+    "note": "This compares history cell data size, not total RAM used by Weft or another terminal. Savings vary with line length and attributes.",
+    "method": "How we measured it",
+    "methodText": "The three_full_histories test generates 10,040 lines of 21 characters in each of three 160 × 40 terminals. Each retains 10,000 lines. We sum the actual history row lengths and multiply by the measured 24 bytes per Cell.",
+    "baselineText": "The theoretical reference stores 160 cells for each of the 30,000 lines. It is not a measurement of another program; it also excludes vector allocation and metadata, active screen memory and the GPU.",
+    "output": "Verified output",
+    "source": "View the original test on GitHub"
+  },
+  "workspace": {
+    "tabs": "Demo tabs",
+    "terminal": "Terminal",
+    "split": "Split pane",
+    "pane": "Test pane",
+    "run": "Show git diff --stat",
+    "note": "Interactive demonstration with illustrative data. The controls switch tabs and panes; no real commands are executed."
   }
 }
